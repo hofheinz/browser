@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.InputType
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -75,7 +76,7 @@ fun LinearLayout.note(text: CharSequence) = add(context.label(text, 14f, android
 })
 
 /** A line of a list: icon, two texts and something at the end. */
-class Row(context: Context, icon: Drawable?, title: CharSequence, summary: CharSequence?, end: View? = null) : LinearLayout(context) {
+class Row(context: Context, icon: View?, title: CharSequence, summary: CharSequence?, end: View? = null) : LinearLayout(context) {
     val title: TextView = context.label(title)
     val summary: TextView = context.label(summary ?: "", 13f, android.R.attr.textColorSecondary)
 
@@ -84,7 +85,10 @@ class Row(context: Context, icon: Drawable?, title: CharSequence, summary: CharS
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = context.dp(56)
         setPadding(context.dp(16), context.dp(6), context.dp(if (end == null) 16 else 4), context.dp(6))
-        if (icon != null) add(ImageView(context).apply { setImageDrawable(icon) }, context.dp(24), context.dp(24)).also {
+        // Something of our own may be larger than usual icons, but its centre is at the same place.
+        if (icon is ElementView) add(icon, context.dp(48), context.dp(40)).also {
+            (it.layoutParams as LayoutParams).run { marginStart = context.dp(-12); marginEnd = context.dp(4) }
+        } else if (icon != null) add(icon, context.dp(24), context.dp(24)).also {
             (it.layoutParams as LayoutParams).marginEnd = context.dp(16)
         }
         add(context.column {
@@ -94,13 +98,26 @@ class Row(context: Context, icon: Drawable?, title: CharSequence, summary: CharS
         if (end != null) add(end, WRAP_CONTENT)
     }
 
+    /** For lists in which all lines should have the same height. */
+    fun single() = apply {
+        for (view in listOf(title, summary)) {
+            view.maxLines = 1
+            view.ellipsize = TextUtils.TruncateAt.END
+        }
+    }
+
     fun onTap(action: (Row) -> Unit) = apply {
         setBackgroundResource(context.resource(android.R.attr.selectableItemBackground))
         setOnClickListener { action(this) }
     }
 }
 
+fun Context.picture(icon: Drawable) = ImageView(this).apply { setImageDrawable(icon) }
+
 fun LinearLayout.row(title: CharSequence, summary: CharSequence? = null, icon: Drawable? = null, end: View? = null, action: ((Row) -> Unit)? = null): Row =
+    row(title, summary, icon?.let { context.picture(it) }, end, action)
+
+fun LinearLayout.row(title: CharSequence, summary: CharSequence?, icon: View?, end: View? = null, action: ((Row) -> Unit)? = null): Row =
     add(Row(context, icon, title, summary, end)).also { if (action != null) it.onTap(action) }
 
 fun LinearLayout.toggle(title: Int, summary: Int?, checked: Boolean, action: (Boolean) -> Unit): Row {

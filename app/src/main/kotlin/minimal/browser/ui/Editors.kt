@@ -151,6 +151,9 @@ class LayoutScreen(activity: MainActivity) : ListScreen(activity, activity.getSt
         }
     }
 
+    /** Of the defaults. */
+    private val state by lazy { State(null, 0, 0, core.siteView(""), false, false, false, preview = true) }
+
     private fun chip(item: Item, action: () -> Unit) = activity.column {
         val element = Elements[item.name]
         gravity = Gravity.CENTER_HORIZONTAL
@@ -158,8 +161,13 @@ class LayoutScreen(activity: MainActivity) : ListScreen(activity, activity.getSt
         setPadding(context.dp(4), context.dp(6), context.dp(4), context.dp(6))
         setBackgroundResource(context.resource(android.R.attr.selectableItemBackground))
         contentDescription = text(element.label)
-        add(android.widget.ImageView(context).apply { setImageDrawable(context.tinted(element.icon)) }, context.dp(24), context.dp(24))
-        add(context.label(text(element.label).take(14) + if (item.weight > 0) " ↔" else "", 10f, android.R.attr.textColorSecondary).apply { gravity = Gravity.CENTER }, context.dp(64))
+        if (element.policy == null) add(context.picture(context.tinted(element.icon)), context.dp(24), context.dp(32))
+        else add(ElementView(this@LayoutScreen.activity, Item(item.name)).apply { isPicture = true; update(state) }, context.dp(48), context.dp(32))
+        add(context.label((if (item.weight > 0) "↔ " else "") + text(element.label), 10f, android.R.attr.textColorSecondary).apply {
+            gravity = Gravity.CENTER
+            maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }, context.dp(64))
         setOnClickListener { action() }
     }
 

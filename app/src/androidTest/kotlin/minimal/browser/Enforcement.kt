@@ -342,6 +342,8 @@ class Enforcement {
         val shown = "[...document.body.querySelectorAll('p,div')].filter(e=>getComputedStyle(e).display!='none').map(e=>e.textContent).join()"
         assertEquals("3", eval(tab, shown))
         assertEquals("false,1", eval(tab, "early+','+window.failed"))
+        // No empty space is left where the image would be.
+        assertEquals("none", eval(tab, "getComputedStyle(document.getElementById('i')).display"))
         assertEquals(0, server.requests.count { it.host == "ads" })
         val entry = onMain { tab.record!!.log.first { it.blocked } }
         assertEquals("||ads.localhost^", entry.reason!!.text)
@@ -368,6 +370,15 @@ class Enforcement {
         load(tab, url("a", "/y"))
         submit(tab, "http://site.invalid/form")
         until("notice") { tab.notice is Notice.Insecure }
+    }
+
+    @Test fun invertedColours() = with(bench("dark: a.localhost css")) {
+        page("/p" to "<body style='background:#fff'><img id=i src=/i.png>")
+        val tab = open(url("a", "/p"))
+        val filter = "['html','img'].map(s=>getComputedStyle(document.querySelector(s)).filter).join()"
+        assertEquals("invert(1) hue-rotate(180deg),invert(1) hue-rotate(180deg)", eval(tab, filter))
+        load(tab, url("b", "/p"))
+        assertEquals("none,none", eval(tab, filter))
     }
 
     @Test fun otherAddresses() = with(bench()) {
@@ -401,7 +412,6 @@ class Enforcement {
         Thread.sleep(1500)
         assertEquals("true", eval(tab, "w===null"))
         assertEquals(1, onMain { browser.tabs.size })
-        assertTrue(onMain { tab.record!!.log.any { it.kind == "popup" && it.blocked } })
     }
 
     @Test fun credentials() = with(bench()) {

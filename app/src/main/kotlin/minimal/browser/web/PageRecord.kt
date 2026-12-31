@@ -18,6 +18,8 @@ class PageRecord(@Volatile var url: String) {
     val requests = AtomicInteger()
     val log = ConcurrentLinkedDeque<LogEntry>()
 
+    fun hasBlocked(url: String) = log.any { it.blocked && it.url == url }
+
     fun add(url: String, answer: Answer) = add(LogEntry(url, answer.kind, answer.block, answer.reason))
 
     fun add(entry: LogEntry) {

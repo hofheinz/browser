@@ -45,6 +45,10 @@ echo "::group::Crashes"
 grep -E 'AndroidRuntime|DEBUG   ?:|F chromium|FATAL|Fatal signal|cr_.*(crash|gone)|lowmemorykiller' "$out/logcat.txt" | cut -c20- | head -200 || true
 echo "::endgroup::"
 "$adb" pull /sdcard/Android/data/minimal.browser/files/screenshots "$out/" 2>/dev/null || true
+# Also in the log, for tools that can read logs, but no artifacts.
+echo "::group::Screenshots"
+for f in "$out"/screenshots/*.jpg; do [ -f "$f" ] && echo "SCREENSHOT $(basename "$f" .jpg) $(base64 -w0 "$f")"; done
+echo "::endgroup::"
 "$adb" emu kill || true
 # "am instrument" reports failures only in its output.
 grep -q '^OK (' "$out/tests.txt" || status=1

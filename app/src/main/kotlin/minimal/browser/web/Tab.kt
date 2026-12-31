@@ -323,22 +323,32 @@ class Tab(val browser: Browser, val privateId: String?, val opener: Tab? = null)
 
     private fun flatPosition() = if (position < 0) -1 else items.take(position).sumOf { it.size } + items[position].index
 
-    val canGoBack get() = message != null && current != null || pending != null && current != null || flatPosition() > 0
-    val canGoForward get() = flatPosition().let { it >= 0 && it < items.sumOf { i -> i.size } - 1 }
+    /** Where in the history the tab is, or will be as soon as what is loading is shown. */
+    private fun target(): Int {
+        val spot = pendingSpot
+        val at = if (spot == null) -1 else items.indexOf(spot.item)
+        return if (at < 0) flatPosition() else items.take(at).sumOf { it.size } + spot!!.offset
+    }
+
+    /** A new page is loading while another one is still shown. */
+    private val leaves get() = pending != null && pendingSpot == null && current != null
+
+    val canGoBack get() = message != null && current != null || leaves || target() > 0
+    val canGoForward get() = target().let { it >= 0 && it < items.sumOf { i -> i.size } - 1 }
 
     fun back() {
         if (message != null && current != null) {
             message = null
             return changed()
         }
-        if (pending != null) {
+        if (leaves) {
             dropPending()
             return changed()
         }
-        travelTo(flatPosition() - 1)
+        travelTo(target() - 1)
     }
 
-    fun forward() = travelTo(flatPosition() + 1)
+    fun forward() = travelTo(target() + 1)
 
     fun travelTo(target: Int) {
         dropPending()

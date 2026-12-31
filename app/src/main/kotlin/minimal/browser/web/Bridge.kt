@@ -21,6 +21,7 @@ class Bridge(private val core: Core, private val token: String, private val owne
         fun documentStarted(href: String, origin: String, top: String)
         /** The policy of the page blocked something. */
         fun policyBlocked(url: String, directive: String)
+        fun wasBlocked(url: String): Boolean
     }
 
     @JavascriptInterface
@@ -35,6 +36,9 @@ class Bridge(private val core: Core, private val token: String, private val owne
         if (token != this.token || href == null || origin == null || top == null || found == null) return null
         return core.generic(owner.url, href, origin, top, found)
     }
+
+    @JavascriptInterface
+    fun blocked(token: String?, url: String?): Boolean = token == this.token && url != null && owner.wasBlocked(url)
 
     @JavascriptInterface
     fun report(token: String?, json: String?) {

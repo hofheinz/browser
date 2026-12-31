@@ -149,7 +149,7 @@ class ListsScreen(activity: MainActivity) : ListScreen(activity, activity.getStr
         val names = mapOf("default" to R.string.group_default, "ads" to R.string.group_ads, "privacy" to R.string.group_privacy, "malware" to R.string.group_malware, "annoyances" to R.string.group_annoyances, "multipurpose" to R.string.group_multipurpose, "regions" to R.string.group_regions, "custom" to R.string.group_custom)
         for ((group, lists) in all.groupBy { it.getString("group") }) {
             val on = lists.count { it.getBoolean("on") }
-            row(names[group]?.let { text(it) } ?: group, text(R.string.lists_on, on, lists.size), context.tinted(if (group in open) R.drawable.ic_forward else R.drawable.ic_shield)) {
+            row(names[group]?.let { text(it) } ?: group, text(R.string.lists_on, on, lists.size), context.tinted(if (group in open) R.drawable.ic_collapse else R.drawable.ic_expand)) {
                 if (!open.remove(group)) open += group
                 update()
             }

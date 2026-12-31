@@ -1,0 +1,398 @@
+package minimal.browser
+
+import android.app.Activity
+import android.app.Instrumentation
+import android.app.UiAutomation
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+import android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK
+import android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import minimal.browser.ui.MainActivity
+import minimal.browser.ui.SettingsScreen
+import minimal.browser.web.Notice
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** Uses the app like a person: looks for texts on the screen and taps on them. */
+@RunWith(AndroidJUnit4::class)
+class UiTest {
+    private val instrumentation: Instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val automation: UiAutomation = instrumentation.uiAutomation
+    private val app = instrumentation.targetContext.applicationContext as App
+    private val server = TestServer()
+    private val core get() = app.core
+    private val browser get() = onMain { app.browser }
+
+    private val pages = HashMap<String, TestServer.Response>()
+
+    init {
+        server.handler = { r -> pages[r.file] ?: if (r.file == "/favicon.ico") null else TestServer.Response(page(r.path)) }
+    }
+
+    private fun page(title: String, body: String = "") = """<!DOCTYPE html><html><head><title>$title</title>
+        <meta name="viewport" content="width=device-width"><style>:root{color-scheme:light dark}body{font:16px sans-serif}</style></head>
+        <body><h1>$title</h1><p id="js">no scripts</p><script>document.getElementById('js').textContent='scripts work'</script>$body</body></html>"""
+
+    private fun put(path: String, body: String) { pages[path] = TestServer.Response(page(path, body)) }
+
+    @After fun end() {
+        onMain {
+            app.browser.run { tabs.toList().forEach { close(it) } }
+            (app.browser.ui as? MainActivity)?.finish()
+        }
+        core.setRulesText("")
+        for (name in core.get("setting").keys) core.set("setting", name, null)
+        Thread.sleep(700)
+        server.close()
+    }
+
+    // Looking and tapping.
+
+    private fun nodes(): Sequence<AccessibilityNodeInfo> {
+        fun all(node: AccessibilityNodeInfo?): Sequence<AccessibilityNodeInfo> = sequence {
+            if (node == null) return@sequence
+            yield(node)
+            for (i in 0 until node.childCount) yieldAll(all(node.getChild(i)))
+        }
+        return all(automation.rootInActiveWindow)
+    }
+
+    private fun AccessibilityNodeInfo.says(text: String) = isVisibleToUser &&
+        (this.text?.toString() == text || contentDescription?.toString().let { it == text || it?.startsWith("$text: ") == true || it?.startsWith("$text ") == true })
+
+    private fun visible(): List<String> = nodes().filter { it.isVisibleToUser }.mapNotNull { (it.text ?: it.contentDescription)?.toString() }.filter { it.isNotBlank() }.toList()
+
+    private fun <T : Any> wait(what: String, seconds: Int = 20, look: () -> T?): T {
+        val end = System.nanoTime() + seconds * 1_000_000_000L
+        while (true) {
+            look()?.let { return it }
+            if (System.nanoTime() > end) {
+                screenshot("failure-" + what.filter { it.isLetterOrDigit() }.take(30))
+                throw AssertionError("not found: $what; visible: ${visible()}; tabs: ${onMain { app.browser.tabs.map { it.url } }}; requests: ${server.requests}")
+            }
+            Thread.sleep(100)
+        }
+    }
+
+    private fun see(text: String) = wait(text) { nodes().firstOrNull { it.says(text) } }
+    private fun gone(text: String) = wait("no $text") { true.takeIf { nodes().none { it.says(text) } } }
+
+    private fun act(text: String, action: Int) = wait("$text to touch") {
+        generateSequence(nodes().firstOrNull { it.says(text) && it.isEnabled }) { it.parent }.firstOrNull { node -> node.actionList.any { it.id == action } }?.performAction(action)?.takeIf { it }
+    }
+
+    private fun tap(text: String) = act(text, ACTION_CLICK)
+    private fun press(text: String) = act(text, ACTION_LONG_CLICK)
+
+    private fun write(text: String) = wait("a field for text") {
+        nodes().firstOrNull { it.isEditable }?.performAction(ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })?.takeIf { it }
+    }
+
+    private fun screenshot(name: String) {
+        Thread.sleep(500)
+        val full = automation.takeScreenshot() ?: return report("screenshot", "none: $name")
+        val width = 400
+        val small = Bitmap.createScaledBitmap(full.copy(Bitmap.Config.ARGB_8888, false), width, full.height * width / full.width, true)
+        val directory = File(instrumentation.targetContext.getExternalFilesDir(null), "screenshots").apply { mkdirs() }
+        File(directory, "$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 60, it) }
+    }
+
+    private fun start(intent: Intent = Intent(Intent.ACTION_MAIN)): MainActivity {
+        intent.setClass(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        instrumentation.targetContext.startActivity(intent)
+        val activity: Activity = checkNotNull(monitor.waitForActivityWithTimeout(20_000)) { "no activity" }
+        instrumentation.waitForIdleSync()
+        return activity as MainActivity
+    }
+
+    private fun visit(path: String, host: String = "a") = start(Intent(Intent.ACTION_VIEW, Uri.parse(server.url(host, path)))).also { awaitPage(path) }
+
+    /** The title and the page itself. */
+    private fun awaitPage(path: String) = wait("page $path") { onMain { app.browser.current?.takeIf { it.title == path && !it.isLoading } } }
+
+    private fun eval(js: String): String {
+        val latch = CountDownLatch(1)
+        var result = "timeout"
+        onMain { app.browser.current!!.current!!.view.evaluateJavascript(js) { result = it; latch.countDown() } }
+        latch.await(20, TimeUnit.SECONDS)
+        return result.removeSurrounding("\"")
+    }
+
+    private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { String(it.readBytes()) }
+
+    // Tests.
+
+    @Test fun scriptsAreToggled() {
+        visit("/news")
+        see("scripts work")
+        screenshot("page")
+        tap("JavaScript")
+        see("no scripts")
+        screenshot("page-without-scripts")
+        assertEquals("no-scripting: a.localhost true", core.rulesText().trim())
+        see("JavaScript: blocked")
+        tap("JavaScript")
+        see("scripts work")
+        assertEquals("", core.rulesText().trim())
+    }
+
+    @Test fun policyMenu() {
+        visit("/news")
+        press("Cookies")
+        see("Cookies: kept")
+        screenshot("policy-menu")
+        tap("Cookies: kept")
+        wait("rule") { core.rulesText().trim().takeIf { it == "cookies: a.localhost allow" } }
+        press("Cookies")
+        tap("Reset")
+        wait("no rule") { true.takeIf { core.rulesText().isBlank() } }
+        press("Cookies")
+        tap("Settings of the site")
+        see("Changes apply to")
+        screenshot("site")
+        tap("Back")
+        gone("Changes apply to")
+    }
+
+    @Test fun addressIsEntered() {
+        start()
+        screenshot("start")
+        tap("Address")
+        write(server.url("b", "/typed"))
+        screenshot("address")
+        tap("Open")
+        awaitPage("/typed")
+        see("scripts work")
+        // Going back from the address does not change anything.
+        tap("Address")
+        see("Open")
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        // The first one may only have closed the keyboard.
+        wait("page") {
+            if (nodes().any { it.says("scripts work") }) true
+            else { automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(500); null }
+        }
+        assertEquals(1, onMain { app.browser.tabs.size })
+    }
+
+    @Test fun tabs() {
+        put("/one", "<a href='/two'>link</a>")
+        visit("/one")
+        press("link")
+        screenshot("link-menu")
+        tap("Open in background")
+        see("Tab 1 of 2")
+        tap("Tab 1 of 2")
+        see("Tabs")
+        wait("title of the other tab") { nodes().firstOrNull { it.says("/two") } }
+        screenshot("tabs")
+        tap("/two")
+        see("Tab 2 of 2")
+        awaitPage("/two")
+        tap("Menu")
+        screenshot("menu")
+        tap("Close tab")
+        see("Tab 1 of 1")
+        awaitPage("/one")
+        tap("Menu")
+        tap("Reopen closed tab")
+        awaitPage("/two")
+        see("Tab 2 of 2")
+        tap("Menu")
+        tap("New private tab")
+        see("Tab 3 of 3")
+        assertTrue(onMain { app.browser.current!!.isPrivate })
+        screenshot("private")
+    }
+
+    @Test fun goingBackLeavesTheApp() {
+        visit("/one")
+        onMain { app.browser.current!!.load(server.url("b", "/two")) }
+        awaitPage("/two")
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        awaitPage("/one")
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        // The tab was opened by another app, so it is closed.
+        wait("no tab") { true.takeIf { onMain { app.browser.tabs.isEmpty() } } }
+    }
+
+    @Test fun blockedPage() {
+        core.setUserFilters("||b.localhost^\$document")
+        core.compile()
+        start(Intent(Intent.ACTION_VIEW, Uri.parse(server.url("b", "/ad"))))
+        see("Page blocked")
+        screenshot("blocked")
+        tap("Show the page anyway")
+        awaitPage("/ad")
+        see("scripts work")
+        core.setUserFilters("")
+        core.compile()
+    }
+
+    @Test fun dialogsOfPages() {
+        put("/confirm", "<button onclick=\"document.title=confirm('Really?')?'yes':'no'\">ask</button>")
+        visit("/confirm")
+        tap("ask")
+        see("Really?")
+        screenshot("page-dialog")
+        wait("OK") { nodes().firstOrNull { it.text?.toString()?.equals("ok", true) == true && it.isClickable }?.performAction(ACTION_CLICK)?.takeIf { it } }
+        awaitPage("yes")
+    }
+
+    @Test fun choicesInForms() {
+        put("/form", "<select aria-label='choice' onchange='document.title=this.value'><option>first<option>second</select>")
+        visit("/form")
+        wait("select") { nodes().firstOrNull { it.className?.contains("Spinner") == true }?.performAction(ACTION_CLICK)?.takeIf { it } }
+        tap("second")
+        awaitPage("second")
+    }
+
+    @Test fun darkTheme() {
+        visit("/news")
+        assertEquals("false", eval("matchMedia('(prefers-color-scheme: dark)').matches"))
+        val before = server.requests.size
+        core.set("setting", "theme", "dark")
+        // The activity is created anew, but the page stays.
+        wait("dark page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches") == "true" } }
+        see("scripts work")
+        screenshot("dark")
+        assertEquals(before, server.requests.size)
+        // A site that wants to be light.
+        press("Dark mode".also { tap("Menu") })
+        tap("Dark mode: light")
+        wait("light page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches") == "false" } }
+        core.set("setting", "theme", null)
+    }
+
+    @Test fun activityIsRecreated() {
+        val activity = visit("/news")
+        eval("window.mark=1")
+        val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
+        onMain { activity.recreate() }
+        assertNotNull(monitor.waitForActivityWithTimeout(20_000))
+        see("scripts work")
+        assertEquals("1", eval("window.mark"))
+        tap("JavaScript")
+        see("no scripts")
+    }
+
+    @Test fun downloads() {
+        val name = "test-${System.nanoTime()}"
+        pages["/file"] = TestServer.Response("content".toByteArray(), "application/octet-stream", headers = listOf("Content-Disposition" to "attachment; filename=\"$name-a.bin\""))
+        put("/files", """<a href="/file">file</a> <a download="$name-b.txt" href="data:text/plain;base64,ZGF0YQ==">data</a>
+            <a id="blob" download="$name-c.txt">blob</a><script>document.getElementById('blob').href=URL.createObjectURL(new Blob(['x'.repeat(3000000)],{type:'text/plain'}))</script>""")
+        start(Intent(Intent.ACTION_VIEW, Uri.parse("http://localhost:${server.port}/files")))
+        awaitPage("/files")
+        for ((link, end, size) in listOf(Triple("file", "a.bin", 7), Triple("data", "b.txt", 4), Triple("blob", "c.txt", 3_000_000))) {
+            tap(link)
+            see("Save file?")
+            if (link == "file") screenshot("download")
+            write("$name-$end")
+            tap("Save")
+            wait("$name-$end with $size bytes") {
+                shell("ls -l /sdcard/${Environment.DIRECTORY_DOWNLOADS}/").lines().firstOrNull { "$name-$end" in it && " $size " in it }
+            }
+        }
+        shell("rm -f /sdcard/${Environment.DIRECTORY_DOWNLOADS}/$name-a.bin")
+    }
+
+    @Test fun permissions() {
+        put("/camera", "<button onclick=\"navigator.mediaDevices.getUserMedia({audio:true}).then(()=>document.title='granted',e=>document.title=e.name)\">start</button>")
+        visit("/camera")
+        tap("start")
+        see("Microphone")
+        screenshot("permission")
+        tap("Block")
+        awaitPage("NotAllowedError")
+        assertEquals("microphone: a.localhost block", core.rulesText().trim())
+        // Not asked again.
+        tap("start")
+        Thread.sleep(500)
+        assertTrue(nodes().none { it.says("Once") })
+        core.setRulesText("")
+        tap("start")
+        tap("Once")
+        wait("answer") { onMain { app.browser.current?.title }?.takeIf { it != "NotAllowedError" } }.let { report("microphone", it) }
+    }
+
+    @Test fun findInPage() {
+        put("/find", "<p>needle</p><p>a needle in the haystack</p>")
+        visit("/find")
+        tap("Menu")
+        tap("Find")
+        write("needle")
+        see("1/2")
+        tap("Next match")
+        see("2/2")
+        screenshot("find")
+        tap("Close")
+        gone("2/2")
+    }
+
+    @Test fun settingsScreens() {
+        visit("/news")
+        tap("Menu")
+        tap("Settings")
+        see("Websites")
+        screenshot("settings")
+        tap("Defaults")
+        tap("JavaScript")
+        tap("blocked")
+        wait("rule") { core.rulesText().trim().takeIf { it == "no-scripting: * true" } }
+        tap("Back")
+        tap("Rules")
+        see("no-scripting: * true")
+        write("no-scripting: * nonsense")
+        tap("Save")
+        wait("an error") { visible().firstOrNull { it.startsWith("Line 1") } }
+        screenshot("rules-error")
+        write("")
+        tap("Save")
+        wait("no rules") { true.takeIf { core.rulesText().isBlank() } }
+        tap("Back")
+        tap("Cookies and storage")
+        see("a.localhost")
+        screenshot("storage")
+        tap("Back")
+        see("Websites")
+    }
+
+    /** With the real lists from the internet. */
+    @Test fun filterLists() {
+        start()
+        val done = CountDownLatch(1)
+        onMain { app.updateLists(false) { done.countDown() } }
+        done.await(180, TimeUnit.SECONDS)
+        wait("end of updates", 180) { true.takeIf { onMain { !app.updatingLists } } }
+        core.compile()
+        val errors = onMain { app.listErrors }
+        report("lists", errors.ifEmpty { "all downloaded" })
+        assertTrue("$errors", errors.isEmpty())
+        val answer = core.check("https://example.com/", "https://securepubads.g.doubleclick.net/tag/js/gpt.js", "GET", false, emptyMap())
+        report("lists", "example: ${answer.reason?.text} of ${answer.reason?.list}")
+        assertTrue(answer.block)
+        assertFalse(core.check("https://example.com/", "https://example.com/style.css", "GET", false, emptyMap()).block)
+        onMain { (app.browser.ui as MainActivity).let { it.open(minimal.browser.ui.ListsScreen(it)) } }
+        see("Filter lists")
+        screenshot("lists")
+    }
+}

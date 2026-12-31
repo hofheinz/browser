@@ -6,6 +6,7 @@ import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
 import minimal.browser.core.Core
+import minimal.browser.core.Http
 import minimal.browser.core.HttpClient
 import minimal.browser.core.Secrets
 import minimal.browser.web.Browser
@@ -13,10 +14,13 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /** What exists once, independently of whether anything is shown. */
-class App : Application() {
+open class App : Application() {
+    /** Tests have no network. */
+    protected open fun http(): Http = HttpClient()
+
     val core: Core by lazy {
         val languages = Resources.getSystem().configuration.locales.let { l -> List(l.size()) { l[it].language } }
-        Core(filesDir, languages.distinct(), HttpClient()).apply {
+        Core(filesDir, languages.distinct(), http()).apply {
             listeners += {
                 applyTheme()
                 changed()

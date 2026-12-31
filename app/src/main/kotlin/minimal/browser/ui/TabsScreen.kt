@@ -27,8 +27,7 @@ class TabsScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
                 browser.select(tab)
                 close()
             }
-            row.title.maxLines = 1
-            row.summary.maxLines = 1
+            row.single()
             if (tab === browser.current) {
                 row.title.setTextColor(context.color(android.R.attr.colorAccent))
                 row.isSelected = true

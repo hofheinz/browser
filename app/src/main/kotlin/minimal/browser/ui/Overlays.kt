@@ -96,13 +96,10 @@ class AddressEditor(private val activity: MainActivity, atTop: Boolean, text: St
         val current = activity.browser.current
         val rows = ArrayList<Row>()
         fun suggestion(icon: Int, title: String, url: String, action: () -> Unit) {
-            rows += Row(context, context.tinted(icon, android.R.attr.textColorSecondary), title.ifEmpty { url }, url).onTap {
+            rows += Row(context, context.picture(context.tinted(icon, android.R.attr.textColorSecondary)), title.ifEmpty { url }, url).onTap {
                 activity.endAddress()
                 action()
-            }.apply {
-                this.title.maxLines = 1
-                summary.maxLines = 1
-            }
+            }.single()
         }
         if (query.isEmpty() && initial.isWeb) suggestion(R.drawable.ic_link, context.getString(R.string.copy_address), initial) { activity.copy(initial) }
         if (query.isNotEmpty()) for (tab in activity.browser.tabs) {
@@ -189,12 +186,7 @@ class MenuSheet(private val activity: MainActivity, private val items: List<Item
     private fun cell(item: Item, dialog: Dialog) = activity.line {
         val element = Elements[item.name]
         val icon = ElementView(activity, Item(item.name)).apply {
-            isClickable = false
-            isLongClickable = false
-            isFocusable = false
-            background = null
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnTouchListener(null)
+            isPicture = true
             update(state)
         }
         add(icon, activity.dp(48), activity.dp(48))

@@ -35,7 +35,7 @@ after(async () => {
     server.close();
 });
 
-const PLAN = { noStorage: false, csp: [], calls: [], filter: true, hide: [], style: [], procedural: [], generic: false };
+const PLAN = { noStorage: false, invert: false, csp: [], calls: [], filter: true, hide: [], style: [], procedural: [], generic: false };
 
 /** Opens a page. `plan` applies to all frames, `known` maps class and ID selectors to filters. */
 async function open(html, plan, known = {}, headers = {}) {
@@ -55,6 +55,7 @@ async function open(html, plan, known = {}, headers = {}) {
                 return JSON.stringify(names.flatMap(n => known[n] ?? []));
             },
             report: (token, json) => log.push(JSON.parse(json)),
+            blocked: (token, url) => /blocked/.test(url),
         };
         Object.defineProperty(window, '__log', { value: log });
     }, { plan: { ...PLAN, ...plan }, known });
@@ -95,10 +96,39 @@ test('fetches generic filters for new elements', async () => {
     assert.deepEqual(await visible(page, 'i'), [true, false]);
 });
 
+test('inverts colours, except of pictures', async () => {
+    const picture = `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='50' height='50'><rect width='50' height='50' fill='tan'/></svg>`;
+    pages.set('/inner', ['text/html', `<!doctype html><body style="margin:0;background:white"><img src="${picture}">`]);
+    const page = await open(`<!doctype html><body style="margin:0"><img src="${picture}" style="display:block"><iframe src="/inner" style="border:0;display:block"></iframe>`, { invert: true });
+    await page.waitForTimeout(200);
+    const colour = async (x, y) => {
+        const shot = (await page.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString('base64');
+        return page.evaluate(async shot => {
+            const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
+            const context = new OffscreenCanvas(1, 1).getContext('2d');
+            context.drawImage(image, 0, 0);
+            return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        }, shot);
+    };
+    const near = (a, b) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) < 30), `${a} is not ${b}`);
+    // The page itself, below the content, and a frame are dark; pictures are as before.
+    near(await colour(200, 20), [0, 0, 0]);
+    near(await colour(200, 500), [0, 0, 0]);
+    near(await colour(20, 20), [210, 180, 140]);
+    near(await colour(200, 70), [0, 0, 0]);
+    near(await colour(20, 70), [210, 180, 140]);
+});
+
 test('survives pages that replace the style sheets', async () => {
     const page = await open('<!doctype html><p class=ad>1<script>document.adoptedStyleSheets=[]</script>', { hide: ['.ad'] });
     await page.waitForTimeout(200);
     assert.deepEqual(await visible(page, 'p'), [false]);
+});
+
+test('hides blocked images and frames', async () => {
+    const page = await open('<!doctype html><img src=/blocked.png><img src=/broken.png><iframe src=/blocked></iframe><iframe src=/fine></iframe>', {});
+    await page.waitForTimeout(200);
+    assert.deepEqual(await visible(page, 'img,iframe'), [false, true, false, true]);
 });
 
 test('scriptlets run before the page, and errors do not stop others', async () => {
@@ -148,7 +178,7 @@ test('storage in frames where the script does not run', async () => {
         r.push(look(() => g.contentWindow.localStorage.x), f.contentWindow === f.contentWindow, f.contentDocument instanceof f.contentWindow.Document);
         </script><iframe src="${other}/own.js"></iframe>`]);
     const page = await (await browser.newContext()).newPage();
-    await page.addInitScript(plan => { window.theBridge = { frame: () => JSON.stringify(plan), generic: () => '[]', report() { } }; }, { ...PLAN, noStorage: true });
+    await page.addInitScript(plan => { window.theBridge = { frame: () => JSON.stringify(plan), generic: () => '[]', report() { }, blocked() { } }; }, { ...PLAN, noStorage: true });
     await page.addInitScript(only);
     await page.goto(origin + '/page');
     assert.deepEqual(await page.evaluate('r'), ['SecurityError', 'SecurityError', 'undefined', 'SecurityError', true, true]);

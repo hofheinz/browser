@@ -26,7 +26,7 @@ fun startView(activity: MainActivity): View = ScrollView(activity).apply {
         }
         val bookmarks = Bookmarks(activity.core).all()
         for (b in bookmarks.filter { it.folder.isEmpty() }.take(30)) {
-            row(b.title.ifEmpty { b.url }, null, context.tinted(R.drawable.ic_bookmark, android.R.attr.textColorSecondary)) { activity.load(b.url) }.title.maxLines = 1
+            row(b.title.ifEmpty { b.url }, null, context.tinted(R.drawable.ic_bookmark, android.R.attr.textColorSecondary)) { activity.load(b.url) }.single()
         }
     })
 }

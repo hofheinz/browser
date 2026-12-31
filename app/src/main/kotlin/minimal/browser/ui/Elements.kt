@@ -3,13 +3,19 @@ package minimal.browser.ui
 import android.view.View
 import minimal.browser.R
 import minimal.browser.web.Tab
+import minimal.browser.web.isWeb
 import org.json.JSONObject
 
 /** Everything the bars show, computed once for all of them. */
-class State(val tab: Tab?, val position: Int, val count: Int, val site: JSONObject, val fullScreen: Boolean, val canReopen: Boolean, val syncing: Boolean) {
+class State(
+    val tab: Tab?, val position: Int, val count: Int, val site: JSONObject, val fullScreen: Boolean, val canReopen: Boolean, val syncing: Boolean,
+    /** To show the settings of a site that is not open. */
+    val preview: Boolean = false,
+) {
     val url = tab?.url ?: ""
     val blocked = tab?.record?.blocked?.get() ?: 0
     val loading = tab?.isLoading == true
+    val hasPage = url.isWeb
 }
 
 /** How an element looks at the moment. */
@@ -42,7 +48,7 @@ class Element(
             val text = if (value.label != 0) activity.getString(value.label) else value.value
             val count = if (name == "filters" && value.look != Look.OFF && state.blocked > 0) state.blocked else 0
             return Appearance(
-                icon, value.look, state.tab != null, policy.isOwn(state.site), if (count > 999) "999+" else if (count > 0) "$count" else null,
+                icon, value.look, state.hasPage || state.preview, policy.isOwn(state.site), if (count > 999) "999+" else if (count > 0) "$count" else null,
                 "$label: $text" + if (count > 0) ", " + activity.resources.getQuantityString(R.plurals.requests_blocked, count, count) else "",
             )
         }
@@ -66,11 +72,11 @@ object Elements {
         add(simple("back", R.string.back, R.drawable.ic_back, { it.tab?.canGoBack == true }, { showHistory(it) }) { goBack() })
         add(simple("forward", R.string.forward, R.drawable.ic_forward, { it.tab?.canGoForward == true }, { showHistory(it) }) { browser.current?.forward() })
         add(Element("reload", R.string.reload, R.drawable.ic_reload, appearance = {
-            Appearance(if (it.loading) R.drawable.ic_close else icon, enabled = it.tab != null, description = "")
+            Appearance(if (it.loading) R.drawable.ic_close else icon, enabled = it.hasPage || it.loading, description = "")
         }) { browser.current?.let { if (it.isLoading) it.stop() else it.reload() } })
         add(simple("home", R.string.home, R.drawable.ic_home) { goHome() })
-        add(simple("top", R.string.page_top, R.drawable.ic_top) { scrollPage(false) })
-        add(simple("bottom", R.string.page_bottom, R.drawable.ic_bottom) { scrollPage(true) })
+        add(simple("top", R.string.page_top, R.drawable.ic_top, { it.hasPage }) { scrollPage(false) })
+        add(simple("bottom", R.string.page_bottom, R.drawable.ic_bottom, { it.hasPage }) { scrollPage(true) })
 
         add(simple(URL, R.string.address, R.drawable.ic_link, long = { showAddressMenu(it) }) { editAddress() })
         add(simple(TITLE, R.string.page_title, R.drawable.ic_font) { editAddress() })
@@ -81,26 +87,26 @@ object Elements {
         add(simple("tab-new", R.string.tab_new, R.drawable.ic_add, long = { openTab(true) }) { openTab(false) })
         add(simple("tab-private", R.string.tab_private, R.drawable.ic_private) { openTab(true) })
         add(simple("tab-reopen", R.string.tab_reopen, R.drawable.ic_reopen, { it.canReopen }) { browser.reopen() })
-        add(simple(TABS, R.string.tabs, R.drawable.ic_tab_close, long = { showTabMenu(it) }) { open(TabsScreen(this)) })
+        add(simple(TABS, R.string.tabs, R.drawable.ic_tabs, long = { showTabMenu(it) }) { open(TabsScreen(this)) })
 
         for (p in Policy.ALL) {
             if (p.icon == 0) continue
             add(Element(p.name, p.label, p.icon, p.mark, p, long = { showPolicyMenu(p, it) }) { change(p) })
         }
-        add(simple("container", R.string.container, R.drawable.ic_container) { open(SiteScreen(this, currentUrl())) })
-        add(simple("zoom", R.string.zoom, R.drawable.ic_zoom) { showZoom(it) })
+        add(simple("container", R.string.container, R.drawable.ic_container, { it.hasPage }) { open(SiteScreen(this, currentUrl())) })
+        add(simple("zoom", R.string.zoom, R.drawable.ic_zoom, { it.hasPage }) { showZoom(it) })
 
         add(simple("fullscreen", R.string.full_screen, R.drawable.ic_fullscreen) { toggleFullScreen() })
-        add(simple("find", R.string.find, R.drawable.ic_find) { findInPage() })
-        add(simple("share", R.string.share, R.drawable.ic_share) { sharePage() })
-        add(simple("copy-url", R.string.copy_address, R.drawable.ic_link) { copy(currentUrl()) })
-        add(simple("open-in", R.string.open_in_app, R.drawable.ic_open_in) { openInApp() })
-        add(simple("bookmark", R.string.bookmark_add, R.drawable.ic_bookmark_add) { addBookmark() })
+        add(simple("find", R.string.find, R.drawable.ic_find, { it.hasPage }) { findInPage() })
+        add(simple("share", R.string.share, R.drawable.ic_share, { it.hasPage }) { sharePage() })
+        add(simple("copy-url", R.string.copy_address, R.drawable.ic_link, { it.hasPage }) { copy(currentUrl()) })
+        add(simple("open-in", R.string.open_in_app, R.drawable.ic_open_in, { it.hasPage }) { openInApp() })
+        add(simple("bookmark", R.string.bookmark_add, R.drawable.ic_bookmark_add, { it.hasPage }) { addBookmark() })
         add(simple("bookmarks", R.string.bookmarks, R.drawable.ic_bookmarks) { open(BookmarksScreen(this)) })
         add(simple("downloads", R.string.downloads, R.drawable.ic_download) { showDownloads() })
-        add(simple("log", R.string.request_log, R.drawable.ic_log) { open(LogScreen(this)) })
-        add(simple("site", R.string.site_settings, R.drawable.ic_site) { open(SiteScreen(this, currentUrl())) })
-        add(simple("clear-site", R.string.clear_site, R.drawable.ic_clear) { clearSite() })
+        add(simple("log", R.string.request_log, R.drawable.ic_log, { it.hasPage }) { open(LogScreen(this)) })
+        add(simple("site", R.string.site_settings, R.drawable.ic_site, { it.hasPage }) { open(SiteScreen(this, currentUrl())) })
+        add(simple("clear-site", R.string.clear_site, R.drawable.ic_clear, { it.hasPage }) { clearSite() })
         add(simple("storage-manager", R.string.storage_manager, R.drawable.ic_storage) { open(StorageScreen(this)) })
         add(simple("sync", R.string.sync_now, R.drawable.ic_sync, { !it.syncing }, { open(SyncScreen(this)) }) { syncNow() })
         add(simple("settings", R.string.settings, R.drawable.ic_settings) { open(SettingsScreen(this)) })

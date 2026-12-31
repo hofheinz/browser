@@ -89,8 +89,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            // Those without a tap are blocked in onCreateWindow, so that they appear in the log.
-            javaScriptCanOpenWindowsAutomatically = true
+            // Without a tap, pages get the same answer as in other browsers.
+            javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(true)
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -197,6 +197,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         val source = if (href.isWeb) href else origin
         if (source.isWeb) tab.touch(config.profile, source)
     }
+
+    override fun wasBlocked(url: String) = record.hasBlocked(url) || next?.hasBlocked(url) == true
 
     override fun policyBlocked(url: String, directive: String) {
         val kind = when (directive.substringBefore("-src")) {

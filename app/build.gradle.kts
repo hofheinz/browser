@@ -74,6 +74,8 @@ android {
         includeInBundle = false
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     lint {
         warningsAsErrors = false
         abortOnError = true
@@ -97,11 +99,27 @@ androidComponents.onVariants { variant ->
     variant.sources.jniLibs?.addGeneratedSourceDirectory(buildCore, BuildCore::output)
 }
 
+// Unit tests use the core as well, built for the machine they run on.
+val buildHostCore = tasks.register<Exec>("buildHostCore") {
+    workingDir(rootProject.file("core"))
+    commandLine("cargo", "build", "--locked", "--release", "--package", "browser-jni")
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(buildHostCore)
+    systemProperty("java.library.path", rootProject.file("core/target/release").path)
+    systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
+    // Robolectric reaches into the JDK.
+    jvmArgs("--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.util=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
+}
+
 dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
     // Android's own client does not know the methods of WebDAV.
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     testImplementation("junit:junit:4.13.2")
+    // Shows screens without a device.
+    testImplementation("org.robolectric:robolectric:4.18.1")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

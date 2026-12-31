@@ -50,7 +50,7 @@ class BookmarksScreen(activity: MainActivity) : ListScreen(activity, activity.ge
                 row(b.title.ifEmpty { b.url }, b.url, context.tinted(R.drawable.ic_bookmark, android.R.attr.textColorSecondary), more) {
                     close()
                     this@BookmarksScreen.activity.load(b.url)
-                }.summary.maxLines = 1
+                }.single()
             }
         }
     }

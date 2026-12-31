@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.text.TextPaint
 import android.text.TextUtils
@@ -115,6 +116,19 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
         return true
     }
 
+    /** Only shows the state, and does nothing. */
+    var isPicture = false
+        set(value) {
+            field = value
+            isClickable = !value
+            isLongClickable = !value
+            isFocusable = !value
+            if (!value) return
+            setBackground(null)
+            setOnTouchListener(null)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
     fun update(state: State) {
         this.state = state
         if (decoration) return
@@ -147,8 +161,13 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
         }
     }
 
+    private val icons = HashMap<Int, Drawable>()
+
+    /** Of our own, because colours would otherwise also change elsewhere. */
+    private fun icon(id: Int) = icons.getOrPut(id) { context.getDrawable(id)!!.mutate() }
+
     private fun drawIcon(canvas: Canvas) {
-        val icon = context.getDrawable(appearance.icon)!!
+        val icon = icon(appearance.icon)
         val half = dp(12f)
         val x = width / 2f
         val y = height / 2f
@@ -163,6 +182,7 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
             for ((width, c) in listOf(5f to background, 2f to foreground)) {
                 paint.strokeWidth = dp(width)
                 paint.color = c
+                if (c == foreground && !appearance.enabled) paint.alpha = 90
                 canvas.drawLine(x - dp(10f), y - dp(10f), x + dp(10f), y + dp(10f), paint)
             }
         }
@@ -176,6 +196,7 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
             paint.color = background
             canvas.drawRoundRect(box, dp(6f), dp(6f), paint)
             paint.color = if (appearance.badge != null) accent else color
+            if (!appearance.enabled) paint.alpha = 90
             canvas.drawText(badge, box.left + dp(3f), box.bottom - dp(3f), paint)
             paint.typeface = Typeface.DEFAULT
         }
@@ -233,7 +254,7 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
         }
         val notice = state?.tab?.notice != null
         if (url.startsWith("http://") || notice) {
-            val icon = context.getDrawable(if (notice) R.drawable.ic_warning else R.drawable.ic_insecure)!!
+            val icon = icon(if (notice) R.drawable.ic_warning else R.drawable.ic_insecure)
             val size = dp(16f).toInt()
             icon.setBounds(left.toInt(), (height - size) / 2, left.toInt() + size, (height + size) / 2)
             icon.setTint(warning)

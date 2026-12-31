@@ -110,6 +110,8 @@ impl Location<'_> {
 #[serde(rename_all = "camelCase")]
 pub struct FramePlan {
     pub no_storage: bool,
+    /// Whether to invert colours.
+    pub invert: bool,
     pub csp: Vec<String>,
     pub calls: Vec<Vec<String>>,
     /// Whether to hide elements at all.
@@ -131,6 +133,7 @@ pub fn frame_plan(store: &Store, filters: &Filters, frame: &Location, found: &Pa
     let third_party = !frame.top.is_empty() && host::is_third_party(&plan.host, host::of_url(&document).unwrap_or(""));
     let mut result = FramePlan {
         no_storage: plan.storage == "block" || third_party && !plan.third_party_cookies,
+        invert: plan.dark == "css",
         csp: plan.csp,
         calls: Vec::new(),
         filter: false,
@@ -652,5 +655,6 @@ mod tests {
         s.apply(&[crate::store::Change::new(crate::store::TRUSTED, "page.example", true)], 1).unwrap();
         let p = of(&s, sub);
         assert!(p.no_storage && !p.filter && p.calls.is_empty() && p.csp.is_empty());
+        assert!(!p.invert && of(&store("dark: page.example css"), sub).invert);
     }
 }

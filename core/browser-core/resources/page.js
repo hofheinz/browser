@@ -18,6 +18,7 @@ const scriptlets = () => {
     const frame = bridge.frame.bind(bridge, '@TOKEN@');
     const generic = bridge.generic.bind(bridge, '@TOKEN@');
     const report = bridge.report.bind(bridge, '@TOKEN@');
+    const blocked = bridge.blocked.bind(bridge, '@TOKEN@');
     const { parse, stringify } = JSON;
 
     const ancestors = location.ancestorOrigins;
@@ -34,7 +35,11 @@ const scriptlets = () => {
     if (plan.noStorage) denyStorage();
     addPolicies(plan.csp);
     if (plan.calls.length) runScriptlets(plan.calls);
-    if (plan.filter) hideElements();
+    if (plan.invert) invert();
+    if (plan.filter) {
+        hideElements();
+        hideBlocked();
+    }
 
     // The page behaves as if the user had blocked storage in Chrome: access throws.
     function denyStorage() {
@@ -112,6 +117,42 @@ const scriptlets = () => {
         }
     }
 
+    // Adds a style sheet of our own, or adds it again if the page has removed it.
+    function attach(sheet) {
+        const sheets = document.adoptedStyleSheets;
+        if (!sheets.includes(sheet)) document.adoptedStyleSheets = [...sheets, sheet];
+    }
+
+    // Light becomes dark, but colours stay similar. Pictures are inverted twice, which only changes
+    // very bright colours. Frames are inverted together with the page, so that only the pictures in
+    // them need something.
+    function invert() {
+        const sheet = new CSSStyleSheet();
+        const filter = '{filter:invert(1) hue-rotate(180deg)!important}';
+        sheet.insertRule('img,video,image' + filter);
+        if (!depth) {
+            sheet.insertRule(':root' + filter);
+            sheet.insertRule(':where(:root){background-color:#fff}');
+        }
+        attach(sheet);
+        document.addEventListener('DOMContentLoaded', () => attach(sheet));
+        addEventListener('load', () => attach(sheet));
+    }
+
+    // Images and frames that were not loaded leave no empty space.
+    function hideBlocked() {
+        const check = event => {
+            const element = event.target;
+            const type = element?.localName;
+            // Frames never report errors.
+            if (type !== (event.type === 'error' ? 'img' : 'iframe')) return;
+            const url = type === 'img' ? element.currentSrc : element.src;
+            if (/^https?:/.test(url) && blocked(url)) element.style.setProperty('display', 'none', 'important');
+        };
+        document.addEventListener('error', check, true);
+        document.addEventListener('load', check, true);
+    }
+
     function hideElements() {
         const sheet = new CSSStyleSheet();
         const hide = selector => selector + '{display:none!important}';
@@ -127,11 +168,7 @@ const scriptlets = () => {
             sheet.replaceSync('');
             initial.forEach(add);
         }
-        const attach = () => {
-            const sheets = document.adoptedStyleSheets;
-            if (!sheets.includes(sheet)) document.adoptedStyleSheets = [...sheets, sheet];
-        };
-        attach();
+        attach(sheet);
 
         const procedural = plan.procedural.map(compile).filter(f => f);
         const seen = new Set();
@@ -141,7 +178,7 @@ const scriptlets = () => {
 
         const work = () => {
             scheduled = false;
-            attach();
+            attach(sheet);
             const roots = added;
             added = [];
             if (plan.generic) findGeneric(roots);

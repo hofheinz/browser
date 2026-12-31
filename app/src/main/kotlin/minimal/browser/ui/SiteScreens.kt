@@ -1,6 +1,7 @@
 package minimal.browser.ui
 
 import android.content.Intent
+import android.view.View
 import android.widget.LinearLayout
 import minimal.browser.R
 import minimal.browser.core.Lifetime
@@ -35,7 +36,10 @@ class SiteScreen(activity: MainActivity, private val page: String) :
                 "*" -> text(R.string.source_default)
                 else -> text(R.string.source_site, s)
             }
-            val icon = if (policy.icon != 0) context.tinted(policy.icon) else context.tinted(R.drawable.ic_check).apply { alpha = 0 }
+            val icon = if (policy.icon == 0) View(context) else ElementView(this@SiteScreen.activity, Item(policy.name)).apply {
+                isPicture = true
+                update(State(null, 0, 0, view, false, false, false, preview = true))
+            }
             val name = if (value.label != 0) text(value.label) else value.value
             row(text(policy.label), if (plan.host.isEmpty()) name else "$name · $source", icon) {
                 val inherit = plan.host.isNotEmpty()

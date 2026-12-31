@@ -178,7 +178,7 @@ class MainActivity : Activity(), Browser.Ui {
         val view = tab?.current?.view
         val notice = tab?.notice
         // The page stays below, invisible, so that it can come back.
-        val wanted: Any = notice ?: view ?: (tab to (tab?.isLoading == true))
+        val wanted: Any = notice ?: view ?: if (tab?.isLoading == true) tab else tab to core.get("bookmark").toString()
         if (wanted != shownNotice) {
             shownNotice = wanted
             shown?.let { content.removeView(it) }
