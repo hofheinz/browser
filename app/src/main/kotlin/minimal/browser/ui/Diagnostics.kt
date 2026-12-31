@@ -93,6 +93,7 @@ class DiagnosticsScreen(activity: MainActivity) : ListScreen(activity, activity.
         }
         heading(R.string.licenses)
         note(text(R.string.licenses_text))
+        row(text(R.string.licenses_all)) { activity.open(LicensesScreen(activity)) }
     }
 
     companion object {
@@ -107,5 +108,24 @@ class DiagnosticsScreen(activity: MainActivity) : ListScreen(activity, activity.
             WebViewFeature.ALGORITHMIC_DARKENING to R.string.needs_darkening,
         )
         val isComplete get() = REQUIRED.all { supports(it.first) }
+    }
+}
+
+/** See tools/dev/licenses.py. */
+class LicensesScreen(activity: MainActivity) : ListScreen(activity, activity.getString(R.string.licenses)) {
+    override fun signature() = 0
+
+    override fun LinearLayout.fill() {
+        val sections = context.assets.open("licenses.txt").use { String(it.readBytes()) }.split("\n\n" + "=".repeat(40) + "\n\n")
+        note(sections[0])
+        for (section in sections.drop(1)) {
+            val names = section.substringBefore("\n\n")
+            row(names) {
+                activity.dialog(names.lineSequence().first()) {
+                    setMessage(section)
+                    setPositiveButton(android.R.string.ok, null)
+                }
+            }
+        }
     }
 }

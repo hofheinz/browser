@@ -24,7 +24,11 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
-class Download(val tab: Tab, val url: String, val disposition: String?, val type: String?, val length: Long, val referrer: String)
+/** @param cookies for the request, where they are allowed. */
+class Download(
+    val tab: Tab, val url: String, val disposition: String?, val type: String?, val length: Long, val referrer: String,
+    val cookies: String?, val userAgent: String, val isInsecure: Boolean = isInsecure(url),
+)
 
 /**
  * The context of a WebView. Activities come and go, but WebView asks for the theme again and again
@@ -61,6 +65,8 @@ class Browser(val context: Context, val core: Core, directory: File, shared: Pro
         fun changed()
         fun external(tab: Tab, url: String, gesture: Boolean)
         fun download(download: Download)
+        /** The user tapped something that wanted to open a window, but the settings do not allow it. */
+        fun popupRefused(tab: Tab)
         fun pressedLong(segment: Segment): Boolean
         fun scrolled(tab: Tab, now: Int, before: Int)
         fun askCredentials(tab: Tab, host: String, realm: String, answer: (Pair<String, String>?) -> Unit)
@@ -68,7 +74,7 @@ class Browser(val context: Context, val core: Core, directory: File, shared: Pro
         /** Answers with the resources that are granted. */
         fun askPermission(tab: Tab, origin: String, resources: List<String>, answer: (List<String>) -> Unit)
         fun chooseFiles(params: WebChromeClient.FileChooserParams, callback: ValueCallback<Array<Uri>>)
-        fun fullScreen(view: View, ended: () -> Unit)
+        fun fullScreen(tab: Tab, view: View, ended: () -> Unit)
         fun endFullScreen()
     }
 
@@ -211,7 +217,8 @@ class Browser(val context: Context, val core: Core, directory: File, shared: Pro
     private fun interceptServiceWorker(profile: String, request: WebResourceRequest): WebResourceResponse? {
         val url = request.url.toString()
         if (!url.isWeb) return null
-        val page = request.requestHeaders.entries.firstOrNull { it.key.equals("Referer", true) }?.value ?: url
+        // If it hides where it comes from, only what holds everywhere applies.
+        val page = Segment.source(request.requestHeaders) ?: "https://unknown.invalid/"
         return Segment.response(core.check(page, url, request.method, false, request.requestHeaders), request.requestHeaders)
     }
 

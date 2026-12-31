@@ -12,13 +12,14 @@ private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 /**
  * What the page script of one WebView can call. Methods run on a thread of WebView, while the
- * script waits. Arguments are not to be trusted: at worst, they come from the page.
+ * script waits. Arguments are not to be trusted: at worst, they come from the page. In particular,
+ * the page could claim here to be another one, so nothing of this may change what the user sees.
  */
 class Bridge(private val core: Core, private val token: String, private val owner: Owner) {
     interface Owner {
         val url: String
-        /** A document starts. `origin` is that of the document, `top` is empty for the page itself. */
-        fun documentStarted(href: String, origin: String, top: String)
+        /** A document starts, in the page itself or in a frame. */
+        fun documentStarted(href: String, origin: String)
         /** The policy of the page blocked something. */
         fun policyBlocked(url: String, directive: String)
         fun wasBlocked(url: String): Boolean
@@ -27,7 +28,7 @@ class Bridge(private val core: Core, private val token: String, private val owne
     @JavascriptInterface
     fun frame(token: String?, href: String?, origin: String?, top: String?): String? {
         if (token != this.token || href == null || origin == null || top == null) return null
-        owner.documentStarted(href, origin, top)
+        owner.documentStarted(href, origin)
         return core.frame(owner.url, href, origin, top)
     }
 

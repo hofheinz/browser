@@ -136,6 +136,54 @@ test('scriptlets run before the page, and errors do not stop others', async () =
     assert.equal(await page.evaluate('saw'), 'v');
 });
 
+test('policies in documents that are not HTML', async () => {
+    const xhtml = 'xmlns="http://www.w3.org/1999/xhtml"';
+    const script = `<script ${xhtml}>document.documentElement.setAttribute('ran','')</script>`;
+    for (const [type, body] of [
+        ['application/xhtml+xml', `<html ${xhtml}><head><title>x</title></head><body>${script}</body></html>`],
+        ['application/xml', `<feed><title>x</title>${script}</feed>`],
+        ['text/xml', `<?xml version="1.0"?><!-- c --><html>${script}</html>`],
+        ['image/svg+xml', `<svg xmlns="http://www.w3.org/2000/svg"><script>document.documentElement.setAttribute('ran','')</script><rect/></svg>`],
+    ]) {
+        for (const csp of [[], ["script-src *"]]) {
+            pages.set('/xml', [type, body]);
+            const page = await open('<!doctype html>', { csp });
+            await page.goto(origin + '/xml');
+            assert.equal(await page.evaluate('document.documentElement.hasAttribute("ran")'), !csp.length, `${type} ${csp}`);
+            assert.match(body, new RegExp('<' + await page.evaluate('document.documentElement.localName')));
+        }
+    }
+});
+
+test('workers in frames have no storage', async () => {
+    const look = `
+        const all = [typeof indexedDB, typeof caches, typeof navigator.storage, typeof navigator.storageBuckets, typeof Worker];
+        for (let o = self; o; o = Object.getPrototypeOf(o)) if (Object.getOwnPropertyDescriptor(o, 'indexedDB')?.get) all.push('getter');`;
+    pages.set('/w/worker.js', ['text/javascript', `${look} importScripts('part.js'); fetch('data.txt').then(r => r.text()).then(t => postMessage([...all, part, t]))`]);
+    pages.set('/w/plain.js', ['text/javascript', `${look} postMessage(all)`]);
+    pages.set('/w/part.js', ['text/javascript', 'var part = "part"']);
+    pages.set('/w/data.txt', ['text/plain', 'data']);
+    const page = await open('<!doctype html>', { noStorage: true, csp: ['worker-src blob:'] });
+    const ask = code => page.evaluate(`new Promise(r=>{try{const w=${code};w.onmessage=e=>r(e.data.join());w.onerror=e=>r('error '+e.message)}catch(e){r(e.name)}})`);
+    const none = 'undefined,undefined,undefined,undefined,undefined';
+    assert.equal(await ask("new Worker('/w/worker.js')"), none + ',part,data');
+    const own = JSON.stringify(`${look} postMessage(all)`);
+    assert.equal(await ask(`(()=>{const u=URL.createObjectURL(new Blob([${own}]));const w=new Worker(u);URL.revokeObjectURL(u);return w})()`), none);
+    assert.equal(await ask(`new Worker(URL.createObjectURL(new Blob([${own}],{type:'text/javascript'})),{type:'module'})`), none);
+    assert.equal(await ask("new Worker('/w/worker.js',{type:'module'})"), 'SecurityError');
+    // Nothing leads to the original.
+    assert.equal(await page.evaluate("Object.getPrototypeOf(Worker) === Function.prototype && Worker.prototype.constructor === Worker"), true);
+    assert.equal(await ask("new (class Mine extends Worker { get mine() { return 1 } })('/w/worker.js')"), none + ',part,data');
+    assert.deepEqual(await page.evaluate("[typeof SharedWorker, typeof navigator.storageBuckets, typeof sharedStorage, new Worker('/w/worker.js') instanceof Worker]"), ['undefined', 'undefined', 'undefined', true]);
+
+    const strict = await open('<!doctype html>', { noStorage: true, csp: ['worker-src blob:'] }, {}, { 'content-security-policy': "require-trusted-types-for 'script'" });
+    assert.equal(await strict.evaluate(`new Promise(r => {
+        const w = new Worker(trustedTypes.createPolicy('p', { createScriptURL: u => u }).createScriptURL('/w/plain.js'));
+        w.onmessage = e => r(e.data.join()); w.onerror = e => r('error ' + e.message);
+    })`), none);
+    assert.equal(await strict.evaluate("(() => { try { new Worker('/w/plain.js') } catch (e) { return e.name } })()"), 'TypeError');
+});
+
 test('policies', async () => {
     pages.set('/own.js', ['text/javascript', 'window.own=1']);
     const page = await open('<!doctype html><script>window.inline=1</script><script src=/own.js></script>',

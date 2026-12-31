@@ -89,8 +89,24 @@ pub fn is_third_party(source: &str, destination: &str) -> bool {
     !is_within(destination, site(source))
 }
 
-/// Host of an absolute URL, without port, user info or validation of the rest.
+/// Host of an absolute URL, without port, user info or validation of the rest. For `blob:` URLs, the
+/// host of the page that made them. Without the dot some hosts end with, as it leads to the same
+/// server.
 pub fn of_url(url: &str) -> Option<&str> {
+    let host = raw(url)?.trim_end_matches('.');
+    (!host.is_empty()).then_some(host)
+}
+
+/// `https://example.com./` as `https://example.com/`. For browsers these are two sites, with
+/// cookies and storage of their own, which could be used to get around the settings of the first.
+pub fn without_dot(url: &str) -> Option<String> {
+    let host = raw(url)?;
+    let start = host.as_ptr() as usize - url.as_ptr() as usize;
+    let trimmed = host.trim_end_matches('.');
+    (trimmed.len() < host.len()).then(|| format!("{}{trimmed}{}", &url[..start], &url[start + host.len()..]))
+}
+
+fn raw(url: &str) -> Option<&str> {
     let after = &url[url.find("://")? + 3..];
     let end = after.find(['/', '?', '#', '\\']).unwrap_or(after.len());
     let authority = &after[..end];
@@ -116,6 +132,15 @@ mod tests {
         assert_eq!(normalize("a b"), None);
         assert_eq!(normalize("a/b"), None);
         assert_eq!(normalize("*"), None);
+    }
+
+    #[test]
+    fn hosts_of_urls() {
+        assert_eq!(of_url("https://u:p@a.example.:8080/x"), Some("a.example"));
+        assert_eq!(of_url("blob:https://a.example/1-2"), Some("a.example"));
+        assert_eq!((of_url("about:blank#//bank.example"), of_url("https://./")), (None, None));
+        assert_eq!(without_dot("https://u:p@a.example.:8080/x.").as_deref(), Some("https://u:p@a.example:8080/x."));
+        assert_eq!((without_dot("https://a.example/x."), without_dot("https://[::1]/")), (None, None));
     }
 
     #[test]

@@ -52,6 +52,8 @@ echo "::endgroup::"
 echo "::group::Screenshots"
 for f in "$out"/screenshots/*.jpg; do [ -f "$f" ] && echo "SCREENSHOT $(basename "$f" .jpg) $(base64 -w0 "$f")"; done
 echo "::endgroup::"
+
+.github/scripts/release.sh "$out" || status=1
 "$adb" emu kill || true
 # "am instrument" reports failures only in its output.
 grep -q '^OK (' "$out/tests.txt" || status=1

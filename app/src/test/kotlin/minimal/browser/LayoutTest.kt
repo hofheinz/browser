@@ -7,6 +7,7 @@ import minimal.browser.ui.Item
 import minimal.browser.ui.Layout
 import minimal.browser.ui.LayoutException
 import minimal.browser.ui.Policy
+import minimal.browser.ui.ShownAddress
 import minimal.browser.ui.distribute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -84,5 +85,18 @@ class LayoutTest {
         assertEquals(listOf("example.com", "*"), Policy.hosts("example.com", "*"))
         assertEquals(listOf("*"), Policy.hosts("", "*"))
         assertEquals(listOf("192.168.1.1"), Policy.hosts("192.168.1.1", "192.168.1.1"))
+    }
+
+    @Test fun shownAddresses() {
+        fun shown(url: String) = ShownAddress.of(url).let { it.host to it.rest }
+        assertEquals("a.example:8080" to "/x?y#z", shown("https://user:bank.example@a.example:8080/x?y#z"))
+        assertEquals("a.example" to "", shown("http://a.example/"))
+        assertEquals("a.example" to "?//bank.example", shown("https://a.example?//bank.example"))
+        assertEquals("a.example" to "", shown("blob:https://a.example/https://bank.example/"))
+        assertEquals("blob:" to "", shown("blob:null/https://bank.example/"))
+        assertEquals("about:" to "", shown("about:blank#https://bank.example/"))
+        assertEquals("data:" to "", shown("data:text/html,https://bank.example/"))
+        assertEquals("about:blank" to "", shown("about:blank"))
+        assertEquals("" to "", shown(""))
     }
 }

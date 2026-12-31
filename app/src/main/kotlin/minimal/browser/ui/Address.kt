@@ -1,5 +1,7 @@
 package minimal.browser.ui
 
+import minimal.browser.web.Segment
+import minimal.browser.web.isWeb
 import java.net.IDN
 import java.net.URLEncoder
 
@@ -48,6 +50,31 @@ object Address {
             (if (user.isEmpty()) "" else "$user@") + IDN.toASCII(authority.substringAfterLast('@'), IDN.ALLOW_UNASSIGNED).lowercase()
         } catch (_: IllegalArgumentException) {
             authority
+        }
+    }
+}
+
+/**
+ * How to show an address: `host` tells who is responsible for the page, `rest` is only information.
+ * If nobody is known to be, the page must not be able to pretend otherwise, as `about:blank#bank.example`.
+ */
+class ShownAddress private constructor(val host: String, val rest: String) {
+    override fun toString() = host + rest
+
+    companion object {
+        /** Long texts take long to draw. */
+        private const val MAX = 1000
+
+        fun of(url: String): ShownAddress = when {
+            url.isEmpty() || url == Segment.BLANK -> ShownAddress(url, "")
+            url.isWeb -> {
+                val authority = url.substringAfter("://").takeWhile { it !in "/?#\\" }
+                val rest = url.drop(url.indexOf("://") + 3 + authority.length).take(MAX)
+                ShownAddress(authority.substringAfterLast('@').takeLast(MAX), if (rest == "/") "" else rest)
+            }
+            // Made by a page of that host.
+            url.startsWith("blob:", true) && url.drop(5).isWeb -> ShownAddress(of(url.drop(5)).host, "")
+            else -> ShownAddress(url.substringBefore(':').take(20) + ":", "")
         }
     }
 }

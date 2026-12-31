@@ -42,6 +42,7 @@ class Bench(rules: String = "", filters: String = "", private val directory: Fil
         override fun changed() = Unit
         override fun external(tab: Tab, url: String, gesture: Boolean) { events += "external $url" }
         override fun download(download: Download) { events += "download ${download.url}" }
+        override fun popupRefused(tab: Tab) { events += "popup refused" }
         override fun pressedLong(segment: Segment) = false
         override fun scrolled(tab: Tab, now: Int, before: Int) = Unit
         override fun askCredentials(tab: Tab, host: String, realm: String, answer: (Pair<String, String>?) -> Unit) {
@@ -51,7 +52,7 @@ class Bench(rules: String = "", filters: String = "", private val directory: Fil
         override fun confirm(tab: Tab, question: Int, answer: (Boolean) -> Unit) = answer(true)
         override fun askPermission(tab: Tab, origin: String, resources: List<String>, answer: (List<String>) -> Unit) = answer(grant(resources))
         override fun chooseFiles(params: WebChromeClient.FileChooserParams, callback: ValueCallback<Array<Uri>>) = callback.onReceiveValue(null)
-        override fun fullScreen(view: View, ended: () -> Unit) = Unit
+        override fun fullScreen(tab: Tab, view: View, ended: () -> Unit) = Unit
         override fun endFullScreen() = Unit
     }
 

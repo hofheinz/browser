@@ -222,14 +222,14 @@ object LinkMenu {
             options += R.string.copy_link to { activity.copy(link) }
             if (!title.isNullOrEmpty()) options += R.string.copy_text to { activity.copy(title) }
             options += R.string.share_link to { activity.share(link) }
-            if (link.isWeb) options += R.string.download_link to { Downloads(activity).ask(Downloads.of(segment, link)) }
+            if (link.isWeb) options += R.string.download_link to { Downloads(activity).follow(segment, link, false) }
         }
         if (image != null) {
             if (image.isWeb) {
                 options += R.string.open_image to { activity.browser.open(image, tab.isPrivate) }
                 options += R.string.copy_image_address to { activity.copy(image) }
             }
-            options += R.string.save_image to { Downloads(activity).ask(Downloads.of(segment, image)) }
+            options += R.string.save_image to { Downloads(activity).follow(segment, image, true) }
         }
         if (options.isEmpty()) return
         activity.dialog((link ?: image)!!.take(200)) { setItems(options.map { activity.getString(it.first) }.toTypedArray()) { _, i -> options[i].second() } }

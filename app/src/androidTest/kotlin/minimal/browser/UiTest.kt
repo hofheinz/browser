@@ -79,8 +79,9 @@ class UiTest {
         return all(automation.rootInActiveWindow)
     }
 
+    /** Some versions of Android write buttons in capitals. */
     private fun AccessibilityNodeInfo.says(text: String) = isVisibleToUser &&
-        (this.text?.toString() == text || contentDescription?.toString().let { it == text || it?.startsWith("$text: ") == true || it?.startsWith("$text ") == true })
+        (this.text?.toString().equals(text, true) || contentDescription?.toString().let { it == text || it?.startsWith("$text: ") == true || it?.startsWith("$text ") == true })
 
     private fun visible(): List<String> = nodes().filter { it.isVisibleToUser }.mapNotNull { (it.text ?: it.contentDescription)?.toString() }.filter { it.isNotBlank() }.toList()
 
@@ -99,7 +100,8 @@ class UiTest {
     /** If there are several, the one that says nothing else. */
     private fun find(text: String): AccessibilityNodeInfo? {
         val all = nodes().filter { it.says(text) }.toList()
-        return all.firstOrNull { (it.text ?: it.contentDescription).toString() == text } ?: all.firstOrNull()
+        fun exactly(ignoreCase: Boolean) = all.firstOrNull { (it.text ?: it.contentDescription).toString().equals(text, ignoreCase) }
+        return exactly(false) ?: exactly(true) ?: all.firstOrNull()
     }
 
     private fun see(text: String) = wait(text) { find(text) }
@@ -164,6 +166,36 @@ class UiTest {
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { String(it.readBytes()) }
 
     // Tests.
+
+    @Test fun popups() {
+        put("/opener", "<p><a href='/popup' target='_blank'>Another window</a></p>")
+        core.setRulesText("no-popups: a.localhost true")
+        val activity = visit("/opener")
+        touch("Another window")
+        wait("log entry") { onMain { app.browser.current!!.record!!.log.any { it.blocked && it.kind == "popup" } }.takeIf { it } }
+        Thread.sleep(1500)
+        assertEquals(1, onMain { app.browser.tabs.size })
+        assertTrue(server.hits("/popup").isEmpty())
+        core.setRulesText("")
+        touch("Another window")
+        awaitPage("/popup")
+        assertEquals(2, onMain { app.browser.tabs.size })
+        onMain { activity.goBack() }
+        awaitPage("/opener")
+        assertEquals(1, onMain { app.browser.tabs.size })
+    }
+
+    @Test fun pageFillsTheScreen() {
+        put("/full-screen", "<p><button onclick='document.documentElement.requestFullscreen()'>Fill the screen</button></p>")
+        visit("/full-screen")
+        touch("Fill the screen")
+        val hint = wait("a hint") { visible().firstOrNull { "fills the screen" in it } }
+        assertTrue(hint, hint.startsWith("a.localhost"))
+        screenshot("page-fills-the-screen")
+        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        wait("the page again") { true.takeIf { eval("''+!document.fullscreenElement") == "true" } }
+        see("Fill the screen")
+    }
 
     @Test fun scriptsAreToggled() {
         visit("/news")

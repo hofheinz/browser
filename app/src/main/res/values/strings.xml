@@ -30,6 +30,7 @@
     <string name="cosmetic_filters">Hiding elements</string>
     <string name="fonts">Web fonts</string>
     <string name="popups">Pop-ups</string>
+    <string name="popup_refused">A new window was not opened, as set for this site</string>
     <string name="autoplay">Automatic playback</string>
     <string name="unencrypted">Unencrypted connections</string>
     <string name="dark_mode">Dark mode</string>
@@ -73,6 +74,7 @@
     <string name="zoom">Text size</string>
     <string name="full_screen">Full screen</string>
     <string name="full_screen_hint">Go back to leave full screen</string>
+    <string name="page_full_screen">%1$s fills the screen. Go back to leave.</string>
     <string name="find">Find</string>
     <string name="share">Share</string>
     <string name="copy_address">Copy address</string>
@@ -120,6 +122,7 @@
     <string name="move_end">To the end</string>
     <string name="untitled">Untitled</string>
     <string name="no_app">There is no app for this.</string>
+    <string name="too_long">This is too long for that.</string>
     <string name="no_address">This is no address, and searching is turned off.</string>
     <string name="find_previous">Previous match</string>
     <string name="find_next">Next match</string>
@@ -387,6 +390,7 @@
     <string name="needs_headers">Not telling sites the name of this app</string>
     <string name="needs_darkening">Dark mode</string>
     <string name="licenses">Licences</string>
+    <string name="licenses_all">Texts of all licences</string>
     <string name="licenses_text">This app is free software under the GNU General Public License, version 3. It contains adblock-rust (MPL 2.0), resources of uBlock Origin (GPL 3), OkHttp and AndroidX (Apache 2.0), Material Symbols (Apache 2.0) and Rust libraries under the MIT, Apache 2.0, BSD and MPL licences.</string>
 
     <plurals name="requests_blocked">

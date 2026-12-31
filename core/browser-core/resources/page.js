@@ -6,6 +6,11 @@
 //
 // Page scripts share the global object with this one. Whatever is needed later is therefore
 // captured now, and nothing is left behind on `window`.
+//
+// There is one exception. If a page creates a frame, the frame first contains an empty document,
+// whose `window` stays the same when a document of the same site is loaded. The page can have
+// changed everything there before this script runs, and even get the token. So the app does not
+// believe what it is told here about the address of the page.
 (() => {
 const scriptlets = () => {
 @SCRIPTLETS@
@@ -15,10 +20,6 @@ const scriptlets = () => {
     const bridge = window['@BRIDGE@'];
     delete window['@BRIDGE@'];
     if (!bridge) return;
-    const frame = bridge.frame.bind(bridge, '@TOKEN@');
-    const generic = bridge.generic.bind(bridge, '@TOKEN@');
-    const report = bridge.report.bind(bridge, '@TOKEN@');
-    const blocked = bridge.blocked.bind(bridge, '@TOKEN@');
     const { parse, stringify } = JSON;
 
     const ancestors = location.ancestorOrigins;
@@ -27,7 +28,7 @@ const scriptlets = () => {
     const top = depth ? ancestors[depth - 1] : '';
     let plan;
     try {
-        plan = parse(frame(href, origin, top));
+        plan = parse(bridge.frame('@TOKEN@', href, origin, top));
     } catch {
         return;
     }
@@ -48,6 +49,9 @@ const scriptlets = () => {
                 Object.defineProperty(object, name, { configurable: false, enumerable: true, ...descriptor });
             } catch { }
         };
+        const remove = (object, names) => {
+            for (const name of names) if (name in object) define(object, name, { get: () => undefined });
+        };
         const done = new WeakSet();
         const patch = target => {
             if (done.has(target)) return;
@@ -56,8 +60,10 @@ const scriptlets = () => {
             const deny = () => { throw error(); };
             const reject = () => Promise.reject(error());
             for (const name of ['localStorage', 'sessionStorage']) define(target, name, { get: deny });
-            for (const name of ['indexedDB', 'caches', 'cookieStore']) define(target, name, { get: () => undefined });
+            remove(target, ['indexedDB', 'caches', 'cookieStore', 'sharedStorage', 'openDatabase', 'webkitRequestFileSystem', 'webkitResolveLocalFileSystemURL', 'SharedWorker']);
+            remove(target.Navigator.prototype, ['storageBuckets', 'webkitTemporaryStorage', 'webkitPersistentStorage']);
             if (target.StorageManager) define(target.StorageManager.prototype, 'getDirectory', { value: reject });
+            if (target === window) replaceWorker(define); else remove(target, ['Worker']);
             if (target.ServiceWorkerContainer) define(target.ServiceWorkerContainer.prototype, 'register', { value: reject });
             // This script does not run in frames that are still empty, but the page can use them.
             for (const type of ['HTMLIFrameElement', 'HTMLObjectElement']) {
@@ -80,6 +86,83 @@ const scriptlets = () => {
         patch(window);
     }
 
+    // Workers have storage of their own, so they start with a script that removes it. The policy of
+    // the document only allows workers that are blobs, like the ones made here.
+    function replaceWorker(define) {
+        const { Worker: Original, URL, Blob, DOMException, trustedTypes } = window;
+        if (!Original) return;
+        const { createObjectURL, revokeObjectURL } = URL;
+        const { apply, construct } = Reflect;
+        const start = `(${prepareWorker})`;
+        // Pages often revoke the address right after they have made the worker.
+        const blobs = Object.create(null);
+        URL.createObjectURL = object => {
+            const url = apply(createObjectURL, URL, [object]);
+            if (object instanceof Blob) blobs[url] = object;
+            return url;
+        };
+        URL.revokeObjectURL = url => {
+            delete blobs[url];
+            apply(revokeObjectURL, URL, [url]);
+        };
+        let policy;
+        // Not a subclass, because that would lead to the original.
+        const Worker = function (address, options) {
+            if (!new.target) throw new TypeError("Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+            const url = new URL(address, document.baseURI).href;
+            const blob = blobs[url];
+            // The code of modules from the network would run before ours.
+            if (!blob && (options?.type === 'module' || url.startsWith('blob:'))) {
+                throw new DOMException('Access is denied for this document.', 'SecurityError');
+            }
+            const parts = blob ? [start, '();', blob] : [start, `(${stringify(url)})`];
+            const wrapper = apply(createObjectURL, URL, [new Blob(parts, { type: 'text/javascript' })]);
+            try {
+                return construct(Original, [wrapper, options], new.target);
+            } catch (error) {
+                // The page may insist on "trusted types". Then it has given us one, not a string.
+                if (typeof address === 'string' || !trustedTypes) throw error;
+                policy ??= trustedTypes.createPolicy('worker', { createScriptURL: url => url });
+                return construct(Original, [policy.createScriptURL(wrapper), options], new.target);
+            } finally {
+                apply(revokeObjectURL, URL, [wrapper]);
+            }
+        };
+        Worker.prototype = Original.prototype;
+        define(Original.prototype, 'constructor', { value: Worker, enumerable: false });
+        define(window, 'Worker', { value: Worker, enumerable: false });
+    }
+
+    // Runs in workers, so it must not use anything from outside. Then loads the script at `base`,
+    // which relative addresses in it refer to.
+    function prepareWorker(base) {
+        const remove = (object, names) => {
+            for (let o = object; o; o = Object.getPrototypeOf(o)) {
+                for (const name of names) {
+                    if (Object.hasOwn(o, name)) Object.defineProperty(o, name, { value: undefined, configurable: false, writable: false });
+                }
+            }
+        };
+        remove(self, ['indexedDB', 'caches', 'cookieStore', 'openDatabase', 'openDatabaseSync', 'webkitRequestFileSystem', 'webkitRequestFileSystemSync',
+            'webkitResolveLocalFileSystemURL', 'webkitResolveLocalFileSystemSyncURL', 'Worker']);
+        remove(navigator, ['storage', 'storageBuckets', 'webkitTemporaryStorage', 'webkitPersistentStorage']);
+        if (!base) return;
+        const { importScripts, fetch } = self;
+        const { open } = XMLHttpRequest.prototype;
+        const absolute = url => new URL(url, base).href;
+        let trusted = url => url;
+        try {
+            const policy = trustedTypes.createPolicy('worker', { createScriptURL: url => url });
+            trusted = url => policy.createScriptURL(url);
+        } catch { }
+        self.importScripts = (...urls) => importScripts(...urls.map(url => typeof url === 'string' ? absolute(url) : trusted(absolute(url))));
+        self.fetch = (input, init) => fetch(typeof input === 'string' ? absolute(input) : input, init);
+        XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+            return open.call(this, method, absolute(url), ...rest);
+        };
+        importScripts(trusted(base));
+    }
+
     // Policies in <meta> elements apply from now on, also after the elements are removed. They have
     // to be in a <head>.
     function addPolicies(policies) {
@@ -87,20 +170,30 @@ const scriptlets = () => {
         const ours = new Set(policies);
         document.addEventListener('securitypolicyviolation', event => {
             if (!event.isTrusted || !ours.has(event.originalPolicy)) return;
-            report(stringify({ url: event.blockedURI, directive: event.effectiveDirective, frame: href }));
+            bridge.report('@TOKEN@', stringify({ url: event.blockedURI, directive: event.effectiveDirective, frame: href }));
         }, true);
         const add = () => {
             const root = document.documentElement;
             if (!root) return false;
-            const head = document.createElement('head');
+            // In XML, `createElement` would not make elements of HTML.
+            const create = name => document.createElementNS('http://www.w3.org/1999/xhtml', name);
+            const head = create('head');
             for (const policy of policies) {
-                const meta = document.createElement('meta');
+                const meta = create('meta');
                 meta.httpEquiv = 'Content-Security-Policy';
                 meta.content = policy;
                 head.append(meta);
             }
-            root.prepend(head);
-            head.remove();
+            if (root.localName === 'html' && root.namespaceURI === head.namespaceURI) {
+                root.prepend(head);
+                head.remove();
+            } else {
+                // Images, for example. They have no place for it.
+                const html = create('html');
+                html.append(head);
+                root.replaceWith(html);
+                html.replaceWith(root);
+            }
             return true;
         };
         if (add()) return;
@@ -147,7 +240,7 @@ const scriptlets = () => {
             // Frames never report errors.
             if (type !== (event.type === 'error' ? 'img' : 'iframe')) return;
             const url = type === 'img' ? element.currentSrc : element.src;
-            if (/^https?:/.test(url) && blocked(url)) element.style.setProperty('display', 'none', 'important');
+            if (/^https?:/.test(url) && bridge.blocked('@TOKEN@', url)) element.style.setProperty('display', 'none', 'important');
         };
         document.addEventListener('error', check, true);
         document.addEventListener('load', check, true);
@@ -216,7 +309,7 @@ const scriptlets = () => {
                 for (const element of root.querySelectorAll('[class],[id]')) look(element);
             }
             if (!classes.length && !ids.length) return;
-            const found = parse(generic(href, origin, top, stringify([classes, ids])));
+            const found = parse(bridge.generic('@TOKEN@', href, origin, top, stringify([classes, ids])));
             for (const selector of found) add(hide(selector));
         };
 

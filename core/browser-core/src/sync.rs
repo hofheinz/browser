@@ -131,6 +131,19 @@ impl Sync {
         self.read_only
     }
 
+    /// Whether this device may have written files that it does not remember, because it had left the
+    /// vault in between. Others would refuse a new file with a lower counter than the old one.
+    pub fn is_new(&self) -> bool {
+        self.counter == 0
+    }
+
+    /// Continues after the counter of the device's own file.
+    pub fn resume(&mut self, vault: &Vault, device: &str, content: &[u8]) {
+        if let Ok((counter, _)) = vault.unseal(device, content) {
+            self.counter = self.counter.max(counter);
+        }
+    }
+
     /// Names of the files that have to be read, given the current listing.
     pub fn wanted(&self, files: &[RemoteFile], own_device: &str) -> Vec<String> {
         files

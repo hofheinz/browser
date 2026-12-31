@@ -52,6 +52,8 @@ class MainActivity : Activity(), Browser.Ui {
         private set
 
     private lateinit var root: FrameLayout
+    /** Everything below screens. */
+    private lateinit var page: View
     private lateinit var topBars: LinearLayout
     private lateinit var bottomBars: LinearLayout
     private lateinit var content: FrameLayout
@@ -68,6 +70,8 @@ class MainActivity : Activity(), Browser.Ui {
     private val screens = ArrayList<Screen>()
     private var overlay: View? = null
     private var overlayEnded: (() -> Unit)? = null
+    private var overlayTab: Tab? = null
+    private var overlayHint: View? = null
     private var immersive = false
     private var address: AddressEditor? = null
     private var finder: FindBar? = null
@@ -84,19 +88,15 @@ class MainActivity : Activity(), Browser.Ui {
         topBars = column()
         bottomBars = column()
         content = FrameLayout(this)
-        root.addView(column {
+        page = column {
             add(topBars)
             add(content, height = 0, weight = 1f)
             add(bottomBars)
-        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        root.addView(page, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         progress = View(this).apply { setBackgroundColor(color(android.R.attr.colorAccent)) }
         content.addView(progress, FrameLayout.LayoutParams(0, dp(2), Gravity.BOTTOM or Gravity.START))
-        chip = label("", 14f).apply {
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            background = tinted(R.drawable.chip, android.R.attr.colorBackground)
-            elevation = dp(4).toFloat()
-            visibility = View.GONE
-        }
+        chip = bubble("").apply { visibility = View.GONE }
         content.addView(chip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
         content.addOnLayoutChangeListener { _, l, t, r, b, _, _, _, _ -> if (r > l && b > t) browser.viewport = Size(r - l, b - t) }
         setContentView(root)
@@ -120,6 +120,12 @@ class MainActivity : Activity(), Browser.Ui {
         if (state == null) handle(intent)
         if (browser.current == null) browser.tabs.firstOrNull()?.let { browser.select(it) }
         changed()
+    }
+
+    private fun bubble(text: String) = label(text, 14f).apply {
+        setPadding(dp(16), dp(8), dp(16), dp(8))
+        background = tinted(R.drawable.chip, android.R.attr.colorBackground)
+        elevation = dp(4).toFloat()
     }
 
     private val isNight get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -183,6 +189,7 @@ class MainActivity : Activity(), Browser.Ui {
         updateBars()
         val view = tab?.current?.view
         val notice = tab?.notice
+        if (overlay != null && tab !== overlayTab) endFullScreen()
         // The page stays below, invisible, so that it can come back.
         val wanted: Any = notice ?: view ?: if (tab?.isLoading == true) tab else tab to core.get("bookmark").toString()
         if (wanted != shownNotice) {
@@ -255,7 +262,7 @@ class MainActivity : Activity(), Browser.Ui {
      * shown for a moment whenever it changes.
      */
     private fun announceHost(state: State) {
-        val host = Uri.parse(state.url).host.orEmpty()
+        val host = if (state.url == Segment.BLANK && state.tab?.opener == null) "" else ShownAddress.of(state.url).host
         // Before that, nothing counts as shown.
         if (!content.isAttachedToWindow || host == chipHost) return
         chipHost = host
@@ -289,6 +296,8 @@ class MainActivity : Activity(), Browser.Ui {
         screens.lastOrNull()?.view?.visibility = View.INVISIBLE
         screens += screen
         root.addView(screen.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // It is covered, but still visible as far as Android knows.
+        page.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         screen.view.requestFocus()
     }
 
@@ -301,7 +310,10 @@ class MainActivity : Activity(), Browser.Ui {
             it.view.visibility = View.VISIBLE
             it.refresh()
         }
-        if (screens.isEmpty()) shown?.requestFocus()
+        if (screens.isEmpty()) {
+            page.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            shown?.requestFocus()
+        }
     }
 
     fun closeScreens() {
@@ -433,12 +445,20 @@ class MainActivity : Activity(), Browser.Ui {
     fun copy(text: String) {
         val clip = ClipData.newPlainText(getString(R.string.address), text)
         if (browser.current?.isPrivate == true) clip.description.extras = android.os.PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        try {
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        } catch (_: RuntimeException) {
+            message(getString(R.string.too_long))
+        }
     }
 
     fun pasted(): String? = getSystemService(ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
 
-    fun share(text: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+    fun share(text: String) = try {
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+    } catch (_: RuntimeException) {
+        message(getString(R.string.too_long))
+    }
 
     fun sharePage() = share(currentUrl().ifEmpty { return })
 
@@ -447,7 +467,7 @@ class MainActivity : Activity(), Browser.Ui {
         try {
             // Without this browser in the list.
             startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(url)), null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName)))
-        } catch (_: ActivityNotFoundException) {
+        } catch (_: RuntimeException) {
             message(getString(R.string.no_app))
         }
     }
@@ -633,17 +653,24 @@ class MainActivity : Activity(), Browser.Ui {
         intent.component = null
         intent.selector = null
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        // Files are none of their business.
+        if (intent.scheme?.lowercase() in setOf("file", "content")) return
         val fallback = intent.getStringExtra("browser_fallback_url")
-        val question = getString(R.string.open_app_question, Uri.parse(tab.url).host.orEmpty(), if (url.length > 200) url.take(200) + "…" else url)
+        val question = getString(R.string.open_app_question, ShownAddress.of(tab.url).host, if (url.length > 200) url.take(200) + "…" else url)
         ask(question, R.string.open) {
             try {
                 startActivity(intent)
             } catch (_: ActivityNotFoundException) {
                 if (fallback != null && fallback.isWeb) tab.load(fallback) else message(getString(R.string.no_app))
-            } catch (_: SecurityException) {
+            } catch (_: RuntimeException) {
+                // Not allowed, or too large, and so on. Pages must not be able to crash the browser.
                 message(getString(R.string.no_app))
             }
         }
+    }
+
+    override fun popupRefused(tab: Tab) {
+        if (tab === browser.current) message(getString(R.string.popup_refused))
     }
 
     override fun download(download: Download) = Downloads(this).ask(download)
@@ -738,18 +765,28 @@ class MainActivity : Activity(), Browser.Ui {
         }
     }
 
-    override fun fullScreen(view: View, ended: () -> Unit) {
+    override fun fullScreen(tab: Tab, view: View, ended: () -> Unit) {
         endFullScreen()
+        if (tab !== browser.current) return ended()
         overlay = view.apply { setBackgroundColor(Color.BLACK) }
+        overlayTab = tab
         overlayEnded = ended
         root.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Otherwise, the page could pretend to be something else, even with an address bar.
+        val hint = bubble(getString(R.string.page_full_screen, ShownAddress.of(tab.url).host))
+        overlayHint = hint
+        root.addView(hint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(24) })
+        main.postDelayed({ hint.visibility = View.GONE }, hint, 5000)
         applyFullScreen()
     }
 
     override fun endFullScreen() {
         val view = overlay ?: return
         overlay = null
+        overlayTab = null
         root.removeView(view)
+        root.removeView(overlayHint)
+        overlayHint = null
         overlayEnded?.invoke()
         overlayEnded = null
         applyFullScreen()

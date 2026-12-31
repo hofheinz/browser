@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -42,13 +43,14 @@ class SelfTest(private val app: App, private val rules: String = RULES, private 
         override fun changed() = Unit
         override fun external(tab: Tab, url: String, gesture: Boolean) = Unit
         override fun download(download: Download) = Unit
+        override fun popupRefused(tab: Tab) = Unit
         override fun pressedLong(segment: Segment) = false
         override fun scrolled(tab: Tab, now: Int, before: Int) = Unit
         override fun askCredentials(tab: Tab, host: String, realm: String, answer: (Pair<String, String>?) -> Unit) = answer(null)
         override fun confirm(tab: Tab, question: Int, answer: (Boolean) -> Unit) = answer(false)
         override fun askPermission(tab: Tab, origin: String, resources: List<String>, answer: (List<String>) -> Unit) = answer(emptyList())
         override fun chooseFiles(params: WebChromeClient.FileChooserParams, callback: ValueCallback<Array<Uri>>) = callback.onReceiveValue(null)
-        override fun fullScreen(view: View, ended: () -> Unit) = ended()
+        override fun fullScreen(tab: Tab, view: View, ended: () -> Unit) = ended()
         override fun endFullScreen() = Unit
     }
 
@@ -89,6 +91,8 @@ class SelfTest(private val app: App, private val rules: String = RULES, private 
             )
         } finally {
             server.close()
+            // What the last tabs have stored is only deleted now, with the rules of this test.
+            Thread.sleep(1000)
         }
     }
 
@@ -177,6 +181,7 @@ class SelfTest(private val app: App, private val rules: String = RULES, private 
         fun run(app: App, then: (List<Result>?) -> Unit) = app.background({ SelfTest(app).run() }) { outcome ->
             outcome.exceptionOrNull()?.let { if (it !is IOException && it !is CoreException && it !is TimeoutException && it !is ExecutionException) throw it }
             val results = outcome.getOrNull()
+            Log.i("browser", "self-test: " + (results?.let { r -> "${r.count { it.passed }} of ${r.size}" } ?: "impossible"))
             if (results != null) app.getSharedPreferences("webview", Context.MODE_PRIVATE).edit()
                 .putString("tested", "${WebView.getCurrentWebViewPackage()?.versionName} ${BuildConfig.VERSION_CODE}")
                 .putString("failed", results.filter { !it.passed }.joinToString("\n") { app.getString(it.label) }).apply()

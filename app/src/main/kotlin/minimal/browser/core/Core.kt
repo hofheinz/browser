@@ -26,6 +26,7 @@ data class PagePlan(
     val container: String,
     val allowHttp: Boolean,
     val autoplay: Boolean,
+    val popups: Boolean,
     val dark: String,
     val zoom: Int,
     val desktopSite: Boolean,
@@ -85,7 +86,7 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
             trusted = !o.isNull("trusted"), host = o.getString("host"), site = o.getString("site"),
             javascript = o.getBoolean("javascript"), cookies = lifetime("cookies"), storage = lifetime("storage"),
             thirdPartyCookies = o.getBoolean("third_party_cookies"), container = o.getString("container"),
-            allowHttp = o.getBoolean("allow_http"), autoplay = o.getBoolean("autoplay"), dark = o.getString("dark"),
+            allowHttp = o.getBoolean("allow_http"), autoplay = o.getBoolean("autoplay"), popups = o.getBoolean("popups"), dark = o.getString("dark"),
             zoom = o.getInt("zoom"), desktopSite = o.getBoolean("desktop_site"),
         )
     }

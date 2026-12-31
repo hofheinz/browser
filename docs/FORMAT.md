@@ -170,6 +170,9 @@ client are listed here.
 |---|---|
 | `home` | URL opened in new tabs, or empty |
 | `search` | Search URL with `%s` for the query |
+| `theme` | `light` or `dark`; without a record, as the system |
+| `scope` | `host` if buttons change settings for the host alone; without a record, for the registrable domain |
+| `safe-browsing` | `false` if addresses must not be compared with Google's lists |
 
 ### 3.8 `bookmark`
 
@@ -179,6 +182,19 @@ Key: a position as in 3.6. Value `{"url": ..., "title": ..., "folder": ...}`, `f
 
 One collection per form factor: `toolbar/android-phone`, `toolbar/android-tablet`, `toolbar/desktop`.
 Clients only interpret their own.
+
+The Android app uses a single record with the key `bars`, whose value is a text. Each line is a bar:
+
+```
+bar     = edge [ "(" option { "," option } ")" ] ":" { " " element }
+edge    = "top" | "bottom" | "menu"
+option  = "height=" 24..96 | "hide=scroll" | "hide=never"
+element = name [ "*" weight ] [ "(" setting { "," setting } ")" ]
+setting = "min=" dp | "width=" dp | "prio=" number | gesture "=" name
+gesture = "tap" | "long" | "up" | "down" | "left" | "right"
+```
+
+`#` starts a comment. The names of elements are listed in DESIGN.md, section 5.
 
 ### 3.10 `device`
 
@@ -262,6 +278,7 @@ The header line of the snapshot has the additional field `written`, a time stamp
 - To find out what has changed, devices compare ETags, or modification times and sizes. Many servers
   derive these from seconds and sizes, and many files have the same size because of the padding. A
   device therefore waits at least 3 seconds between two versions of its file.
+- A device that has left the vault and joins again continues with the counter of its old file.
 - A file whose counter is lower than one seen before is an old version, and is refused.
 - A file that cannot be read is reported and skipped; the others are still merged.
 - If the snapshot in any file has a newer major version, the device stops writing.

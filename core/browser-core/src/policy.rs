@@ -34,6 +34,8 @@ pub struct PagePlan {
     /// Whether the page may be loaded without encryption.
     pub allow_http: bool,
     pub autoplay: bool,
+    /// Whether the page may open windows.
+    pub popups: bool,
     /// `off`, `auto`, `force` or `css`.
     pub dark: String,
     /// In percent.
@@ -58,6 +60,7 @@ pub fn plan(store: &Store, page: &str) -> PagePlan {
         container: if container == "none" { String::new() } else { container },
         allow_http: switch("allow-http") == "true",
         autoplay: switch("no-autoplay") != "true",
+        popups: trusted.is_some() || switch("no-popups") != "true",
         dark: switch("dark"),
         zoom: switch("zoom").parse().unwrap_or(100),
         desktop_site: switch("desktop-site") == "true",
@@ -142,16 +145,19 @@ pub fn frame_plan(store: &Store, filters: &Filters, frame: &Location, found: &Pa
         procedural: Vec::new(),
         generic: false,
     };
+    // Workers have storage of their own. Many frames need workers, for example to tell humans from
+    // machines. `page.js` replaces those of frames by ones without storage, which are blobs.
+    if plan.storage == "block" {
+        result.csp.push("worker-src 'none'".into());
+    } else if result.no_storage {
+        result.csp.push("worker-src blob:".into());
+    }
     if plan.trusted.is_some() {
         return result;
     }
     if !plan.javascript {
         // Whoever asks is a script, so the setting of the engine came too late.
         result.csp.push("script-src 'none'".into());
-    }
-    if plan.storage == "block" {
-        // Workers have storage of their own.
-        result.csp.push("worker-src 'none'".into());
     }
     result.csp.extend(filters.csp(&document));
     result.calls = found.calls.clone();
@@ -390,6 +396,16 @@ fn check_as(store: &Store, filters: &Filters, request: &Incoming, kinds: &[Reque
     let page_host = host::of_url(page).unwrap_or("");
     let likely = kinds[0];
     let mut answer = Answer { block: false, kind: likely, reason: None, replacement: None, rewritten: None };
+    if let Some(url) = host::without_dot(request.url) {
+        // Nobody uses such addresses for anything good.
+        if request.main_frame && request.method.eq_ignore_ascii_case("get") {
+            answer.rewritten = Some(url);
+        } else {
+            answer.block = true;
+            answer.reason = Some(Reason::Rule(format!("{}.", host::of_url(request.url).unwrap_or(""))));
+        }
+        return answer;
+    }
     let mut open = Vec::with_capacity(kinds.len());
     let mut blocked: Vec<(RequestType, Match)> = Vec::new();
     for &kind in kinds {
@@ -452,6 +468,7 @@ mod tests {
         let p = plan(&store(""), PAGE);
         assert!(p.javascript && !p.allow_http && !p.autoplay && !p.desktop_site && !p.third_party_cookies);
         assert_eq!((p.dark.as_str(), p.zoom, p.cookies.as_str(), p.container.as_str()), ("auto", 100, "session", ""));
+        assert!(p.popups && !plan(&store("no-popups: page.example true"), PAGE).popups);
         let p = plan(&store("zoom: page.example 150\nallow-http: * true\ncontainer: www.page.example bank"), PAGE);
         assert_eq!((p.zoom, p.allow_http, p.container.as_str()), (150, true, "bank"));
     }
@@ -621,6 +638,20 @@ mod tests {
     }
 
     #[test]
+    fn dots_at_the_end() {
+        let s = store("no-scripting: page.example true\n* cdn.example * block");
+        assert!(!plan(&s, "https://www.page.example./x").javascript);
+        let ask = |page, url, main_frame| {
+            let r = Incoming { page, url, method: "GET", main_frame, headers: "" };
+            let a = check(&store(""), &filters(""), &r);
+            (a.block, a.rewritten)
+        };
+        assert_eq!(ask("", "https://page.example./x?a", true), (false, Some("https://page.example/x?a".into())));
+        assert_eq!(ask(PAGE, "https://cdn.example./x", false), (true, None));
+        assert_eq!(ask(PAGE, "https://cdn.example/x.", false), (false, None));
+    }
+
+    #[test]
     fn frame_plans() {
         let f = filters(
             "page.example##.ad\npage.example##.x:style(color: red)\npage.example##.y:has-text(ad)\n\
@@ -637,7 +668,7 @@ mod tests {
         assert_eq!(p.csp.len(), 1);
         let p = of(&s, sub);
         // Rules of the page, filters of the frame.
-        assert!(p.csp[0].starts_with("script-src https://page.example") && p.csp[1] == "img-src 'none'");
+        assert!(p.csp[0].starts_with("script-src https://page.example") && p.csp[1..] == ["worker-src blob:", "img-src 'none'"]);
         assert_eq!(p.calls, [["setConstant", "a", "1"]]);
         assert!(p.hide.contains(&".f".into()) && !p.hide.contains(&".ad".into()));
         assert!(p.no_storage);
@@ -654,7 +685,7 @@ mod tests {
         let mut s = store("page.example * 3p-script block\nstorage: page.example block");
         s.apply(&[crate::store::Change::new(crate::store::TRUSTED, "page.example", true)], 1).unwrap();
         let p = of(&s, sub);
-        assert!(p.no_storage && !p.filter && p.calls.is_empty() && p.csp.is_empty());
+        assert!(p.no_storage && !p.filter && p.calls.is_empty() && p.csp == ["worker-src 'none'"]);
         assert!(!p.invert && of(&store("dark: page.example css"), sub).invert);
     }
 }

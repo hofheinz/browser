@@ -13,6 +13,7 @@ import android.webkit.URLUtil
 import android.webkit.WebView
 import android.widget.EditText
 import minimal.browser.R
+import minimal.browser.core.HttpClient
 import minimal.browser.web.Download
 import minimal.browser.web.Segment
 import minimal.browser.web.isWeb
@@ -31,13 +32,13 @@ class Downloads(private val activity: MainActivity) {
         val type = download.type?.ifEmpty { null } ?: if (scheme == "data") DataUrl.type(url) else null
         val suggestion = clean(if (url.isWeb) URLUtil.guessFileName(url, download.disposition, type) else URLUtil.guessFileName("https://localhost/download", download.disposition, type))
         val field: EditText = activity.field(suggestion, R.string.file_name).apply { setSelection(0, text.lastIndexOf('.').takeIf { it > 0 } ?: length()) }
-        val source = if (url.isWeb) Uri.parse(url).host else Uri.parse(download.referrer).host
+        val source = if (url.isWeb) ShownAddress.of(url).host else ShownAddress.of(download.referrer).host
         val size = if (download.length > 0) Formatter.formatFileSize(activity, download.length) else null
         activity.dialog(activity.getString(R.string.download_question)) {
             setView(activity.column {
                 setPadding(activity.dp(20), activity.dp(8), activity.dp(20), 0)
                 add(activity.label(listOfNotNull(source, type, size).joinToString(" · "), 14f, android.R.attr.textColorSecondary))
-                if (url.startsWith("http:", true)) add(activity.label(activity.getString(R.string.download_insecure), 14f, android.R.attr.colorError))
+                if (download.isInsecure) add(activity.label(activity.getString(R.string.download_insecure), 14f, android.R.attr.colorError))
                 add(field)
             })
             setNegativeButton(android.R.string.cancel, null)
@@ -52,24 +53,49 @@ class Downloads(private val activity: MainActivity) {
         }
     }
 
+    /**
+     * Downloads something the user has chosen in a page. This follows redirections itself, because
+     * Android would send the cookies for the first address to all the others as well.
+     */
+    fun follow(segment: Segment, url: String, isImage: Boolean) {
+        val page = segment.url
+        val agent = segment.view.settings.userAgentString
+        if (!url.isWeb) return ask(Download(segment.tab, url, null, null, -1, page, null, agent))
+        val core = activity.core
+        // Images were loaded as part of the page, links would lead to a new one.
+        fun cookies(to: String) = if (!isImage || segment.config.thirdPartyCookies || core.site(to) == core.site(page)) segment.cookies(to) else null
+        activity.app.background({
+            val target = HttpClient().follow(url) { to ->
+                buildMap {
+                    put("User-Agent", agent)
+                    put("Accept", "*/*")
+                    cookies(to)?.let { put("Cookie", it) }
+                    referrer(page, to)?.let { put("Referer", it) }
+                }
+            }
+            Download(segment.tab, target.url, target.disposition, target.type, target.length, page, cookies(target.url), agent, target.isInsecure)
+        }) { result ->
+            if (activity.isDestroyed) return@background
+            result.fold(::ask) { activity.message("${activity.getString(R.string.download_failed)}\n${it.message.orEmpty()}") }
+        }
+    }
+
+    /** Only the origin, as browsers do it for other sites. */
+    private fun referrer(page: String, to: String) = if (page.isWeb && !to.startsWith("http:", true)) Segment.origin(page) + "/" else null
+
     /** Names come from sites, so they must not lead anywhere else, or hide the file. */
     private fun clean(name: String) = name.map { if (it.isISOControl() || it in "/\\:*?\"<>|" || it in BIDI) '_' else it }
         .joinToString("").trim().trimStart('.').takeLast(120).ifEmpty { "download" }
 
     private fun enqueue(download: Download, name: String, type: String?) {
-        val segment = download.tab.current
         val request = DownloadManager.Request(Uri.parse(download.url))
             .setTitle(name)
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
         if (type != null) request.setMimeType(type)
-        if (segment != null) {
-            val cookies = activity.browser.profiles[segment.config.profile].cookies.getCookie(download.url)
-            if (cookies != null) request.addRequestHeader("Cookie", cookies)
-            request.addRequestHeader("User-Agent", segment.view.settings.userAgentString)
-        }
-        // Only the origin, as browsers do it for other sites.
-        if (download.referrer.isWeb && !download.url.startsWith("http:", true)) request.addRequestHeader("Referer", Segment.origin(download.referrer) + "/")
+        request.addRequestHeader("User-Agent", download.userAgent)
+        download.cookies?.let { request.addRequestHeader("Cookie", it) }
+        referrer(download.referrer, download.url)?.let { request.addRequestHeader("Referer", it) }
         try {
             activity.getSystemService(DownloadManager::class.java).enqueue(request)
             activity.message(activity.getString(R.string.download_started))
@@ -86,8 +112,6 @@ class Downloads(private val activity: MainActivity) {
     companion object {
         /** Characters that reverse the direction of text, so that "gpj.exe" looks like "exe.jpg". */
         private const val BIDI = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-
-        fun of(segment: Segment, url: String) = Download(segment.tab, url, null, null, -1, segment.url)
 
         fun done(activity: MainActivity, success: Boolean) = activity.message(activity.getString(if (success) R.string.download_saved else R.string.download_failed))
 

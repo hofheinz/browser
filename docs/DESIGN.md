@@ -1,6 +1,7 @@
 # Design
 
-Status: agreed. Priorities, in order: secure, configurable, minimal.
+Status: agreed and mostly built; section 9 lists what is missing. Priorities, in order: secure,
+configurable, minimal.
 
 ## 0. Decisions
 
@@ -40,49 +41,92 @@ Mitigations:
   *profile*: its own cookie jar, its own storage, its own renderer process. Intended for banking,
   mail, and similar.
 - JavaScript and third-party script blocking reduce exposure in the first place.
-- The app checks the installed WebView version at startup and warns if it is outdated or was
-  downgraded.
-- A **self-test page** (Settings -> Diagnostics) runs every enforcement mechanism against a local
-  test page. The engine changes underneath us, so a regression must be visible, not silent.
+- The start page warns if the installed WebView lacks something the app needs, has not been updated
+  for 100 days, or is older than one seen before.
+- A **self-test** opens pages from a small server on the device and checks that the protections
+  work. It runs by itself once after every update of WebView, and on demand in Settings ->
+  Diagnostics. The engine changes underneath us, so a regression must be visible, not silent.
 
 ## 2. How each control is enforced
 
+### 2.1 Two building blocks
+
+**A tab is a chain of WebViews.** Some settings belong to a WebView as a whole and cannot be changed
+safely while it loads a page: JavaScript, the profile (cookie jar), third-party cookies, storage,
+dark mode, the user agent. So each WebView is created for one combination of these. If a page needs
+another combination, the navigation is cancelled before anything is sent, and the page is loaded in
+a new WebView behind the current one. Back and forward work across them. Most sites share one
+combination, so usually there is only one.
+
+**One script at the start of every document.** Scripts registered while a page is already loading
+turned out to be unreliable, so there is a single fixed script, `page.js`. It runs in every frame
+before any script of the page, asks the app synchronously what applies to this frame, and removes
+all traces of itself. It adds Content-Security-Policies, denies storage, runs scriptlets, and hides
+elements.
+
+The object it uses to ask has a random name and requires a random token. This keeps ordinary pages
+away, but it is no barrier: a page can prepare the window of an empty frame before `page.js` runs
+there, and so learn the token. Therefore the app believes nothing it is told this way. What the
+address bar shows, and which rules apply to requests, depends only on what WebView itself reports.
+What a page could find out like this is which rules and filters would apply to another site.
+
+### 2.2 Controls
+
 | Control | Mechanism | Strength |
 |---|---|---|
-| JavaScript off | `setJavaScriptEnabled(false)`, applied before the navigation leaves | Engine |
-| External / inline scripts off | Content-Security-Policy added at document start, plus request blocking | Engine |
-| Third-party cookies off | `setAcceptThirdPartyCookies(false)` per tab. Partitioned (CHIPS) cookies remain possible | Engine |
-| All cookies off | Tab runs in a separate profile whose cookie jar refuses everything | Engine |
-| Web storage off | `localStorage`: engine setting. `sessionStorage`, IndexedDB, Cache API, OPFS: script shim at document start, with workers blocked by CSP | Engine + script |
-| Session-only cookies/storage | Deleted when the last tab of that site closes | App |
-| Network filters | `shouldInterceptRequest`, in WebView and service workers | App, with the gaps below |
-| Cosmetic filters, scriptlets | Injected style sheet and document-start scripts | Script |
+| JavaScript off | Setting of the WebView | Engine |
+| External / inline scripts, frames, images, fonts off | Content-Security-Policy added by `page.js`, plus request blocking | Engine |
+| Third-party cookies off | Setting of the WebView. Partitioned (CHIPS) cookies remain possible | Engine |
+| Third-party storage off | `page.js`, in frames of other sites, together with third-party cookies. Their workers start with a script that removes storage; CSP forbids others | Script |
+| All cookies off | Separate profile whose cookie jar refuses everything | Engine |
+| Web storage off | `localStorage`: setting of the WebView. `sessionStorage`, IndexedDB, Cache API, OPFS: `page.js`, with workers blocked by CSP | Engine + script |
+| Pop-ups off | No new window is created, not even after a tap | Engine |
+| Session-only cookies/storage | Deleted when the last tab of the site closes, and at the next start in case the app was killed | App |
+| Private tabs | Separate profile, deleted afterwards | Engine |
+| Network filters | `shouldInterceptRequest`, for pages and service workers | App, with the gaps below |
+| Cosmetic filters, scriptlets | `page.js` | Script |
 
-### What has been checked so far
+### 2.3 Measured
 
-| Claim | How | Result |
-|---|---|---|
-| CSP added at document start blocks external, inline and event-handler scripts | Run in desktop Chromium 159 | Works. The browser still *downloads* blocked files, so request blocking is needed too |
-| The storage shim cannot be bypassed through iframes, `srcdoc` or borrowed prototypes | Same | Held for all five routes tried in the page itself. Workers do bypass it, until CSP blocks them |
-| Redirect targets are not reported; WebSockets are not reported; one renderer per profile; no storage partitioning | Read in Chromium's WebView source (main branch) | Confirmed |
-| Per-site deletion, profiles, isolated script worlds, cookie attributes | Read in androidx.webkit 1.18 source | APIs exist |
-| All of the above **on a real Android WebView** | Emulator in the cloud container | **Not done.** WebView aborts at startup there, because the container has no hardware virtualisation |
+Every push runs about 60 tests in real WebViews on Android 13 with WebView 109, as it came with the
+system, and on Android 17 with WebView 149. Findings that shaped the design:
 
-The last row is why step 1 in section 8 comes first.
+| Finding | Consequence |
+|---|---|
+| A document-start script registered during a navigation may miss that page | One fixed script |
+| `shouldOverrideUrlLoading` is called for links, redirects and the first page of popups, but not for POST | See gap 5 |
+| Storage in frames of other sites is **not** partitioned | Denied unless third-party cookies are allowed |
+| A profile cannot be deleted while one of its WebViews exists | Private profiles are deleted later, or at the next start |
+| WebView 109 has no profiles, no deletion per site, and no way to change `X-Requested-With` | The app starts, but refuses pages whose settings it cannot enforce, and asks for an update |
+| `X-Requested-With` can be emptied, not removed | It no longer names the app |
 
-### Known gaps compared to uBO on Firefox
+### 2.4 Known gaps compared to uBO on Firefox
 
 1. **Redirects.** WebView does not call us again for the target of an HTTP redirect of a
-   subresource. A first-party URL that redirects to a tracker gets through.
-2. **Resource types are not reported.** We infer them from the `Accept` header and the URL. Images,
-   style sheets and documents are recognisable; script, XHR, font and media are ambiguous and need
-   heuristics. Script blocking does not rely on this, because CSP enforces it.
+   subresource. A first-party URL that redirects to a tracker gets through. For pages, redirects are
+   checked, but cookies set by the redirecting address are stored according to the settings of the
+   page it was requested for.
+2. **Resource types are not reported.** They are inferred from the `Accept` header and the URL. If several types are possible and only some are blocked, the likely
+   one decides. Rules for scripts, frames, images and fonts do not rely on this, because CSP
+   enforces them.
 3. **WebSockets** are not visible to us. Only CSP can restrict them.
 4. **No CNAME uncloaking and no response-body (HTML) filtering.**
-5. **POST navigations** do not trigger the usual navigation callback. If a POST crosses into a site
-   that needs a different profile (cookies off, or a container), we stop and ask instead of
-   silently continuing under the wrong policy. Sites sharing a profile are unaffected, so ordinary
-   SAML logins keep working.
+5. **Forms (POST)** are not announced. If one leads to a site that needs another combination of
+   settings, the page is stopped and an explanation shown, as the data cannot be sent again from
+   another WebView. Logins across sites with the same combination, which is the normal case, are
+   not affected.
+6. **A page in a new WebView** is requested without referrer and as if the user had typed the
+   address, so `SameSite=Strict` cookies are sent although the link came from another site.
+7. **Empty frames** in the moment of their creation. `page.js` covers access through
+   `contentWindow` and `contentDocument`, but `window[0]` may reach a new empty frame before it ran
+   there. So a frame made to evade this app can use its storage. `localStorage` is still denied then where storage is off, as that is a setting of the
+   WebView.
+8. **Without JavaScript**, `page.js` does not run either. So elements are not hidden, and colours
+   cannot be inverted (`dark: css`). Requests are filtered as usual.
+9. **Data can only be deleted for a whole registrable domain**, not for a single host.
+10. **On a WebView as old as 109**, scripts of a page reached through a redirect may run although
+    rules block external or inline scripts. JavaScript as a whole is off reliably.
+11. **No passkeys**, and downloads that are the answer to a form are requested again as GET.
 
 ### Filter engine
 
@@ -99,8 +143,8 @@ A new list is compiled off to the side and swapped in only if it parses and has 
 otherwise the last good one stays. Powerful "trusted" scriptlets are accepted only from uBO's own
 lists.
 
-A **per-tab request log** shows what was blocked, by which rule from which list, with one tap to
-create an exception. Without it, broken sites cannot be repaired.
+A **per-tab request log** shows what was requested and what was blocked, by which rule or by which
+filter from which list, and leads to an exception. Without it, broken sites cannot be repaired.
 
 ## 3. Data model
 
@@ -205,15 +249,17 @@ later importer.
 
 ## 4. Settings editor (c) and storage manager (d)
 
-- **Per-site sheet** (long-press any policy button): all effective values for the current site,
-  each showing where it comes from (default, parent domain, this site), with a reset.
-- **Site list**: searchable table of every site with its own rules.
-- **Text editor**: the same rules as text, with validation, import and export.
+- **Page of a site** (long press on any policy button): all effective values for the current site,
+  each showing where it comes from (default, parent domain, this site), with a reset. The same page
+  shows and changes the defaults.
+- **List of sites**: every site with its own rules.
+- **Text editor**: the same rules as text, with validation. Settings can be exported to a file and
+  imported, including those converted from a uBO backup.
 
-**Storage manager**: list of sites with cookie count and storage presence; delete everything for a
-site, delete single cookies, "delete all except protected sites". Deletion uses WebView's per-site
-call, which covers cookies, cache and all script-visible storage. It works on whole registrable
-domains, so `a.example.com` and `b.example.com` are cleared together.
+**Storage manager**: list of sites with their cookies; delete everything for a site, single cookies,
+or everything except for sites whose data is kept. Deletion uses WebView's per-site call, which
+covers cookies, cache and all script-visible storage. It works on whole registrable domains, so
+`a.example.com` and `b.example.com` are cleared together.
 
 WebView has no API to *enumerate* cookies. The app keeps a local (never synced) index of contacted
 hosts and queries the cookie jar for each. A cookie on an unusual path may therefore be missing
@@ -228,51 +274,42 @@ one rule instead of left/center/right zones:
 - Flexible elements share what remains, in proportion to their weights.
 - **Spacers** are ordinary elements, fixed or flexible. One flexible spacer pushes everything after
   it to the right edge; one on each side centers a group.
-- If the minimums do not fit, elements move to the overflow menu, lowest priority first.
+- If the minimums do not fit, elements move to the menu, lowest priority first.
+
+As text, each bar is a line:
 
 ```
-bottom:  back forward  url*1(min=120)  tabs  js cookies  menu
-top:     js 3p-scripts cookies 3p-cookies storage  spacer*1  dark blocked-count
-
-+--------------------------------------------------+
-| [JS][3S][Ck][3C][St]                  [Dk][ 12 ] |
-|                                                  |
-|                    web page                      |
-|                                                  |
-| [<][>][ example.com                 ][2/4][JS][:]|
-+--------------------------------------------------+
+top(hide=scroll,height=40): js 3p-js cookies 3p-cookies storage spacer*1 dark
+bottom: back forward url*1(min=120,left=tab-next,right=tab-prev) tabs menu(prio=9,long=settings)
+menu: reload share find settings
 ```
 
-Per bar: edge, height, and visibility (always, hide on scroll, only on swipe from the edge).
-Per element: width rule, priority, and actions for tap, long-press and swipe. Separate layouts for
-portrait and landscape are optional.
+Bars can disappear while the page is scrolled down. Any element can get the action of any other for
+`tap`, `long` (long press), `up`, `down`, `left` and `right` (swipes). Phones and tablets have
+separate layouts. The editor offers the same choices with buttons, or the text itself.
 
-**Editing** happens on the real bars: drag to reorder, drag from a palette to add, tap for width and
-actions. The same layout is editable as text, as above.
-
-Policy buttons show the effective state (allowed, partial, blocked) and a dot if it differs from the
-default. Tap toggles for this site, saves and reloads. Long-press offers: this tab only, always for
-this site, reset, open the per-site sheet.
+Policy buttons show the effective state and a dot if it differs from the default. Tap toggles for
+this site, saves and reloads. Long press offers all values, whether they apply to the host, the
+domain, everywhere, or only until the app ends, and leads to the page of the site.
 
 **Elements**
 
-- Navigation: back, forward, reload/stop, home, page top, page bottom
-- Tabs: previous, next, close, new, new private, "2/4" (tap for the tab list), reopen closed
-- URL bar, page title, loading progress
-- Site policy: JavaScript, external scripts, inline scripts, cookies, third-party cookies, web
-  storage, filtering on/off with blocked count, third-party frames, images, web fonts, pop-ups,
-  autoplay, container
-- View: dark mode, text zoom, desktop site, reader view, full screen
-- Tools: find in page, share, copy URL, open in another app, bookmarks, downloads, request log,
-  element picker ("block this"), clear this site's data, sync now, settings, overflow menu
-- Spacer, separator
+| | |
+|---|---|
+| Navigation | `back` `forward` `reload` (also stops) `home` `top` `bottom` |
+| Tabs | `tabs` ("2/4", opens the list) `tab-prev` `tab-next` `tab-close` `tab-new` `tab-private` `tab-reopen` |
+| Address | `url` |
+| Policy | `js` `inline-js` `1p-js` `3p-js` `3p-frames` `3p` `images` `fonts` `cookies` `3p-cookies` `storage` `filters` `cosmetic` `popups` `autoplay` `http` `container` `camera` `microphone` `location` `protected-media` |
+| View | `dark` `zoom` `desktop` `fullscreen` |
+| Tools | `find` `share` `copy-url` `open-in` `bookmark` `bookmarks` `downloads` `log` `site` `clear-site` `storage-manager` `sync` `settings` `menu` |
+| Layout | `spacer` `separator` |
 
-One security rule overrides the configuration: if no visible bar shows the address, a small label
-with the site's domain appears whenever the domain changes. Otherwise a layout without URL bar
-would make phishing trivial.
+Two security rules override the configuration. If no visible bar shows the address, a label with
+the site's host appears whenever it changes; otherwise a layout without address would make phishing
+trivial. And if a layout has neither menu nor settings, a menu button is added.
 
-**Dark mode** is a four-way setting, global and per site: off; auto (tell sites we prefer dark);
-force (the engine's algorithmic darkening); CSS inversion as a fallback.
+**Dark mode** is a four-way setting, global and per site: off; auto (tell sites whether the app is
+dark); force (the engine's algorithmic darkening); inverted colours as a fallback.
 
 ## 6. Sync (f)
 
@@ -288,8 +325,10 @@ dev-<id>.bin        encrypted records of one device
 ```
 
 A change is uploaded about 30 seconds after it is made, or when the app goes to the background.
-Checking for changes happens at startup, but at most once per interval (default 15 minutes), and on
-demand. Starting and quitting often therefore costs nothing extra.
+Checking for changes happens when the app is opened, but at most every 15 minutes, a few times per
+day in the background, and on demand. Starting and quitting often therefore costs nothing extra.
+
+Synchronisation is tested with several simulated devices against a real WebDAV server (WsgiDAV).
 
 ### 6.2 Encryption
 
@@ -299,9 +338,8 @@ demand. Starting and quitting often therefore costs nothing extra.
   explicit key commitment. Associated data: format version, vault ID, device ID, counter.
 - File sizes are padded. Devices remember the highest counter seen per device, so replay of an old
   file is detected and reported.
-- A new device joins by password or by scanning a QR code from an existing one. In QR-only mode no
-  password-derived key exists, so there is nothing for the server to guess offline.
-- Removing a device rotates the master key.
+- A new device joins by password. The format also allows vaults without password, whose key would be
+  passed on by QR code, so that there is nothing for the server to guess offline.
 
 The server still learns the number of devices, update times and approximate sizes, and can withhold
 updates.
@@ -310,7 +348,7 @@ updates.
 
 | Backend | Cost of "anything new?" | Credential stored on the phone | Assessment |
 |---|---|---|---|
-| **WebDAV** (Nextcloud and similar) | 1 request | Usually a revocable app password | First choice |
+| **WebDAV** (Nextcloud and similar) | 1 request | Usually a revocable app password | First choice, built |
 | **Local folder** (synced by Syncthing, Nextcloud app, ...) | None | None | Cheap, no network code, second |
 | **CalDAV** (mail providers without file storage) | 1 request | **Full mail password** | Third. Reuses the WebDAV code; data sits in calendar entries of a dedicated calendar |
 | **IMAP folder** (any mail provider) | 1 login, about 4 commands | **Full mail password** | Possible, last |
@@ -331,33 +369,42 @@ read it while a page of that site is open, so it could never be complete.
 
 ## 7. Further security decisions
 
-- HTTPS first; plain HTTP needs a per-site exception. No mixed content. Certificate errors cannot be
-  clicked through casually.
-- No JavaScript bridge objects exposed to pages; file and content URLs disabled.
-- Camera, microphone, location: ask every time, unless allowed for the site.
+- HTTPS first: links to `http://` are tried with `https://`. If that fails, the user is asked, and
+  can allow HTTP for the site. No mixed content. Certificate errors cannot be ignored.
+- The only object exposed to pages is the one described in 2.1; file and content URLs are disabled.
+- Camera, microphone, location: ask every time, unless the user chose otherwise for the site.
 - Links into other apps always ask.
-- WebView announces the embedding app's package name to every website (`X-Requested-With`). We
-  override it if the engine lets us (untested; the source suggests a custom header takes precedence).
-- Safe Browsing is configurable. It sends hash prefixes to Google.
-- Android backup disabled; sync credentials wrapped by the hardware keystore.
-- Few dependencies, all pinned and checksum-verified; reproducible signed release builds.
+- Popups open only after a tap, and are closed again if a filter blocks their address.
+- WebView announces the embedding app's package name to every website (`X-Requested-With`). It is
+  replaced by an empty value. The user agent is that of Chrome with the reduced format, which names
+  neither the device nor WebView.
+- Safe Browsing is configurable. It sends hash prefixes to Google. WebView's usage statistics are
+  off.
+- Private tabs do not appear in screenshots and the overview of apps.
+- Android backup is disabled; sync credentials are wrapped by the hardware keystore.
+- Few dependencies, all pinned.
 
-## 8. Structure and order of work
+## 8. Structure
 
 ```
-core/     Rust: rules, filter engine, records, merge, encryption (no Android code)
-app/      Kotlin: UI, WebView enforcement, sync transports
-tools/    ubo_import.py, format checker
-docs/     DESIGN.md, FORMAT.md
+core/browser-core/   Rust: rules, filter engine, records, merge, encryption, WebDAV (no Android code)
+core/browser-jni/    Interface to Java
+app/                 Kotlin: WebViews (web/), interface (ui/), everything else
+tools/               ubo_import.py, tests, development scripts
+docs/                DESIGN.md, FORMAT.md
 ```
 
-Plain Android views, one activity, no UI framework.
+Plain Android views, one activity, no UI framework. The core does no input or output on the network
+itself; it is given a function that sends an HTTP request.
 
-1. **Enforcement test bench.** Every row of section 2 as an automated test on a real WebView. This
-   becomes the Diagnostics page.
-2. **Usable browser.** Tabs, default toolbar, rules, per-site sheet, text editor, `FORMAT.md` and
-   `ubo_import.py`.
-3. **Filtering.** Lists, updates, network and cosmetic filters, scriptlets, request log.
-4. **Toolbar editor, storage manager, dark mode, containers.**
-5. **Sync.** Encryption, WebDAV, local folder, then CalDAV or IMAP.
-6. **Releases.** Signing, reproducible builds, update path.
+Tests: the core on the development machine; `page.js` in desktop Chromium; screens and layouts with
+Robolectric; enforcement, the interface and the self-test on emulators.
+
+## 9. Not built yet
+
+- Sync: other backends than WebDAV (local folder, CalDAV, IMAP), cookies of selected sites, joining
+  by QR code, removing a device by rotating the key
+- Element picker ("block this"), reader view
+- Dragging elements in the toolbar editor, layouts for landscape, bars that appear only by a swipe
+  from the edge
+- Reproducible builds

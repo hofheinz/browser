@@ -9,7 +9,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.net.Uri
 import android.text.TextPaint
 import android.text.TextUtils
 import android.view.GestureDetector
@@ -17,6 +16,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import minimal.browser.R
+import minimal.browser.web.Segment
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -135,7 +135,7 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
         val label = context.getString(element.label)
         contentDescription = when (item.name) {
             Elements.TABS -> context.getString(R.string.tab_of, state.position + 1, state.count)
-            Elements.URL -> "$label: ${state.url}"
+            Elements.URL -> "$label: ${state.url.take(1000)}"
             else -> appearance.description.ifEmpty { label }
         }
         tooltipText = null
@@ -241,9 +241,11 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
         canvas.drawRoundRect(box, box.height() / 2, box.height() / 2, paint)
 
         val url = state?.url.orEmpty()
+        val isPopup = state?.tab?.opener != null
         var left = box.left + dp(12f)
         val right = box.right - dp(12f)
-        if (url.isEmpty() || url == "about:blank") {
+        // An empty page that was opened by another one can have been filled by it.
+        if (url.isEmpty() || url == Segment.BLANK && !isPopup) {
             paint.color = secondary
             paint.textSize = 15 * resources.displayMetrics.density * resources.configuration.fontScale
             canvas.save()
@@ -260,13 +262,11 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
             icon.draw(canvas)
             left += size + dp(4f)
         }
-        val uri = Uri.parse(url)
-        val host = uri.encodedAuthority?.substringAfterLast('@') ?: url
-        val rest = if (uri.encodedAuthority == null) "" else url.substringAfter("://").substringAfter(uri.encodedAuthority!!).takeIf { it != "/" }.orEmpty()
+        val shown = ShownAddress.of(url)
         paint.textSize = 15 * resources.displayMetrics.density * resources.configuration.fontScale
         val y = height / 2f - (paint.ascent() + paint.descent()) / 2
         val space = right - left
-        val length = paint.measureText(host)
+        val length = paint.measureText(shown.host)
         canvas.save()
         canvas.clipRect(left, 0f, right, height.toFloat())
         paint.color = foreground
@@ -275,12 +275,12 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
             val fade = LinearGradient(0f, 0f, dp(24f), 0f, foreground and 0xffffff, foreground, Shader.TileMode.CLAMP)
             fade.setLocalMatrix(Matrix().apply { setTranslate(left, 0f) })
             paint.shader = fade
-            canvas.drawText(host, right - length, y, paint)
+            canvas.drawText(shown.host, right - length, y, paint)
             paint.shader = null
         } else {
-            canvas.drawText(host, left, y, paint)
+            canvas.drawText(shown.host, left, y, paint)
             paint.color = secondary
-            canvas.drawText(TextUtils.ellipsize(rest, paint, space - length, TextUtils.TruncateAt.END).toString(), left + length, y, paint)
+            canvas.drawText(TextUtils.ellipsize(shown.rest, paint, space - length, TextUtils.TruncateAt.END).toString(), left + length, y, paint)
         }
         canvas.restore()
     }

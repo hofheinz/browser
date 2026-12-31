@@ -435,6 +435,101 @@ class Enforcement {
         }
     }
 
+    /** What the page script tells can come from the page. */
+    @Test fun pagesCannotChooseTheirAddress() = with(bench()) {
+        val here = url("a", "/x")
+        val tab = open(here)
+        onMain { tab.current!! }.documentStarted("https://bank.example/login", "https://bank.example")
+        page("/attack" to """<script>
+            const f = document.createElement('iframe'); f.src = '/x'; document.documentElement.append(f);
+            const w = window[0], stolen = [];
+            for (const name of ['bind', 'call', 'apply']) w.Function.prototype[name] = function (...all) { stolen.push([this, all]); return () => '{}' };
+            const parse = w.JSON.parse; w.JSON.parse = function (...all) { stolen.push([null, all]); return parse(...all) };
+            const look = () => { for (const name of Object.getOwnPropertyNames(w)) if (/^x[a-z0-9]{24}$/.test(name)) stolen.push([w[name], [name]]) };
+            look(); f.onload = () => { look(); document.title = stolen.length + ' ' + (f.contentWindow === w) };
+            </script>""")
+        load(tab, url("a", "/attack"))
+        until("frame") { tab.title.isNotEmpty() }
+        report("what a page can learn from the page script", title(tab))
+        assertEquals(url("a", "/attack"), onMain { tab.url })
+    }
+
+    @Test fun dotsAtTheEndOfHosts() = with(bench("no-scripting: off.localhost true")) {
+        page("/s" to script)
+        val tab = open(url("on", "/s"))
+        go(tab, url("off", "/s").replace(".localhost", ".localhost."), url("off", "/s"))
+        assertEquals("off", title(tab))
+    }
+
+    @Test fun documentsOtherThanHtml() = with(bench("strict.localhost * inline-script block")) {
+        val code = "document.documentElement.setAttribute('ran','')"
+        respond(
+            "/image" to LocalServer.Response("<svg xmlns='http://www.w3.org/2000/svg'><script>$code</script><rect/></svg>", "image/svg+xml"),
+            "/xml" to LocalServer.Response("<x><script xmlns='http://www.w3.org/1999/xhtml'>$code</script></x>", "application/xml"),
+        )
+        val tab = open(url("a", "/x"))
+        for (file in listOf("/image", "/xml")) {
+            load(tab, url("free", file))
+            assertEquals("true", eval(tab, "document.documentElement.hasAttribute('ran')"))
+            load(tab, url("strict", file))
+            assertEquals("false", eval(tab, "document.documentElement.hasAttribute('ran')"))
+        }
+    }
+
+    @Test fun workersInFrames() = with(bench("3p-cookies: open.localhost allow")) {
+        page(
+            "/frame" to """<script>try{const w=new Worker('/worker.js');w.onmessage=e=>parent.postMessage(e.data,'*');w.onerror=e=>parent.postMessage('error','*')}catch(e){parent.postMessage(e.name,'*')}</script>""",
+            "/worker.js" to "postMessage([typeof indexedDB,typeof caches,typeof navigator.storage].join())",
+            "/p" to "<script>onmessage=e=>document.title=e.data</script><iframe src='${url("tracker", "/frame")}'></iframe>",
+        )
+        val tab = open(url("open", "/p"))
+        awaitTitle(tab, "object,object,object")
+        load(tab, url("shut", "/p"))
+        awaitTitle(tab, "undefined,undefined,undefined")
+    }
+
+    /** Downloads, for example. */
+    @Test fun navigationsWithoutPage() = with(bench("a.localhost cdn.localhost * block\n3p-cookies: b.localhost allow")) {
+        respond("/none" to LocalServer.Response(ByteArray(0), status = "204 No Content"))
+        val here = url("a", "/x")
+        val tab = open(here)
+        val ask = { file: String -> eval(tab, "(fetch('${url("cdn", "")}$file',{mode:'no-cors',referrerPolicy:'no-referrer'}).catch(()=>0),0)") }
+        // A page without particular settings. Later requests still belong to the first one.
+        eval(tab, "location.href='${url("c", "/none")}'")
+        until("request") { server.hits("/none").size == 1 }
+        ask("/1")
+        Thread.sleep(1000)
+        ask("/2")
+        // One with others.
+        submit(tab, url("b", "/none"))
+        until("request") { server.hits("/none").size == 2 }
+        until("old settings") { !tab.current!!.config.thirdPartyCookies }
+        ask("/3")
+        Thread.sleep(1000)
+        assertEquals(here, onMain { tab.url })
+        assertEquals(emptyList<LocalServer.Request>(), server.requests.filter { it.host == "cdn" })
+        assertEquals(3, onMain { tab.record!!.log.count { it.blocked } })
+        // With a page, they do not.
+        submit(tab, url("b", "/x"))
+        await(tab, url("b", "/x"))
+        assertTrue(onMain { tab.current!!.config.thirdPartyCookies })
+    }
+
+    @Test fun serviceWorkers() = with(bench("* * 3p block")) {
+        page(
+            "/p" to "<script>onmessage=0;navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(r=>{r.active.postMessage(1);document.title='ready'},e=>document.title=''+e)</script>",
+            "/sw.js" to """onmessage=e=>e.waitUntil(Promise.allSettled([
+                fetch('${url("cdn", "/with")}',{mode:'no-cors'}),fetch('${url("cdn", "/without")}',{mode:'no-cors',referrerPolicy:'no-referrer'}),fetch('/own')
+            ]).then(()=>fetch('/end')))""",
+        )
+        val tab = open(url("a", "/p"))
+        awaitTitle(tab, "ready")
+        until("end") { server.hits("/end").isNotEmpty() }
+        report("request for a service worker", server.hits("/sw.js").first().headers)
+        assertEquals(emptyList<LocalServer.Request>(), server.requests.filter { it.host == "cdn" })
+        assertEquals(1, server.hits("/own").size)
+    }
+
     @Test fun rendererCrash() = with(bench()) {
         val tab = open(url("a", "/x"))
         onMain { tab.current!!.view.loadUrl("chrome://crash") }

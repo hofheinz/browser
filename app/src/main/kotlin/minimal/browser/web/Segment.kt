@@ -51,6 +51,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         private set
     /** The page that is being loaded, until it replaces the current one. */
     @Volatile private var next: PageRecord? = null
+    /** What to return to if a form that needed other settings does not lead to another page. */
+    private var before: Config? = null
 
     override val url get() = record.url
     var title = ""
@@ -112,13 +114,17 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
         view.setDownloadListener { url, _, disposition, type, length ->
+            stayed()
             tab.downloading(this)
-            browser.ui?.download(Download(tab, url, disposition, type, length, record.url))
+            browser.ui?.download(Download(tab, url, disposition, type, length, record.url, cookies(url), settings.userAgentString))
         }
         view.setOnLongClickListener { browser.ui?.pressedLong(this) ?: false }
         view.setOnScrollChangeListener { _, _, y, _, old -> browser.ui?.scrolled(tab, y, old) }
         view.layout(0, 0, browser.viewport.width, browser.viewport.height)
     }
+
+    /** What this would send. On any thread. */
+    fun cookies(url: String): String? = if (url.isWeb) browser.profiles[config.profile].cookies.getCookie(url) else null
 
     // History.
 
@@ -166,6 +172,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     @Synchronized private fun started(url: String) {
         // Not later on the main thread, where the new page might already have failed.
         notice = null
+        next?.decided?.countDown()
         next = PageRecord(url)
     }
 
@@ -176,23 +183,40 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     }
 
     @Synchronized private fun committed(url: String) {
+        before = null
         if (next == null && record.url == url) return
-        record = next?.apply { this.url = url } ?: PageRecord(url)
+        val new = next?.apply { this.url = url } ?: PageRecord(url)
+        record = new
         next = null
+        new.decided.countDown()
+    }
+
+    /** What was loading does not replace the page: it is a download, was cancelled, or is nothing. */
+    @Synchronized private fun stayed() {
+        next?.decided?.countDown()
+        next = null
+        val old = before ?: return
+        before = null
+        settings.javaScriptEnabled = old.javascript
+        settings.domStorageEnabled = old.domStorage
+        browser.profiles[old.profile].cookies.setAcceptThirdPartyCookies(view, old.thirdPartyCookies)
+        config = old
     }
 
     /**
      * The page a request belongs to. The new page can already load something before we are told
-     * that it has replaced the old one.
+     * that it has replaced the old one. As their settings can differ, better wait than guess.
      */
-    @Synchronized private fun recordOf(headers: Map<String, String>): PageRecord {
+    private fun recordOf(headers: Map<String, String>): PageRecord {
+        val old = record
         val next = next ?: return record
-        val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value ?: return next
-        return if (origin(referer) == origin(next.url) && origin(referer) != origin(record.url)) next else record
+        val source = source(headers)
+        if (source != null && origin(source) == origin(old.url) && source != next.url.substringBefore('#')) return old
+        if (next.decided.await(500, TimeUnit.MILLISECONDS)) return record
+        return if (source != null && origin(source) == origin(next.url)) next else old
     }
 
-    override fun documentStarted(href: String, origin: String, top: String) {
-        if (top.isEmpty() && href.isWeb) committed(href)
+    override fun documentStarted(href: String, origin: String) {
         // Frames are the way for others to store something.
         val source = if (href.isWeb) href else origin
         if (source.isWeb) tab.touch(config.profile, source)
@@ -262,6 +286,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
 
     /** Changes the settings before a form is sent. */
     private fun adopt(new: Config) {
+        synchronized(this) { if (before == null) before = config }
         settings.javaScriptEnabled = new.javascript
         settings.domStorageEnabled = new.domStorage
         val done = CountDownLatch(1)
@@ -301,7 +326,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             if (gone) return
             // Also called when a script changes the address.
-            if (next == null) record.url = url
+            if (next == null || origin(url) == origin(record.url)) record.url = url
             val list = history
             val new = !travelling && !isReload && list.currentIndex == list.size - 1 && list.currentIndex != last
             travelling = false
@@ -313,6 +338,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         override fun onPageFinished(view: WebView, url: String) {
             if (gone) return
             progress = 100
+            // This is called for the page that is shown, but also for one that never will be.
+            if (url != record.url || url == next?.url) stayed()
             tab.finished(this@Segment, url)
         }
 
@@ -383,8 +410,11 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         }
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-            if (!active || !isUserGesture) {
+            val allowed = core.plan(record.url).popups
+            if (!active || !isUserGesture || !allowed) {
                 record.add(LogEntry(record.url, "popup", true, null))
+                // The user did something and would wonder.
+                if (active && isUserGesture) browser.ui?.popupRefused(tab)
                 tab.changed()
                 return false
             }
@@ -421,8 +451,9 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         }
 
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
-            val ui = browser.ui ?: return callback.onCustomViewHidden()
-            ui.fullScreen(view) { callback.onCustomViewHidden() }
+            val ui = browser.ui
+            if (ui == null || !active) return callback.onCustomViewHidden()
+            ui.fullScreen(tab, view) { callback.onCustomViewHidden() }
         }
 
         override fun onHideCustomView() {
@@ -435,6 +466,12 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         const val LOCATION = "location"
 
         fun origin(url: String) = Uri.parse(url).let { "${it.scheme}://${it.encodedAuthority}" }
+
+        /** The page or frame a request comes from, or at least its origin. */
+        fun source(headers: Map<String, String>): String? {
+            fun header(name: String) = headers.entries.firstOrNull { it.key.equals(name, true) }?.value?.takeIf { it.isWeb }
+            return header("Referer") ?: header("Origin")
+        }
 
         private fun response(mime: String, status: Int, phrase: String, headers: Map<String, String>, body: ByteArray) =
             WebResourceResponse(mime, "utf-8", status, phrase, headers, ByteArrayInputStream(body))

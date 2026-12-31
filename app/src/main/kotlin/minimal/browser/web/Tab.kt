@@ -473,7 +473,11 @@ class Tab(val browser: Browser, val privateId: String?, val opener: Tab? = null)
     fun save(): JSONObject {
         val (entries, index) = history()
         val list = JSONArray()
-        for (entry in entries.takeLast(MAX_ENTRIES)) list.put(JSONObject().put("u", entry.url).put("t", entry.title))
+        for (entry in entries.takeLast(MAX_ENTRIES)) {
+            // Pages can make addresses of megabytes, and many of them.
+            val url = if (entry.url.length > MAX_LENGTH) Segment.BLANK else entry.url
+            list.put(JSONObject().put("u", url).put("t", entry.title.take(500)))
+        }
         val sites = JSONArray()
         for (place in places) sites.put(JSONArray().put(place.profile).put(place.site))
         return JSONObject().put("history", list).put("index", index - (entries.size - list.length())).put("sites", sites)
@@ -491,5 +495,6 @@ class Tab(val browser: Browser, val privateId: String?, val opener: Tab? = null)
         /** WebViews to keep in each direction. */
         const val KEEP = 2
         const val MAX_ENTRIES = 50
+        const val MAX_LENGTH = 1 shl 16
     }
 }

@@ -666,6 +666,11 @@ impl Engine {
         if !files.iter().any(|f| f.name == VAULT_FILE) {
             return Err(EngineError::NoVault);
         }
+        let own = vault::file_name(&self.device);
+        if lock(&self.sync).is_new() && files.iter().any(|f| f.name == own) {
+            let content = dav.get(&own)?;
+            lock(&self.sync).resume(&vault, &self.device, &content);
+        }
         // Not in the loop header, where the lock would be held until the end of the loop.
         let wanted = lock(&self.sync).wanted(&files, &self.device);
         for name in wanted {
@@ -1022,6 +1027,11 @@ mod tests {
         assert!(b.sync_join(&server, &account, "password 123").is_err());
         assert!(b.sync(&server, &account, &key).unwrap().errors.is_empty());
         assert_eq!(b.sync_join(&server, &account, "password 789").unwrap(), key);
+        // Although b starts anew, others do not take its file for an old one.
+        b.apply(&switch("cookies: z.example", "allow")).unwrap();
+        b.sync(&server, &account, &key).unwrap();
+        assert!(a.sync(&server, &account, &key).unwrap().errors.is_empty());
+        assert_eq!(a.plan("https://z.example/").cookies, "allow");
         // The server never sees anything readable.
         for (name, (_, data)) in server.files.borrow().iter() {
             assert!(!data.windows(7).any(|w| w == b"example"), "{name}");

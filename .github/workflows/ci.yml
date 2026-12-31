@@ -33,6 +33,7 @@ jobs:
       - run: |
           pip install --only-binary=:all: pynacl==1.6.2
           python3 tools/dev/check_vault.py
+      - run: python3 tools/dev/licenses.py --check
       - run: |
           npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
           CHROME=$(command -v google-chrome) node --test tools/tests/page.test.mjs
@@ -68,7 +69,7 @@ jobs:
             ~/.cargo/registry
             core/target
           key: rust-android-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
-      - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:assembleRelease
       - if: matrix.name == 'android-37'
         run: |
           pip install --only-binary=:all: wsgidav==4.4.1 cheroot==11.1.2
@@ -76,7 +77,10 @@ jobs:
           wsgidav --config tools/tests/webdav.yaml --root "$RUNNER_TEMP/dav" >"$RUNNER_TEMP/dav.log" 2>&1 &
           timeout 30 sh -c 'until curl -s -o /dev/null http://localhost:8099/; do sleep 1; done'
           ./gradlew --console=plain -Pabis=x86_64 -Pwebdav=http://localhost:8099/ :app:testDebugUnitTest
-      - run: .github/scripts/emulator.sh "${{ matrix.image }}" "results/${{ matrix.name }}"
+      - env:
+          # WebView 109 cannot do everything that the app needs.
+          COMPLETE: ${{ matrix.name != 'android-33' && 1 || 0 }}
+        run: .github/scripts/emulator.sh "${{ matrix.image }}" "results/${{ matrix.name }}"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
