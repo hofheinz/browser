@@ -1,0 +1,47 @@
+#!/bin/bash
+# Runs the instrumented tests on a hardware-accelerated emulator.
+#   emulator.sh <system image> <output directory>
+set -euo pipefail
+image=$1 out=$2
+sdk=${ANDROID_HOME:?}
+tools=$sdk/cmdline-tools/latest/bin
+adb=$sdk/platform-tools/adb
+mkdir -p "$out"
+
+echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+
+yes | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
+export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$tools/avdmanager" create avd -n test -k "$image" -d "${DEVICE:-pixel_6}" --force
+nohup "$sdk/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim -no-snapshot \
+  -gpu swiftshader_indirect -accel on -memory 4096 >"$out/emulator.log" 2>&1 &
+
+timeout 60 "$adb" wait-for-device
+for _ in $(seq 150); do
+  [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+  sleep 2
+done
+"$adb" shell getprop ro.build.fingerprint
+for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+  "$adb" shell settings put global "$s" 0
+done
+
+"$adb" logcat -G 16M
+"$adb" logcat -c
+status=0
+apk=app/build/outputs/apk
+"$adb" install -g -r "$apk/debug/app-debug.apk"
+"$adb" install -g -r "$apk/androidTest/debug/app-debug-androidTest.apk"
+timeout 1200 "$adb" shell am instrument -w ${TEST_ARGS:-} \
+  minimal.browser.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/tests.txt" || status=$?
+"$adb" logcat -d >"$out/logcat-full.txt" || true
+grep -E ' BENCH ' "$out/logcat-full.txt" | sed -E 's/^.* BENCH *: //' >"$out/bench.txt" || true
+grep -E 'AndroidRuntime|chromium|DEBUG  |TestRunner|minimal.browser| E browser' "$out/logcat-full.txt" | tail -3000 >"$out/logcat.txt" || true
+rm "$out/logcat-full.txt"
+"$adb" pull /sdcard/Android/data/minimal.browser/files/screenshots "$out/" 2>/dev/null || true
+"$adb" emu kill || true
+# "am instrument" reports failures only in its output.
+grep -q '^OK (' "$out/tests.txt" || status=1
+exit "$status"

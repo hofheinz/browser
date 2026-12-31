@@ -130,10 +130,10 @@ impl Switch {
             return Err(format!("invalid switch name \"{name}\""));
         }
         let target = scope(target).ok_or_else(|| format!("invalid host \"{target}\""))?;
-        if let Some(def) = definition(name) {
-            if !def.kind.accepts(value) {
-                return Err(format!("{name} must be {}", def.kind.describe()));
-            }
+        if let Some(def) = definition(name)
+            && !def.kind.accepts(value)
+        {
+            return Err(format!("{name} must be {}", def.kind.describe()));
         }
         Ok(Self { name: name.into(), host: target, value: value.into() })
     }
