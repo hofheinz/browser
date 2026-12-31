@@ -1,0 +1,20 @@
+{
+  "timeStamp": 1798740000000,
+  "version": "1.78.2",
+  "userSettings": {
+    "advancedUserEnabled": true,
+    "importedLists": ["https://lists.example/a.txt", "https://lists.example/b.txt"],
+    "externalLists": "https://lists.example/a.txt\nhttps://lists.example/b.txt",
+    "webrtcIPAddressHidden": true
+  },
+  "selectedFilterLists": ["user-filters", "ublock-filters", "ublock-badware", "ublock-privacy",
+    "ublock-unbreak", "ublock-quick-fixes", "easylist", "easyprivacy", "urlhaus-1", "DEU-0",
+    "https://lists.example/a.txt"],
+  "hiddenSettings": {},
+  "whitelist": ["chrome-extension-scheme", "moz-extension-scheme", "# comment", "Bank.example",
+    "https://shop.example/checkout/*", "/^https:\\/\\/[a-z]+\\.uni\\.example\\//", "bücher.example"],
+  "dynamicFilteringString": "behind-the-scene * * noop\nbehind-the-scene * 3p noop\n* * 3p-frame block\n* * 3p-script block\nnews.example cdn.example * noop\nbücher.example * 1p-script block\nnews.example cdn.example image block\n* * banana block",
+  "urlFilteringString": "shop.example https://ads.example/t script block\n* https://ads.example/ main_frame block",
+  "hostnameSwitchesString": "no-large-media: behind-the-scene false\nno-csp-reports: * true\nno-scripting: news.example true\nno-future-thing: news.example true",
+  "userFilters": ["! My filters", "news.example##.banner", "", "||tracker.example^$third-party"]
+}

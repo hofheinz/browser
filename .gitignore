@@ -1,0 +1,9 @@
+/core/target/
+/app/build/
+/app/.cxx/
+/.gradle/
+/build/
+/local.properties
+__pycache__/
+*.apk
+*.jks

@@ -182,7 +182,7 @@ Android dependencies. The Android app is a client of it; a desktop browser would
 ### 3.3 Importing uBO backups
 
 `tools/ubo_import.py` (desktop, Python 3, standard library only) reads the file from uBO's *Back up
-to file* and writes a plain `import.json` of records, which the Android app opens through the file
+to file* and writes a plain file of records, which the Android app opens through the file
 picker with a preview and a choice of merge or replace.
 
 | uBO backup field | Becomes |

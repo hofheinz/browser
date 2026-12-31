@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Line of a browser-records snapshot (docs/FORMAT.md)",
+  "anyOf": [{ "$ref": "#/$defs/header" }, { "$ref": "#/$defs/record" }],
+  "$defs": {
+    "header": {
+      "type": "object",
+      "required": ["format", "major", "minor"],
+      "properties": {
+        "format": { "const": "browser-records" },
+        "major": { "const": 1 },
+        "minor": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["c", "k", "v"],
+      "properties": {
+        "c": { "type": "string", "minLength": 1 },
+        "k": { "type": "string" },
+        "v": true,
+        "t": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z-[0-9a-f]{4}$"
+        },
+        "d": { "type": "string" }
+      },
+      "dependentRequired": { "t": ["d"], "d": ["t"] },
+      "allOf": [
+        {
+          "if": { "properties": { "c": { "enum": ["rule", "url-rule"] } } },
+          "then": { "properties": { "v": { "enum": ["block", "allow", "noop", null] } } }
+        },
+        {
+          "if": { "properties": { "c": { "enum": ["switch", "userfilter"] } } },
+          "then": { "properties": { "v": { "type": ["string", "null"] } } }
+        },
+        {
+          "if": { "properties": { "c": { "const": "trusted" } } },
+          "then": { "properties": { "v": { "enum": [true, null] } } }
+        }
+      ]
+    }
+  }
+}

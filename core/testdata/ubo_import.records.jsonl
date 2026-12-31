@@ -1,0 +1,29 @@
+{"format":"browser-records","major":1,"minor":0}
+{"c":"ext/ubo/settings","k":"advancedUserEnabled","v":true}
+{"c":"ext/ubo/settings","k":"webrtcIPAddressHidden","v":true}
+{"c":"list","k":"DEU-0","v":{"on":true}}
+{"c":"list","k":"easylist","v":{"on":true}}
+{"c":"list","k":"easyprivacy","v":{"on":true}}
+{"c":"list","k":"https://lists.example/a.txt","v":{"on":true}}
+{"c":"list","k":"https://lists.example/b.txt","v":{"on":false}}
+{"c":"list","k":"plowe-0","v":{"on":false}}
+{"c":"list","k":"ublock-badware","v":{"on":true}}
+{"c":"list","k":"ublock-filters","v":{"on":true}}
+{"c":"list","k":"ublock-privacy","v":{"on":true}}
+{"c":"list","k":"ublock-quick-fixes","v":{"on":true}}
+{"c":"list","k":"ublock-unbreak","v":{"on":true}}
+{"c":"list","k":"urlhaus-1","v":{"on":true}}
+{"c":"rule","k":"* * 3p-frame","v":"block"}
+{"c":"rule","k":"* * 3p-script","v":"block"}
+{"c":"rule","k":"news.example cdn.example *","v":"noop"}
+{"c":"rule","k":"xn--bcher-kva.example * 1p-script","v":"block"}
+{"c":"switch","k":"no-csp-reports: *","v":"true"}
+{"c":"switch","k":"no-scripting: news.example","v":"true"}
+{"c":"trusted","k":"/^https:\\/\\/[a-z]+\\.uni\\.example\\//","v":true}
+{"c":"trusted","k":"bank.example","v":true}
+{"c":"trusted","k":"https://shop.example/checkout/*","v":true}
+{"c":"trusted","k":"xn--bcher-kva.example","v":true}
+{"c":"url-rule","k":"shop.example https://ads.example/t script","v":"block"}
+{"c":"userfilter","k":"0000000100000000-ubo","v":"! My filters"}
+{"c":"userfilter","k":"0000000200000000-ubo","v":"news.example##.banner"}
+{"c":"userfilter","k":"0000000300000000-ubo","v":"||tracker.example^$third-party"}
