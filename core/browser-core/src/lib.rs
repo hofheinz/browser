@@ -2,7 +2,9 @@
 //!
 //! Nothing in this crate knows about Android. A desktop client is expected to use it unchanged.
 
+pub mod filters;
 pub mod host;
+pub mod lists;
 pub mod records;
 pub mod rules;
 pub mod store;
