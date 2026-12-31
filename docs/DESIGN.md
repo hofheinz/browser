@@ -106,8 +106,8 @@ system, and on Android 17 with WebView 149. Findings that shaped the design:
    subresource. A first-party URL that redirects to a tracker gets through. For pages, redirects are
    checked, but cookies set by the redirecting address are stored according to the settings of the
    page it was requested for.
-2. **Resource types are not reported.** They are inferred from the `Accept` header and the URL. If several types are possible and only some are blocked, the likely
-   one decides. Rules for scripts, frames, images and fonts do not rely on this, because CSP
+2. **Resource types are not reported.** They are inferred from the `Accept` header and the URL. If
+   several types are possible and only some are blocked, the likely one decides. Rules for scripts, frames, images and fonts do not rely on this, because CSP
    enforces them.
 3. **WebSockets** are not visible to us. Only CSP can restrict them.
 4. **No CNAME uncloaking and no response-body (HTML) filtering.**
@@ -119,14 +119,16 @@ system, and on Android 17 with WebView 149. Findings that shaped the design:
    address, so `SameSite=Strict` cookies are sent although the link came from another site.
 7. **Empty frames** in the moment of their creation. `page.js` covers access through
    `contentWindow` and `contentDocument`, but `window[0]` may reach a new empty frame before it ran
-   there. So a frame made to evade this app can use its storage. `localStorage` is still denied then where storage is off, as that is a setting of the
-   WebView.
+   there. So a frame made to evade this app can use its storage. `localStorage` is still denied then
+   where storage is off, as that is a setting of the WebView.
 8. **Without JavaScript**, `page.js` does not run either. So elements are not hidden, and colours
    cannot be inverted (`dark: css`). Requests are filtered as usual.
 9. **Data can only be deleted for a whole registrable domain**, not for a single host.
 10. **On a WebView as old as 109**, scripts of a page reached through a redirect may run although
     rules block external or inline scripts. JavaScript as a whole is off reliably.
-11. **No passkeys**, and downloads that are the answer to a form are requested again as GET.
+11. **Service workers identify the browser as a WebView.** WebView offers no way to set the user
+    agent for their requests. So sites that use service workers can tell this app from Chrome.
+12. **No passkeys**, and downloads that are the answer to a form are requested again as GET.
 
 ### Filter engine
 

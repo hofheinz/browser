@@ -1,5 +1,6 @@
 package minimal.browser
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation
 import android.app.UiAutomation
@@ -7,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
@@ -29,6 +31,7 @@ import minimal.browser.ui.SettingsScreen
 import minimal.browser.web.Notice
 import org.json.JSONObject
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -59,6 +62,13 @@ class UiTest {
 
     private fun put(path: String, body: String) { pages[path] = LocalServer.Response(page(path, body)) }
 
+    @Before fun begin() {
+        // To see what a screen reader sees, without what is covered.
+        automation.serviceInfo = automation.serviceInfo.apply { flags = flags and AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv() }
+        // Otherwise, Android explains how to leave the full screen, on top of everything.
+        shell("settings put secure immersive_mode_confirmations confirmed")
+    }
+
     @After fun end() {
         onMain {
             app.browser.run { tabs.toList().forEach { close(it) } }
@@ -78,6 +88,8 @@ class UiTest {
             yield(node)
             for (i in 0 until node.childCount) yieldAll(all(node.getChild(i)))
         }
+        // It can miss that a page has been loaded.
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         return all(automation.rootInActiveWindow)
     }
 
@@ -246,7 +258,7 @@ class UiTest {
         drag(handle("Three"), first.exactCenterX(), first.top - 20f)
         wait("another order") { names().takeIf { it == listOf("Three", "Reading", "One", "Two") } }
         screenshot("bookmarks")
-        val middle = nodes().first { it.says("Reading") }.let { it.parent.parent.place() }
+        val middle = generateSequence(see("Reading")) { it.parent }.first { it.isClickable }.place()
         drag(handle("Two"), middle.exactCenterX(), middle.exactCenterY())
         wait("another folder") { names(folder.id).takeIf { it == listOf("/news", "Two") } }
         tap("Reading")

@@ -51,7 +51,8 @@ for _ in $(seq 120); do
   sleep 1
 done
 echo "release: ${line:-no self-test}"
-"$adb" logcat -d | grep -E 'AndroidRuntime|FATAL' && exit 1
+# Tools like uiautomator write other messages under this name.
+"$adb" logcat -d | grep -E ' E AndroidRuntime|FATAL EXCEPTION|Fatal signal' && exit 1
 [ -n "$line" ] || exit 1
 # Old versions of WebView cannot pass.
 if [ "${COMPLETE:-1}" = 1 ]; then
