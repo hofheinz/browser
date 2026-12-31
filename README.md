@@ -6,7 +6,8 @@ updated together with the device rather than with this app.
 - Content blocking with uBlock Origin compatible filter lists and per-site rules
 - Per-site control of JavaScript, external scripts, cookies and web storage
 - Freely configurable toolbars
-- Encrypted synchronisation of settings through your own storage
+- Bookmarks in folders, which other browsers can read and write
+- Encrypted synchronisation of settings and bookmarks through your own storage
 
 **Status: in development.** It works in automated tests on Android 13 and 17, but has hardly been
 used by people yet.

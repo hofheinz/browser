@@ -10,6 +10,7 @@ import java.util.concurrent.Executors
 import minimal.browser.core.Core
 import minimal.browser.core.Http
 import minimal.browser.core.HttpClient
+import minimal.browser.ui.Bookmarks
 import minimal.browser.core.Secrets
 import minimal.browser.web.Browser
 import org.json.JSONObject
@@ -23,12 +24,14 @@ open class App : Application() {
         val languages = Resources.getSystem().configuration.locales.let { l -> List(l.size()) { l[it].language } }
         Core(filesDir, languages.distinct(), http()).apply {
             listeners += {
+                bookmarks.refresh()
                 applyTheme()
                 changed()
                 sync.changed()
             }
         }
     }
+    val bookmarks by lazy { Bookmarks(core) }
     val secrets by lazy { Secrets(this) }
     val sync by lazy { Sync(this) }
 

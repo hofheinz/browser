@@ -3,6 +3,7 @@
 //! Nothing in this crate knows about Android. A desktop client is expected to use it unchanged.
 
 pub mod api;
+pub mod bookmarks;
 pub mod engine;
 pub mod filters;
 pub mod host;

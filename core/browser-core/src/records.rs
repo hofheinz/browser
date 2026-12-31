@@ -364,7 +364,7 @@ pub fn header() -> String {
     format!("{}\n", json!({"format": FORMAT_NAME, "major": MAJOR, "minor": MINOR}))
 }
 
-/// Keys for collections whose records form an ordered list (user filters, bookmarks).
+/// Keys for collections whose records form an ordered list (user filters).
 ///
 /// A key is a 16-digit hexadecimal position followed by `-` and a short random suffix. Sorting by
 /// key gives the order; the suffix keeps additions made on two devices at the same place apart.

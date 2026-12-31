@@ -63,7 +63,8 @@ abstract class ListScreen(activity: MainActivity, title: CharSequence) : Screen(
 
     override fun build(): View {
         update()
-        return ScrollView(activity).apply { addView(list) }
+        // So that something can also be dropped below the last entry.
+        return ScrollView(activity).apply { isFillViewport = true; addView(list) }
     }
 
     /** What the list depends on; it is only built again if this is different. */

@@ -128,11 +128,13 @@ class ElementView(private val activity: MainActivity, val item: Item) : View(act
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
 
+    /** What it does at the moment. */
+    val label get() = context.getString(if (appearance.label != 0) appearance.label else element.label)
+
     fun update(state: State) {
         this.state = state
         if (decoration) return
         appearance = element.appearance(activity, state)
-        val label = context.getString(element.label)
         contentDescription = when (item.name) {
             Elements.TABS -> context.getString(R.string.tab_of, state.position + 1, state.count)
             Elements.URL -> "$label: ${state.url.take(1000)}"

@@ -1,6 +1,7 @@
 //! The engine as one function of bytes, for clients in other languages. Texts are UTF-8. Arguments
 //! that occur for every request are separated by lines, all others are JSON.
 
+use crate::bookmarks;
 use crate::engine::{Account, Engine, affects_filters};
 use crate::host;
 use crate::policy::{Incoming, Location};
@@ -89,6 +90,11 @@ pub fn call(engine: &Engine, method: &str, argument: &[u8], http: Option<&dyn Ht
             to_json(&engine.import(snapshot, options.replace, options.dry_run).map_err(|e| e.to_string())?)
         }
         "export" => Ok(engine.store().save().into_bytes()),
+        // Bookmarks.
+        "bookmarks" => to_json(&bookmarks::list(&engine.store())),
+        "edit-bookmarks" => to_json(&engine.edit_bookmarks(&parse(argument)?)?),
+        "import-bookmarks" => to_json(&engine.import_bookmarks(&String::from_utf8_lossy(argument))?),
+        "export-bookmarks" => Ok(bookmarks::export(&engine.store()).into_bytes()),
         "save" => done_after(engine.save().map_err(|e| e.to_string())),
         "notices" => json(json!(engine.take_notices())),
         "device" => Ok(engine.device().into()),
@@ -252,6 +258,9 @@ mod tests {
         assert!(value("switches", "").as_array().unwrap().iter().any(|d| d["name"] == "zoom" && d["values"] == json!([30, 300])));
         assert_eq!(text("update-lists", ""), Err("no network".into()));
         assert!(text("nonsense", "").is_err());
+        let id = value("edit-bookmarks", r#"{"op":"add","title":"T","url":"https://a.example/"}"#);
+        assert_eq!(value("bookmarks", ""), json!([{"id": id, "title": "T", "url": "https://a.example/", "parent": null, "depth": 0}]));
+        assert_eq!(value("import-bookmarks", &text("export-bookmarks", "").unwrap()), json!({"added": 0, "skipped": 1}));
         assert!(call(&engine, "plan", b"\xff", None).is_err());
         text("save", "").unwrap();
         std::fs::remove_dir_all(directory).unwrap();

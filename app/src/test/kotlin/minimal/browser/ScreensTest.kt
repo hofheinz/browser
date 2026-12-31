@@ -9,7 +9,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import minimal.browser.core.Http
 import minimal.browser.ui.BookmarksScreen
-import minimal.browser.ui.Bookmarks
+import minimal.browser.ui.BookmarkEditor
 import minimal.browser.ui.DiagnosticsScreen
 import minimal.browser.ui.LayoutScreen
 import minimal.browser.ui.LayoutTextScreen
@@ -47,6 +47,7 @@ class TestApp : App() {
 @Config(application = TestApp::class, sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
 class ScreensTest {
     private val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+    private val app get() = activity.app
     private val core get() = activity.core
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -76,10 +77,12 @@ class ScreensTest {
                 minimal.browser.core.Change("rule", "* * 3p-frame", "block"),
             )
         )
-        Bookmarks(core).run {
+        app.bookmarks.run {
             add("Example News", "https://news.example/")
+            val folder = add("Folder", null)
+            add("In a folder", "https://folder.example/", add("Another folder", null, folder))
+            add("", "https://folder.example/2", folder)
             add("A long title that does not fit into a single line of a phone, for sure", "https://mail.example/inbox?folder=1")
-            add("In a folder", "https://folder.example/", "Folder")
         }
         picture("start$suffix")
         activity.editAddress()
@@ -87,12 +90,14 @@ class ScreensTest {
         activity.endAddress()
         activity.showMenu()
         dialog("menu$suffix")
+        BookmarkEditor(activity).edit(app.bookmarks.all[3])
+        dialog("bookmark$suffix")
         val site = "https://www.news.example/article"
         for ((name, screen) in listOf(
             "settings" to { SettingsScreen(activity) }, "defaults" to { SiteScreen(activity, "") }, "site" to { SiteScreen(activity, site) },
             "sites" to { SitesScreen(activity) }, "rules" to { RulesScreen(activity) }, "lists" to { ListsScreen(activity) },
             "toolbars" to { LayoutScreen(activity) }, "toolbars-text" to { LayoutTextScreen(activity) }, "storage" to { StorageScreen(activity) },
-            "bookmarks" to { BookmarksScreen(activity) }, "sync" to { SyncScreen(activity) }, "about" to { DiagnosticsScreen(activity) }, "tabs" to { TabsScreen(activity) },
+            "bookmarks" to { BookmarksScreen(activity) }, "folder" to { BookmarksScreen(activity, app.bookmarks.all[1].id) }, "sync" to { SyncScreen(activity) }, "about" to { DiagnosticsScreen(activity) }, "tabs" to { TabsScreen(activity) },
         )) {
             val it = screen()
             activity.open(it)

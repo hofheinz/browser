@@ -24,9 +24,10 @@ fun startView(activity: MainActivity): View = ScrollView(activity).apply {
         for ((title, text) in WebViewCheck(activity).warnings()) row(title, text, context.tinted(R.drawable.ic_warning, android.R.attr.colorError)) {
             activity.open(DiagnosticsScreen(activity))
         }
-        val bookmarks = Bookmarks(activity.core).all()
-        for (b in bookmarks.filter { it.folder.isEmpty() }.take(30)) {
-            row(b.title.ifEmpty { b.url }, null, context.tinted(R.drawable.ic_bookmark, android.R.attr.textColorSecondary)) { activity.load(b.url) }.single()
+        for (b in activity.app.bookmarks.inside(null).take(100)) {
+            row(b.name, null, context.tinted(if (b.isFolder) R.drawable.ic_folder else R.drawable.ic_bookmark, android.R.attr.textColorSecondary)) {
+                if (b.url != null) activity.load(b.url) else activity.open(BookmarksScreen(activity, b.id))
+            }.single()
         }
     })
 }

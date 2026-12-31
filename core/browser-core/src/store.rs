@@ -18,7 +18,7 @@ pub const USER_FILTER: &str = "userfilter";
 pub const BOOKMARK: &str = "bookmark";
 
 /// Collections whose keys give an order (see `records::order`).
-const ORDERED: [&str; 2] = [USER_FILTER, BOOKMARK];
+const ORDERED: [&str; 1] = [USER_FILTER];
 
 /// One edit. A `null` value deletes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +62,7 @@ impl Change {
                 }
             }
             USER_FILTER if !self.value.is_string() => return Err("the value must be a string".into()),
+            BOOKMARK if !self.value.is_object() => return Err("the value must be an object".into()),
             _ => {}
         }
         Ok(result)

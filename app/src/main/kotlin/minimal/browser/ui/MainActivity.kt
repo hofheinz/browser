@@ -191,7 +191,7 @@ class MainActivity : Activity(), Browser.Ui {
         val notice = tab?.notice
         if (overlay != null && tab !== overlayTab) endFullScreen()
         // The page stays below, invisible, so that it can come back.
-        val wanted: Any = notice ?: view ?: if (tab?.isLoading == true) tab else tab to core.get("bookmark").toString()
+        val wanted: Any = notice ?: view ?: if (tab?.isLoading == true) tab else tab to app.bookmarks.all
         if (wanted != shownNotice) {
             shownNotice = wanted
             shown?.let { content.removeView(it) }
@@ -218,7 +218,7 @@ class MainActivity : Activity(), Browser.Ui {
 
     private fun state(): State {
         val tab = browser.current
-        return State(tab, browser.tabs.indexOf(tab), browser.tabs.size, core.siteView(tab?.url.orEmpty()), immersive, browser.canReopen, app.sync.running)
+        return State(tab, browser.tabs.indexOf(tab), browser.tabs.size, core.siteView(tab?.url.orEmpty()), immersive, browser.canReopen, app.sync.running, tab != null && app.bookmarks.of(tab.url) != null)
     }
 
     private val formFactor get() = if (resources.configuration.smallestScreenWidthDp >= 600) "tablet" else "phone"
@@ -472,15 +472,7 @@ class MainActivity : Activity(), Browser.Ui {
         }
     }
 
-    fun addBookmark() {
-        val tab = browser.current ?: return
-        if (!tab.url.isWeb) return
-        val url = tab.url
-        askText(getString(R.string.bookmark_add), tab.title.ifEmpty { Uri.parse(url).host.orEmpty() }) { title ->
-            Bookmarks(core).add(title, url)
-            message(getString(R.string.bookmark_added))
-        }
-    }
+    fun editBookmark() = BookmarkEditor(this).addPage()
 
     fun showDownloads() {
         try {

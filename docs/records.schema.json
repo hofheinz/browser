@@ -38,6 +38,23 @@
         {
           "if": { "properties": { "c": { "const": "trusted" } } },
           "then": { "properties": { "v": { "enum": [true, null] } } }
+        },
+        {
+          "if": { "properties": { "c": { "const": "bookmark" } } },
+          "then": {
+            "properties": {
+              "v": {
+                "type": ["object", "null"],
+                "properties": {
+                  "title": { "type": "string" },
+                  "url": { "type": "string" },
+                  "parent": { "type": "string" },
+                  "order": { "type": "integer" },
+                  "added": { "type": "integer" }
+                }
+              }
+            }
+          }
         }
       ]
     }

@@ -50,7 +50,7 @@ change made by the user at that moment: the client ignores the file's stamps and
   are left alone.
 - *Replace*: additionally, records in the collections that occur in the file, but not in the file
   itself, are deleted. Collections that do not occur in the file are not touched.
-- In ordered collections (3.6, 3.8) the keys of the file only give the order. The client skips
+- In the ordered collection 3.6 the keys of the file only give the order. The client skips
   items it already has and appends the others with new keys.
 
 ### 2.1 Time stamps
@@ -176,7 +176,37 @@ client are listed here.
 
 ### 3.8 `bookmark`
 
-Key: a position as in 3.6. Value `{"url": ..., "title": ..., "folder": ...}`, `folder` optional.
+Bookmarks and folders form a tree. Each of them is a record of its own.
+
+Key: a random ID, 16 lower-case hexadecimal digits, which never changes. Value: an object.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `title` | string | Name |
+| `url` | string | Address. A record without it is a folder |
+| `parent` | string | ID of the folder it is in. Without it, the entry is at the top level |
+| `order` | integer | Position among the entries of the same folder, from -(2^53 - 1) to 2^53 - 1. Equal positions are ordered by ID. Without it, 0 |
+| `added` | integer | When it was added, in seconds since 1970. Optional |
+| other | any | For clients that can do more, for example tags. To be kept whenever the record is changed |
+
+To move an entry, change `parent` and `order`, not the key. New entries should be 2^20 apart, so that
+there is room between them; if there is none left, renumber the folder. Deleting a folder means
+deleting everything in it as well.
+
+After merging changes of several devices, the records need not form a tree. All clients read them in
+the same way, without correcting them, as the missing part may still arrive:
+
+- An entry whose `parent` does not exist or is not a folder is at the top level. So nothing is lost
+  if one device deletes a folder while another one puts something into it.
+- If folders contain each other in a circle, the one with the smallest ID in the circle is at the
+  top level.
+
+There is no folder with a special meaning. If a client needs one, for example for a bookmarks bar, it
+stores the ID of that folder in a `setting`.
+
+For exchange with other browsers, clients read and write the "Netscape Bookmark File Format"
+(`bookmarks.html`). When importing, folders of the same name in the same place are joined, and
+addresses that are already in the same folder are left out.
 
 ### 3.9 `toolbar/<form factor>`
 

@@ -10,9 +10,9 @@ import sys
 
 ICONS = {
     "add": "add", "autoplay": "play_circle", "back": "arrow_back", "block": "block", "bookmark_add": "bookmark_add",
-    "bookmark": "bookmark", "bookmarks": "bookmarks", "bottom": "vertical_align_bottom", "check": "check", "clear": "delete_sweep",
+    "bookmark": "bookmark", "bookmark_filled": "bookmark-fill", "bookmarks": "bookmarks", "bottom": "vertical_align_bottom", "check": "check", "clear": "delete_sweep",
     "close": "close", "container": "inventory_2", "cookie": "cookie", "collapse": "keyboard_arrow_up", "dark": "dark_mode", "delete": "delete",
-    "desktop": "desktop_windows", "download": "download", "drag": "drag_indicator", "expand": "keyboard_arrow_down", "find": "find_in_page", "font": "font_download",
+    "desktop": "desktop_windows", "download": "download", "drag": "drag_indicator", "expand": "keyboard_arrow_down", "find": "find_in_page", "folder": "folder", "folder_add": "create_new_folder", "font": "font_download",
     "forward": "arrow_forward", "frame": "iframe", "fullscreen": "fullscreen", "home": "home", "image": "image",
     "inline": "code", "insecure": "lock_open", "js": "javascript", "link": "link", "log": "receipt_long", "menu": "more_vert",
     "open_in": "open_in_new", "popup": "select_window", "private": "domino_mask", "reload": "refresh", "reopen": "undo",

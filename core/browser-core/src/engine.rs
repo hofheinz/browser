@@ -11,6 +11,7 @@
 //! | `lists/` | Downloaded filter lists, `state.json`, `catalogue.json` |
 //! | `filters.bin` | The compiled lists |
 
+use crate::bookmarks;
 use crate::filters::{Filters, PageFilters, Source, scriptlet_library};
 use crate::lists::{self, Expanded, ListInfo};
 use crate::policy::{self, Answer, FramePlan, Incoming, Location, PagePlan};
@@ -250,6 +251,31 @@ impl Engine {
         self.store_mut().apply(changes, now_ms())?;
         self.changed();
         Ok(())
+    }
+
+    /// Returns the ID of what was added.
+    pub fn edit_bookmarks(&self, edit: &bookmarks::Edit) -> Result<Option<String>, String> {
+        let now = now_ms();
+        let mut store = self.store_mut();
+        let (changes, id) = bookmarks::edit(&store, edit, now)?;
+        store.apply(&changes, now)?;
+        drop(store);
+        if !changes.is_empty() {
+            self.changed();
+        }
+        Ok(id)
+    }
+
+    /// Adds the bookmarks of a file that another browser has exported.
+    pub fn import_bookmarks(&self, html: &str) -> Result<bookmarks::Imported, String> {
+        let mut store = self.store_mut();
+        let (changes, result) = bookmarks::import(&store, html)?;
+        store.apply(&changes, now_ms())?;
+        drop(store);
+        if !changes.is_empty() {
+            self.changed();
+        }
+        Ok(result)
     }
 
     /// Valid until the browser is closed.

@@ -159,6 +159,16 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
         return List(errors.length()) { i -> errors.getJSONObject(i).let { it.getInt("line") to it.getString("message") } }
     }
 
+    /** In the order in which they are shown. */
+    fun bookmarks() = list("bookmarks")
+    /** Returns the ID of what was added. What can be done is defined in `bookmarks.rs`. */
+    @Throws(CoreException::class)
+    fun editBookmarks(edit: JSONObject): String? = text("edit-bookmarks", edit.toString()).also { changed() }.takeIf { it != "null" }?.trim('"')
+    /** Adds those of another browser and tells how many. */
+    @Throws(CoreException::class)
+    fun importBookmarks(html: String) = json("import-bookmarks", html).also { changed() }
+    fun exportBookmarks() = text("export-bookmarks")
+
     fun userFilters() = text("user-filters")
     fun setUserFilters(text: String) { bytes("set-user-filters", text); changed() }
 

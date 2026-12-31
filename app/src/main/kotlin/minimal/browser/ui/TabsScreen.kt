@@ -1,6 +1,5 @@
 package minimal.browser.ui
 
-import android.net.Uri
 import android.widget.LinearLayout
 import minimal.browser.R
 import minimal.browser.web.Tab
@@ -16,14 +15,15 @@ class TabsScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
 
     override fun LinearLayout.fill() {
         if (browser.tabs.isEmpty()) empty(R.string.no_tabs)
-        for (tab in browser.tabs) {
+        val rows = browser.tabs.map { tab ->
+            val handle = context.iconButton(R.drawable.ic_drag, R.string.move) { moveMenu(it, tab) }
             val buttons = context.line {
-                add(context.iconButton(R.drawable.ic_drag, R.string.move) { moveMenu(it, tab) }, context.dp(40))
+                add(handle, context.dp(40))
                 add(context.iconButton(R.drawable.ic_close, R.string.tab_close) { browser.close(tab) }, context.dp(48))
             }
             val icon = tab.current?.icon?.let { android.graphics.drawable.BitmapDrawable(resources, it) }
                 ?: context.tinted(if (tab.isPrivate) R.drawable.ic_private else R.drawable.ic_link, android.R.attr.textColorSecondary)
-            val row = row(tab.title.ifEmpty { text(R.string.untitled) }, Uri.parse(tab.url).host ?: tab.url, icon, buttons) {
+            val row = row(tab.title.ifEmpty { text(R.string.untitled) }, ShownAddress.of(tab.url).host, icon, buttons) {
                 browser.select(tab)
                 close()
             }
@@ -32,6 +32,12 @@ class TabsScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
                 row.title.setTextColor(context.color(android.R.attr.colorAccent))
                 row.isSelected = true
             }
+            handle.dragHandle(row, tab)
+            row
+        }
+        dropPlaces(Tab::class.java, rows) { tab, index, _ ->
+            browser.move(tab, moved(browser.tabs.indexOf(tab), index))
+            update()
         }
     }
 

@@ -111,7 +111,7 @@ class AddressEditor(private val activity: MainActivity, atTop: Boolean, text: St
                 if (current != null && current.url.isEmpty()) activity.browser.close(current)
             }
         }
-        for (b in Bookmarks(activity.core).all()) if (matches(b.title, b.url, b.folder)) suggestion(R.drawable.ic_bookmark, b.title, b.url) { activity.load(b.url) }
+        for (b in activity.app.bookmarks.all) if (b.url != null && matches(b.title, b.url)) suggestion(R.drawable.ic_bookmark, b.title, b.url) { activity.load(b.url) }
         rows.take(20).forEach { found.add(it) }
     }
 }
@@ -190,7 +190,7 @@ class MenuSheet(private val activity: MainActivity, private val items: List<Item
             update(state)
         }
         add(icon, activity.dp(48), activity.dp(48))
-        add(activity.label(activity.getString(element.label), 14f).apply { maxLines = 2 }, 0, weight = 1f)
+        add(activity.label(icon.label, 14f).apply { maxLines = 2 }, 0, weight = 1f)
         contentDescription = icon.contentDescription
         isEnabled = icon.isEnabled
         alpha = if (icon.isEnabled) 1f else .5f

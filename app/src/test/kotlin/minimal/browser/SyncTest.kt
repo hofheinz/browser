@@ -53,11 +53,13 @@ class SyncTest {
         assertThrows(CoreException::class.java) { b.syncJoin(account, "wrong horse") }.let { println("wrong password: ${it.message}") }
         assertEquals(key, b.syncJoin(account, "correct horse"))
         // What b already had stays.
-        b.set("bookmark", "8000000000000000-00000001", JSONObject().put("url", "https://b.example/").put("title", "B"))
+        val folder = b.editBookmarks(JSONObject().put("op", "add").put("title", "Folder"))
+        b.editBookmarks(JSONObject().put("op", "add").put("title", "B").put("url", "https://b.example/").put("parent", folder))
         b.synchronise(key)
         assertTrue("no-scripting: news.example true" in b.rulesText())
         a.synchronise(key)
-        assertEquals(1, a.get("bookmark").size)
+        assertEquals(b.bookmarks().toString(), a.bookmarks().toString())
+        assertEquals(2, a.bookmarks().length())
         assertEquals(setOf(b.device), a.syncDevices().keys)
 
         // Changes at the same time: the later one wins on both, others are not affected.

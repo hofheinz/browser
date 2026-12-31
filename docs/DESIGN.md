@@ -207,7 +207,8 @@ Everything that syncs is a flat set of records:
 | `trusted` | Sites with filtering switched off (uBO "trusted sites") | yes |
 | `list` | Filter list selection, by uBO list ID or URL | yes |
 | `userfilter` | Own static filters | yes |
-| `bookmark`, `setting` | Bookmarks, general settings | yes |
+| `bookmark` | Bookmarks and folders, one record each | yes |
+| `setting` | General settings | yes |
 | `toolbar/android-phone`, `toolbar/android-tablet`, `toolbar/desktop`, ... | Layouts, one per form factor | separate per form factor |
 | `cookie` | Opt-in per site, all attributes including partition key | yes |
 | `ext/<client>/...` | Anything only one client understands | preserved |
@@ -265,6 +266,12 @@ WebView has no API to *enumerate* cookies. The app keeps a local (never synced) 
 hosts and queries the cookie jar for each. A cookie on an unusual path may therefore be missing
 from the list, although site deletion still removes it.
 
+**Bookmarks** are in folders of any depth, in an order of one's own. They can be edited, dragged to
+another place or into a folder, sorted, searched, and exchanged with other browsers as an HTML file.
+Each entry is a record with an ID that never changes. If one device moves a bookmark while another
+one renames a different one, both changes survive; if both change the same one, the later change
+wins. The logic that keeps this a tree whatever is merged is in the core, for other clients to use.
+
 ## 5. Toolbars (e)
 
 Any number of bars, each at the top or bottom edge, each an ordered row of elements. Alignment uses
@@ -286,7 +293,8 @@ menu: reload share find settings
 
 Bars can disappear while the page is scrolled down. Any element can get the action of any other for
 `tap`, `long` (long press), `up`, `down`, `left` and `right` (swipes). Phones and tablets have
-separate layouts. The editor offers the same choices with buttons, or the text itself.
+separate layouts. In the editor, elements are dragged to their place; it
+offers the other choices with buttons, or the text itself.
 
 Policy buttons show the effective state and a dot if it differs from the default. Tap toggles for
 this site, saves and reloads. Long press offers all values, whether they apply to the host, the
@@ -405,6 +413,5 @@ Robolectric; enforcement, the interface and the self-test on emulators.
 - Sync: other backends than WebDAV (local folder, CalDAV, IMAP), cookies of selected sites, joining
   by QR code, removing a device by rotating the key
 - Element picker ("block this"), reader view
-- Dragging elements in the toolbar editor, layouts for landscape, bars that appear only by a swipe
-  from the edge
+- Layouts for landscape, bars that appear only by a swipe from the edge
 - Reproducible builds

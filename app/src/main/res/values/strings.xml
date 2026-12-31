@@ -149,7 +149,21 @@
     <string name="save_image">Save image</string>
     <string name="no_bookmarks">There are no bookmarks.</string>
     <string name="bookmark_added">Bookmark added</string>
+    <string name="bookmark_edit">Edit bookmark</string>
     <string name="folder">Folder</string>
+    <string name="folder_new">New folder</string>
+    <string name="folder_edit">Edit folder</string>
+    <string name="folder_above">Folder above</string>
+    <string name="folder_empty">This folder is empty.</string>
+    <string name="top_level">In no folder</string>
+    <string name="edit">Edit</string>
+    <string name="search">Search</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="sort">Sort by name</string>
+    <string name="sort_question">Sort everything in this folder by name, folders first?</string>
+    <string name="bookmarks_import">Import from another browser</string>
+    <string name="bookmarks_export">Export for other browsers</string>
+    <string name="bookmarks_imported">%1$d bookmarks added, %2$d left out because they were already there or cannot be used</string>
     <string name="open_app_question">%1$s wants to open another app:\n\n%2$s</string>
 
     <!-- Downloads -->
@@ -279,7 +293,7 @@
     <string name="diagnostics_summary">Versions and abilities of WebView, licences</string>
 
     <!-- Toolbars -->
-    <string name="toolbars_note">Tap on an element to move, change or remove it. Tap on the name of a bar for its height and place.</string>
+    <string name="toolbars_note">Hold an element to drag it to another place. Tap on it to change or remove it. Tap on the name of a bar for its height and place.</string>
     <string name="toolbars_text">Toolbars as text</string>
     <string name="toolbars_help">One bar per line, for example:\nbottom: back js url*1(min=120) tabs menu\n“*1” makes an element take its share of the free space. Bars start with top, bottom or menu.</string>
     <string name="toolbars_reset">Return to the original arrangement?</string>
@@ -393,6 +407,14 @@
     <string name="licenses_all">Texts of all licences</string>
     <string name="licenses_text">This app is free software under the GNU General Public License, version 3. It contains adblock-rust (MPL 2.0), resources of uBlock Origin (GPL 3), OkHttp and AndroidX (Apache 2.0), Material Symbols (Apache 2.0) and Rust libraries under the MIT, Apache 2.0, BSD and MPL licences.</string>
 
+    <plurals name="entries">
+        <item quantity="one">%1$d entry</item>
+        <item quantity="other">%1$d entries</item>
+    </plurals>
+    <plurals name="folder_delete_question">
+        <item quantity="one">Delete “%1$s” with %2$d entry?</item>
+        <item quantity="other">Delete “%1$s” with %2$d entries?</item>
+    </plurals>
     <plurals name="requests_blocked">
         <item quantity="one">%1$d request blocked</item>
         <item quantity="other">%1$d requests blocked</item>

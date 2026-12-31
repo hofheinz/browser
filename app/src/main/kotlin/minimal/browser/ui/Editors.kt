@@ -138,6 +138,18 @@ class LayoutScreen(activity: MainActivity) : ListScreen(activity, activity.getSt
         update()
     }
 
+    private class Place(val bar: Int, val item: Int)
+
+    private fun move(from: Place, bar: Int, index: Int) {
+        val item = bars[from.bar].items[from.item]
+        val to = if (from.bar == bar) moved(from.item, index) else index
+        val lists = bars.map { it.items.toMutableList() }
+        lists[from.bar].removeAt(from.item)
+        lists[bar].add(to, item)
+        bars = bars.zip(lists) { b, items -> b.copy(items = items) }
+        store()
+    }
+
     private fun change(bar: Int, new: Bar) {
         bars = bars.toMutableList().apply { this[bar] = new }
         store()
@@ -152,8 +164,13 @@ class LayoutScreen(activity: MainActivity) : ListScreen(activity, activity.getSt
             row(name(bar.edge), details, context.tinted(R.drawable.ic_settings)) { barMenu(i) }
             add(HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = true
+                // So that there is room to drop something behind the last one.
+                isFillViewport = true
                 addView(context.line {
-                    for ((j, item) in bar.items.withIndex()) add(chip(item) { itemMenu(i, j) }, WRAP_CONTENT)
+                    val chips = bar.items.mapIndexed { j, item ->
+                        add(chip(item) { itemMenu(i, j) }, WRAP_CONTENT).also { it.setOnLongClickListener { _ -> it.startDragging(Place(i, j)); true } }
+                    }
+                    dropPlaces(Place::class.java, chips) { from, index, _ -> move(from, i, index) }
                     add(context.iconButton(R.drawable.ic_add, R.string.element_add) { pick { name -> insert(i, bar.items.size, name) } }, WRAP_CONTENT)
                 })
             })

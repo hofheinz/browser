@@ -22,6 +22,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import minimal.browser.ui.BookmarksScreen
+import minimal.browser.ui.LayoutScreen
 import minimal.browser.ui.MainActivity
 import minimal.browser.ui.SettingsScreen
 import minimal.browser.web.Notice
@@ -63,7 +65,7 @@ class UiTest {
             (app.browser.ui as? MainActivity)?.finish()
         }
         core.setRulesText("")
-        for (collection in listOf("setting", "device")) for (name in core.get(collection).keys) core.set(collection, name, null)
+        for (collection in listOf("setting", "device", "bookmark", "toolbar/android-phone")) for (name in core.get(collection).keys) core.set(collection, name, null)
         Thread.sleep(700)
         server.close()
     }
@@ -128,6 +130,35 @@ class UiTest {
         send(MotionEvent.ACTION_UP)
     }
 
+    private fun AccessibilityNodeInfo.place() = Rect().also { getBoundsInScreen(it) }
+
+    /** Drags like a finger that takes its time. */
+    private fun drag(from: Rect, x: Float, y: Float, hold: Long = 0) {
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int, part: Float) {
+            val event = MotionEvent.obtain(
+                start, SystemClock.uptimeMillis(), action,
+                from.exactCenterX() + (x - from.exactCenterX()) * part, from.exactCenterY() + (y - from.exactCenterY()) * part, 0,
+            )
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            assertTrue(automation.injectInputEvent(event, true))
+        }
+        send(MotionEvent.ACTION_DOWN, 0f)
+        Thread.sleep(hold)
+        for (i in 1..20) {
+            send(MotionEvent.ACTION_MOVE, i / 20f)
+            Thread.sleep(40)
+        }
+        Thread.sleep(300)
+        send(MotionEvent.ACTION_UP, 1f)
+    }
+
+    /** What moves the line with this text. */
+    private fun handle(text: String): Rect {
+        val line = see(text).place()
+        return nodes().filter { it.says("Move") }.map { it.place() }.minBy { kotlin.math.abs(it.centerY() - line.centerY()) }
+    }
+
     private fun write(text: String) = wait("a field for text") {
         nodes().firstOrNull { it.isEditable }?.performAction(ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })?.takeIf { it }
     }
@@ -183,6 +214,71 @@ class UiTest {
         onMain { activity.goBack() }
         awaitPage("/opener")
         assertEquals(1, onMain { app.browser.tabs.size })
+    }
+
+    @Test fun bookmarks() {
+        val activity = visit("/news")
+        val bookmarks = app.bookmarks
+        fun names(folder: String? = null) = onMain { bookmarks.inside(folder).map { it.name } }
+        tap("Menu")
+        tap("Add bookmark")
+        see("In no folder")
+        screenshot("bookmark-add")
+        tap("Save")
+        wait("a bookmark") { names().takeIf { it == listOf("/news") } }
+        // Once more changes the same one.
+        tap("Menu")
+        tap("Edit bookmark")
+        tap("In no folder")
+        tap("New folder")
+        write("Reading")
+        tap("OK")
+        see("Reading")
+        tap("Save")
+        val folder = wait("a folder") { onMain { bookmarks.inside(null).singleOrNull() }?.takeIf { it.isFolder && it.name == "Reading" } }
+        assertEquals(listOf("/news"), names(folder.id))
+
+        onMain { for (name in listOf("One", "Two", "Three")) bookmarks.add(name, server.url("a", "/$name")) }
+        tap("Menu")
+        tap("Bookmarks")
+        // To another place, and into the folder.
+        val first = see("Reading").place()
+        drag(handle("Three"), first.exactCenterX(), first.top - 20f)
+        wait("another order") { names().takeIf { it == listOf("Three", "Reading", "One", "Two") } }
+        screenshot("bookmarks")
+        val middle = nodes().first { it.says("Reading") }.let { it.parent.parent.place() }
+        drag(handle("Two"), middle.exactCenterX(), middle.exactCenterY())
+        wait("another folder") { names(folder.id).takeIf { it == listOf("/news", "Two") } }
+        tap("Reading")
+        see("Folder above")
+        press("Two")
+        tap("Edit")
+        write("Second")
+        tap("Save")
+        see("Second")
+        screenshot("bookmarks-folder")
+        tap("Second")
+        awaitPage("/Two")
+        // A folder is deleted with what is in it.
+        onMain { activity.open(BookmarksScreen(activity)) }
+        press("Reading")
+        tap("Delete")
+        wait("question") { visible().firstOrNull { "2 entries" in it } }
+        tap("Delete")
+        wait("less") { names().takeIf { it == listOf("Three", "One") } }
+        assertEquals(2, onMain { bookmarks.all.size })
+    }
+
+    @Test fun toolbarsAreArranged() {
+        val activity = visit("/news")
+        onMain { activity.open(LayoutScreen(activity)) }
+        val from = see("Cookies").place()
+        val to = see("Back").place()
+        drag(from, to.left + 4f, to.exactCenterY(), 1000)
+        wait("another order") { core.get(activity.layoutCollection)["bars"]?.toString()?.takeIf { it.startsWith("bottom: cookies back js url") } }
+        screenshot("toolbars")
+        tap("Back")
+        see("Cookies")
     }
 
     @Test fun pageFillsTheScreen() {
