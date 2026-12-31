@@ -37,7 +37,7 @@ jobs:
       matrix:
         include:
           - name: android-33
-            image: system-images;android-33;google_atd;x86_64
+            image: system-images;android-33;google_apis;x86_64
           - name: android-37
             image: system-images;android-37.2;google_atd;x86_64
     steps:

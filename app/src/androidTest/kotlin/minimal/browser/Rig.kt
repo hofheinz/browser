@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.util.Log
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -42,6 +43,8 @@ class Rig(profile: String? = null, setup: (WebView) -> Unit = {}) : AutoCloseabl
     /** Called on a background thread; `null` lets the request through. */
     @Volatile var intercept: (WebResourceRequest) -> WebResourceResponse? = { null }
     @Volatile var override: (WebResourceRequest) -> Boolean = { false }
+    var started: () -> Unit = {}
+    var newWindow: (() -> WebView)? = null
 
     val view: WebView = onMain {
         WebView(InstrumentationRegistry.getInstrumentation().targetContext).apply {
@@ -62,6 +65,7 @@ class Rig(profile: String? = null, setup: (WebView) -> Unit = {}) : AutoCloseabl
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     events += "started $url"
+                    started()
                 }
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
@@ -74,6 +78,14 @@ class Rig(profile: String? = null, setup: (WebView) -> Unit = {}) : AutoCloseabl
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+                    events += "window gesture=$isUserGesture"
+                    val target = newWindow?.invoke() ?: return false
+                    (resultMsg.obj as WebView.WebViewTransport).webView = target
+                    resultMsg.sendToTarget()
+                    return true
+                }
+
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     events += "console ${message.message()}"
                     return true

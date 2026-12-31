@@ -9,6 +9,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.webkit.CustomHeader
+import androidx.webkit.JavaScriptExecutionWorld
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
@@ -18,8 +19,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -29,6 +32,7 @@ import java.util.concurrent.TimeUnit
  * WebView updates itself, so this has to be checked again and again.
  */
 @SuppressLint("RequiresFeature", "SetJavaScriptEnabled")
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 @RunWith(AndroidJUnit4::class)
 class WebViewAssumptions {
     private val server = TestServer()
@@ -61,7 +65,7 @@ class WebViewAssumptions {
         }
     }
 
-    @Test fun environment() {
+    @Test fun aEnvironment() {
         val pkg = WebView.getCurrentWebViewPackage()
         report("environment", "WebView ${pkg?.packageName} ${pkg?.versionName}, Android ${android.os.Build.VERSION.SDK_INT}")
         val names = WebViewFeature::class.java.fields.filter { it.type == String::class.java }.map { it.get(null) as String }
@@ -119,9 +123,10 @@ class WebViewAssumptions {
         }
     }
 
-    private val cspScript = """new MutationObserver((_,o)=>{const h=document.createElement('head'),m=document.createElement('meta');
-        m.httpEquiv='Content-Security-Policy';m.content="%s";h.append(m);document.documentElement.prepend(h);h.remove();o.disconnect()})
-        .observe(document,{childList:true})"""
+    /** WebView runs document-start scripts when `<html>` already exists, unlike DevTools. */
+    private val cspScript = """(()=>{const add=()=>{const h=document.createElement('head'),m=document.createElement('meta');
+        m.httpEquiv='Content-Security-Policy';m.content="%s";h.append(m);document.documentElement.prepend(h);h.remove()};
+        if(document.documentElement)add();else new MutationObserver((_,o)=>{if(document.documentElement){o.disconnect();add()}}).observe(document,{childList:true})})()"""
 
     @Test fun cspAtDocumentStartBlocksScripts() {
         val scripts = """<!doctype html><head><script>window.inline=1</script><script src="/set.js?own"></script>
@@ -169,16 +174,49 @@ class WebViewAssumptions {
             report("late registration", "first page of a WebView: main,frame = $got, added $added")
             assertEquals("true,true", got)
         }
+    }
+
+    /** When exactly is a new document-start script still in time for a page? */
+    @Test fun scriptRegistrationTiming() {
+        page("/early" to "<!doctype html><html><head><script>window.saw=!!window.early</script></head><body><script>window.sawBody=!!window.early</script>",
+            "/start" to "<a id=same href='/early?same'>x</a><a id=cross href='http://b.localhost:${server.port}/early?cross'>x</a><a id=redirect href='/hop'>x</a><form id=post method=post action='http://b.localhost:${server.port}/early?post'></form>")
+        val fallback = server.handler
+        server.handler = { r -> if (r.file == "/hop") TestServer.Response(status = "302 Found", headers = listOf("Location" to "http://b.localhost:${server.port}/early?redirect")) else fallback(r) }
+        fun Rig.register() = onMain { WebViewCompat.addDocumentStartJavaScript(view, "window.early=1", any) }
+        fun Rig.result() = "head ${eval("window.saw")} body ${eval("window.sawBody")}"
+        for (target in listOf("same", "cross", "redirect", "post")) for (moment in listOf("override", "intercept")) Rig().use { rig ->
+            rig.load(server.url("a", "/start"))
+            var done = false
+            val once = { url: String -> if (!done && ("/early" in url || "/hop" in url && target != "redirect")) { done = true; rig.register() } }
+            if (moment == "override") rig.override = { once(it.url.toString()); false } else rig.intercept = { once(it.url.toString()); null }
+            rig.forgetFinished()
+            onMain { rig.view.evaluateJavascript(if (target == "post") "document.getElementById('post').submit()" else "document.getElementById('$target').click()", null) }
+            rig.awaitFinished(if (target == "same") server.url("a", "/early?same") else server.url("b", "/early?$target"))
+            report("timing", "$target link, registered in $moment: called=$done ${rig.result()}")
+        }
         Rig().use { rig ->
-            rig.load(server.url("c", "/blank"))
-            rig.intercept = { r ->
-                if (r.url.path == "/outer") onMain { WebViewCompat.addDocumentStartJavaScript(rig.view, "window.early=1", any) }
-                null
+            rig.load(server.url("a", "/start"))
+            rig.register()
+            rig.load(server.url("b", "/early"))
+            report("timing", "before loadUrl: ${rig.result()}")
+            assertEquals("head true body true", rig.result())
+        }
+        for (moment in listOf("intercept", "onPageStarted")) Rig().use { rig ->
+            rig.load(server.url("a", "/early")); rig.load(server.url("b", "/start"))
+            if (moment == "intercept") rig.intercept = { if (it.isForMainFrame) rig.register(); null }
+            else rig.started = { rig.view.evaluateJavascript("window.early=1", null) }
+            rig.forgetFinished()
+            onMain { rig.view.goBack() }
+            rig.awaitFinished(server.url("a", "/early"))
+            report("timing", "going back, $moment: ${rig.result()}")
+        }
+        repeat(5) {
+            Rig().use { rig ->
+                rig.load(server.url("a", "/start"))
+                rig.started = { rig.view.evaluateJavascript("window.early=1", null) }
+                rig.load(server.url("b", "/early"))
+                report("timing", "evaluateJavascript in onPageStarted: ${rig.result()}")
             }
-            rig.load(server.url("a", "/outer"))
-            val got = rig.eval("window.sawEarly")
-            report("late registration", "later page: $got")
-            assertEquals("true", got)
         }
     }
 
@@ -256,15 +294,17 @@ class WebViewAssumptions {
         server.handler = { r ->
             when (r.file) {
                 "/top" -> TestServer.Response("<iframe src='$b/third'></iframe><img src='$b/pixel'>")
-                "/third", "/pixel" -> TestServer.Response("<script>document.cookie='tpjs=1'</script>", "text/html", "Set-Cookie" to "tp=1; Path=/")
+                "/third", "/pixel" -> TestServer.Response("<script>document.cookie='tpjs=1; SameSite=None; Secure'; try{localStorage.tp=(+localStorage.tp||0)+1}catch(e){}</script>", "text/html", "Set-Cookie" to "tp=1; Path=/; SameSite=None; Secure", "Set-Cookie" to "chips=1; Path=/; SameSite=None; Secure; Partitioned")
                 else -> fallback(r)
             }
         }
         for (accept in listOf(false, true)) Rig { CookieManager.getInstance().setAcceptThirdPartyCookies(it, accept) }.use { rig ->
-            CookieManager.getInstance().setCookie("$b/", "first=1")
+            CookieManager.getInstance().setCookie("$b/", "first=1; SameSite=None; Secure")
             repeat(2) { rig.load(server.url("a", "/top")); Thread.sleep(500) }
             report("third-party cookies", "accept=$accept: frame ${server.hits("/third").last().headers["cookie"]}, image ${server.hits("/pixel").last().headers["cookie"]}")
-            if (!accept) assertEquals(null, server.hits("/pixel").last().headers["cookie"])
+            if (!accept) assertTrue("first=1" !in server.hits("/pixel").last().headers["cookie"].orEmpty())
+            rig.load(server.url("b", "/blank"))
+            report("third-party cookies", "  localStorage written by the frame, read as first party: ${rig.eval("localStorage.tp")}")
         }
     }
 
@@ -434,6 +474,69 @@ class WebViewAssumptions {
                 rig.until("!!window.err")
                 report("websocket", "$policy -> reached server ${server.hits("/socket").size - before}, intercepted ${rig.events.count { "socket" in it && "intercept" in it }}")
             }
+        }
+    }
+
+    /** The JavaScript setting has to follow the page even if a form is sent to another site. */
+    @Test fun javaScriptSettingDuringPost() {
+        page("/form" to "<form id=f method=post action='http://b.localhost:${server.port}/js'><button id=b>x</button></form>", "/js" to "<title>off</title><script>document.title='on'</script>")
+        for (on in listOf(true, false)) Rig { it.settings.javaScriptEnabled = true }.use { rig ->
+            rig.load(server.url("a", "/form"))
+            rig.intercept = { r -> if (r.isForMainFrame) onMain { rig.view.settings.javaScriptEnabled = on }; null }
+            rig.forgetFinished()
+            onMain { rig.view.evaluateJavascript("document.getElementById('f').submit()", null) }
+            rig.awaitFinished(server.url("b", "/js"))
+            report("javascript off", "POST with JavaScript $on: ${onMain { rig.view.title }}, method ${server.hits("/js").last().method}")
+            assertEquals(if (on) "on" else "off", onMain { rig.view.title })
+        }
+    }
+
+    @Test fun isolatedWorld() {
+        assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD))
+        page("/world" to "<!doctype html><head><script>window.pageSaw=[typeof isolated,typeof bridge].join()</script></head><body><p class=ad>ad<iframe srcdoc='<p>x'></iframe>")
+        val got = ConcurrentLinkedQueue<String>()
+        Rig { view ->
+            val world = JavaScriptExecutionWorld("filters", view)
+            WebViewCompat.addWebMessageListener(view, "bridge", any, world) { _, message, origin, main, reply ->
+                got += "${message.data} from $origin main=$main"
+                reply.postMessage("p{color:red}")
+            }
+            WebViewCompat.addJavaScriptOnEvent(view, "window.isolated=1;bridge.onmessage=e=>{const s=new CSSStyleSheet();s.replaceSync(e.data);document.adoptedStyleSheets=[...document.adoptedStyleSheets,s]};bridge.postMessage(document.readyState+' '+!!document.documentElement+' '+location.href)", WebViewCompat.INJECTION_EVENT_DOCUMENT_START, any, world)
+        }.use { rig ->
+            rig.load(server.url("a", "/world"))
+            Thread.sleep(1000)
+            got.forEach { report("isolated world", it) }
+            report("isolated world", "page sees ${rig.eval("window.pageSaw")}, style applied: ${rig.eval("getComputedStyle(document.querySelector('p')).color")}, sheets visible to page: ${rig.eval("document.adoptedStyleSheets.length")}")
+        }
+    }
+
+    @Test fun popups() {
+        page("/opener" to "<a id=l target=_blank href='http://b.localhost:${server.port}/blank?target'>x</a>")
+        Rig { it.settings.setSupportMultipleWindows(true); it.settings.javaScriptCanOpenWindowsAutomatically = true }.use { rig ->
+            rig.load(server.url("a", "/opener"))
+            for (js in listOf("window.open('http://b.localhost:${server.port}/blank?open')", "document.getElementById('l').click()")) {
+                rig.events.clear()
+                Rig().use { child ->
+                    rig.newWindow = { child.view }
+                    onMain { rig.view.evaluateJavascript(js, null) }
+                    Thread.sleep(2000)
+                    report("popup", "$js: opener ${rig.events.filter { "window" in it }}, child ${child.events}")
+                }
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) Rig("c-popup").use { child ->
+                rig.newWindow = { child.view }
+                val r = runCatching { onMain { rig.view.evaluateJavascript("window.open('/blank?other')", null) }; Thread.sleep(2000) }
+                report("popup", "into another profile: $r ${child.events}")
+            }
+        }
+    }
+
+    @Test fun workersFollowCsp() {
+        page("/w" to "<script>try{const w=new Worker('/w.js');w.onmessage=()=>window.r='ran';w.onerror=()=>window.r='error'}catch(e){window.r='threw'}; navigator.serviceWorker.register('/w.js').then(()=>window.s='registered',e=>window.s=e.name)</script>", "/w.js" to "self.postMessage&&postMessage(1)")
+        for (policy in listOf("default-src *  'unsafe-inline'", "worker-src 'none'")) Rig { WebViewCompat.addDocumentStartJavaScript(it, cspScript.format(policy), any) }.use { rig ->
+            rig.load(server.url("wk" + policy.length, "/w"))
+            rig.until("!!window.r&&!!window.s", 5)
+            report("workers", "$policy -> worker ${rig.eval("window.r")}, service worker ${rig.eval("window.s")}")
         }
     }
 }
