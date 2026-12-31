@@ -75,6 +75,6 @@ fn main() {
     for page in ["https://www.example.org/", "https://www.youtube.com/"] {
         let t = Instant::now();
         let p = filters.page(page);
-        println!("{page}: {:?}, {} selectors, {} procedural, script {} KB", t.elapsed(), p.hide.len(), p.procedural.len(), p.script.len() / 1024);
+        println!("{page}: {:?}, {} selectors, {} procedural, {} scriptlets", t.elapsed(), p.hide.len(), p.procedural.len(), p.calls.len());
     }
 }

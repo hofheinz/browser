@@ -8,7 +8,7 @@
 //! - A **content security policy**, added to each document, is enforced by the engine itself. It
 //!   knows types and redirects, but can only express "nothing except these hosts".
 
-use crate::filters::{FilterMatch, Filters, Replacement};
+use crate::filters::{FilterMatch, Filters, PageFilters, Replacement};
 use crate::host;
 use crate::rules::{Action, Match, RequestType};
 use crate::store::{Decision, Store};
@@ -35,7 +35,7 @@ pub struct PagePlan {
     pub csp: Vec<String>,
 }
 
-pub fn plan(store: &Store, filters: &Filters, page: &str) -> PagePlan {
+pub fn plan(store: &Store, page: &str) -> PagePlan {
     let page_host = host::of_url(page).unwrap_or("");
     let switch = |name: &str| store.switch(name, page_host).value.to_string();
     let trusted = store.trusted(page).map(str::to_string);
@@ -48,9 +48,115 @@ pub fn plan(store: &Store, filters: &Filters, page: &str) -> PagePlan {
         storage: switch("storage"),
         third_party_cookies: switch("3p-cookies") == "allow",
         container: if container == "none" { String::new() } else { container },
-        csp: if trusted.is_some() { Vec::new() } else { page_csp(store, filters, page) },
+        csp: if trusted.is_some() { Vec::new() } else { page_csp(store, page) },
         trusted,
     }
+}
+
+/// Where a document is, as it says itself at its start, before its own scripts run.
+#[derive(Clone, Copy, Debug)]
+pub struct Location<'a> {
+    /// URL of the page shown in the tab, as far as the app knows. Can lag behind.
+    pub tab: &'a str,
+    pub href: &'a str,
+    pub origin: &'a str,
+    /// Origin of the outermost document, empty for this document itself.
+    pub top: &'a str,
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+impl Location<'_> {
+    /// URL of the page the frame belongs to.
+    pub fn page(&self) -> String {
+        if self.top.is_empty() && is_web(self.href) {
+            return self.href.into();
+        }
+        let origin = if self.top.is_empty() { self.origin } else { self.top };
+        let inside = |url: &str| url.strip_prefix(origin).is_some_and(|r| r.is_empty() || r.starts_with(['/', '?', '#']));
+        if is_web(origin) && !inside(self.tab) { format!("{origin}/") } else { self.tab.into() }
+    }
+
+    /// URL of the document. Documents without one (`about:blank`, `srcdoc`, `blob:`) belong to
+    /// their origin, and those without a usable origin to the page.
+    pub fn document(&self) -> String {
+        if is_web(self.href) {
+            self.href.into()
+        } else if is_web(self.origin) {
+            format!("{}/", self.origin)
+        } else {
+            self.page()
+        }
+    }
+}
+
+/// Instructions for `resources/page.js` in one document.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FramePlan {
+    pub no_storage: bool,
+    pub csp: Vec<String>,
+    pub calls: Vec<Vec<String>>,
+    /// Whether to hide elements at all.
+    pub filter: bool,
+    pub hide: Vec<String>,
+    /// Complete style rules.
+    pub style: Vec<String>,
+    pub procedural: Vec<serde_json::Value>,
+    pub generic: bool,
+}
+
+pub fn frame_plan(store: &Store, filters: &Filters, frame: &Location, found: &PageFilters) -> FramePlan {
+    let page = frame.page();
+    let page = page.as_str();
+    let document = frame.document();
+    let plan = plan(store, page);
+    // Storage in frames of other sites is not separated by page in WebView, so it is as good for
+    // tracking as third-party cookies.
+    let third_party = !frame.top.is_empty() && host::is_third_party(&plan.host, host::of_url(&document).unwrap_or(""));
+    let mut result = FramePlan {
+        no_storage: plan.storage == "block" || third_party && !plan.third_party_cookies,
+        csp: plan.csp,
+        calls: Vec::new(),
+        filter: false,
+        hide: Vec::new(),
+        style: Vec::new(),
+        procedural: Vec::new(),
+        generic: false,
+    };
+    if plan.trusted.is_some() {
+        return result;
+    }
+    if plan.storage == "block" {
+        // Workers have storage of their own.
+        result.csp.push("worker-src 'none'".into());
+    }
+    result.csp.extend(filters.csp(&document));
+    result.calls = found.calls.clone();
+    if !store.switches().is_on("no-cosmetic-filtering", &plan.host) {
+        result.filter = true;
+        result.generic = !found.no_generic;
+        result.hide = found.hide.clone();
+        for filter in &found.procedural {
+            match as_style_rule(filter) {
+                Some(rule) => result.style.push(rule),
+                None => result.procedural.push(filter.clone()),
+            }
+        }
+    }
+    result
+}
+
+/// `selector:style(...)` needs no script.
+fn as_style_rule(filter: &serde_json::Value) -> Option<String> {
+    let [step] = filter["selector"].as_array()?.as_slice() else { return None };
+    if step["type"] != "css-selector" || filter["action"]["type"] != "style" {
+        return None;
+    }
+    let (selector, declarations) = (step["arg"].as_str()?, filter["action"]["arg"].as_str()?);
+    (!declarations.contains(['{', '}'])).then(|| format!("{selector}{{{declarations}}}"))
 }
 
 /// Types with a CSP directive of their own. The first one stands for all others.
@@ -82,7 +188,7 @@ fn is_covered_by_csp(store: &Store, page: &str, kind: RequestType) -> bool {
         && (kind == RequestType::InlineScript || allowed_hosts(store, page, kind).is_some())
 }
 
-fn page_csp(store: &Store, filters: &Filters, page: &str) -> Vec<String> {
+fn page_csp(store: &Store, page: &str) -> Vec<String> {
     let page_host = host::of_url(page).unwrap_or("");
     let secure = page.starts_with("https:");
     let blocks = |kind| {
@@ -122,7 +228,6 @@ fn page_csp(store: &Store, filters: &Filters, page: &str) -> Vec<String> {
     if store.switches().is_on("no-remote-fonts", page_host) {
         policies.push("font-src data: blob:".into());
     }
-    policies.extend(filters.csp(page));
     policies
 }
 
@@ -324,7 +429,7 @@ mod tests {
     const HTML: &str = "Accept: text/html,application/xhtml+xml\n";
 
     fn csp(rules: &str) -> String {
-        plan(&store(rules), &filters(""), PAGE).csp.join(" | ")
+        plan(&store(rules), PAGE).csp.join(" | ")
     }
 
     fn get<'a>(url: &'a str, headers: &'a str) -> Incoming<'a> {
@@ -333,18 +438,18 @@ mod tests {
 
     #[test]
     fn default_plan() {
-        let p = plan(&store(""), &filters(""), PAGE);
+        let p = plan(&store(""), PAGE);
         assert_eq!((p.host.as_str(), p.site.as_str()), ("www.page.example", "page.example"));
         assert!(p.javascript && !p.third_party_cookies && p.csp.is_empty() && p.container.is_empty());
         assert_eq!((p.cookies.as_str(), p.storage.as_str()), ("session", "session"));
-        assert!(!plan(&store("no-scripting: page.example true"), &filters(""), PAGE).javascript);
+        assert!(!plan(&store("no-scripting: page.example true"), PAGE).javascript);
     }
 
     #[test]
     fn trust_switches_filtering_off_but_not_cookie_settings() {
         let mut s = store("no-scripting: * true\ncookies: * block\n* * 3p block");
         s.apply(&[crate::store::Change::new(crate::store::TRUSTED, "page.example", true)], 1).unwrap();
-        let p = plan(&s, &filters("||page.example^$csp=script-src 'none'"), PAGE);
+        let p = plan(&s, PAGE);
         assert!(p.javascript && p.csp.is_empty() && p.trusted.is_some());
         assert_eq!(p.cookies, "block");
         assert!(!check(&s, &filters("||ads.example^"), &get("https://ads.example/x.js", "")).block);
@@ -384,7 +489,7 @@ mod tests {
     #[test]
     fn insecure_pages_and_addresses() {
         let s = store("* * 3p-script block");
-        let of = |page: &str| plan(&s, &filters(""), page).csp.join("");
+        let of = |page: &str| plan(&s, page).csp.join("");
         assert!(of("http://page.example/").starts_with("script-src http://page.example:* http://*.page.example:* ws://"));
         assert!(of("http://192.0.2.1:8080/").starts_with("script-src http://192.0.2.1:* ws://192.0.2.1:* data:"));
         assert!(of("http://[2001:db8::1]/").contains("http://[2001:db8::1]:* "));
@@ -463,5 +568,61 @@ mod tests {
         let f = filters("||pop.example^$popup\n||ads.example^");
         assert!(check_popup(&store(""), &f, PAGE, "https://pop.example/").block);
         assert!(!check_popup(&store(""), &f, PAGE, "https://fine.example/").block);
+    }
+
+    fn at<'a>(href: &'a str, origin: &'a str, top: &'a str) -> Location<'a> {
+        Location { tab: PAGE, href, origin, top }
+    }
+
+    #[test]
+    fn locates_frames() {
+        const ORIGIN: &str = "https://www.page.example";
+        let of = |f: Location| (f.page(), f.document());
+        let both = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // The page itself, even if the app still shows the previous one.
+        assert_eq!(of(at("https://new.example/y", "https://new.example", "")), both("https://new.example/y", "https://new.example/y"));
+        assert_eq!(of(at("https://f.example/y", "https://f.example", ORIGIN)), both(PAGE, "https://f.example/y"));
+        assert_eq!(of(at("https://f.example/y", "https://f.example", "https://new.example")), both("https://new.example/", "https://f.example/y"));
+        assert_eq!(of(at("about:srcdoc", ORIGIN, ORIGIN)), both(PAGE, "https://www.page.example/"));
+        assert_eq!(of(at("blob:https://f.example/1", "https://f.example", ORIGIN)), both(PAGE, "https://f.example/"));
+        assert_eq!(of(at("about:srcdoc", "null", ORIGIN)), both(PAGE, PAGE));
+        assert_eq!(of(at("about:blank", "null", "")), both(PAGE, PAGE));
+        // A host that only starts like the one of the tab.
+        assert_eq!(at("https://f.example/", "https://f.example", "https://www.page.exam").page(), "https://www.page.exam/");
+    }
+
+    #[test]
+    fn frame_plans() {
+        let f = filters(
+            "page.example##.ad\npage.example##.x:style(color: red)\npage.example##.y:has-text(ad)\n\
+             frame.example##.f\nframe.example##+js(set-constant, a, 1)\n||frame.example^$csp=img-src 'none'",
+        );
+        let of = |s: &Store, frame: Location| frame_plan(s, &f, &frame, &f.page(&frame.document()));
+        let main = at(PAGE, "https://www.page.example", "");
+        let sub = at("https://frame.example/", "https://frame.example", "https://www.page.example");
+
+        let s = store("page.example * 3p-script block");
+        let p = of(&s, main);
+        assert!(p.filter && p.generic && !p.no_storage && p.calls.is_empty());
+        assert_eq!((p.hide.contains(&".ad".into()), p.style.as_slice(), p.procedural.len()), (true, [".x{color: red}".to_string()].as_slice(), 1));
+        assert_eq!(p.csp.len(), 1);
+        let p = of(&s, sub);
+        // Rules of the page, filters of the frame.
+        assert!(p.csp[0].starts_with("script-src https://page.example") && p.csp[1] == "img-src 'none'");
+        assert_eq!(p.calls, [["setConstant", "a", "1"]]);
+        assert!(p.hide.contains(&".f".into()) && !p.hide.contains(&".ad".into()));
+        assert!(p.no_storage);
+        assert!(!of(&store("3p-cookies: page.example allow"), sub).no_storage);
+        // Frames of the same site are not third-party.
+        assert!(!of(&s, at("https://b.page.example/", "https://b.page.example", "https://www.page.example")).no_storage);
+
+        let p = of(&store("storage: page.example block\nno-cosmetic-filtering: page.example true"), main);
+        assert!(p.no_storage && !p.filter && p.hide.is_empty());
+        assert_eq!(p.csp, ["worker-src 'none'"]);
+
+        let mut s = store("page.example * 3p-script block\nstorage: page.example block");
+        s.apply(&[crate::store::Change::new(crate::store::TRUSTED, "page.example", true)], 1).unwrap();
+        let p = of(&s, sub);
+        assert!(p.no_storage && !p.filter && p.calls.is_empty() && p.csp.is_empty());
     }
 }

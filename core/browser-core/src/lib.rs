@@ -13,3 +13,4 @@ pub mod switches;
 pub mod sync;
 pub mod trusted;
 pub mod vault;
+pub mod webdav;

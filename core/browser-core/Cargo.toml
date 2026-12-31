@@ -21,6 +21,7 @@ zeroize = "1"
 getrandom = "0.4"
 miniz_oxide = "0.9"
 unicode-normalization = "0.1"
+roxmltree = "0.21.3"
 
 [dependencies.adblock]
 version = "0.14"

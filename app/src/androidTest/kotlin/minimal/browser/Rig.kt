@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.Message
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -66,6 +67,12 @@ class Rig(profile: String? = null, setup: (WebView) -> Unit = {}) : AutoCloseabl
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     events += "started $url"
                     started()
+                }
+
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    events += "renderer gone"
+                    report("renderer", "gone, crashed: ${detail.didCrash()}, showing ${view.url}")
+                    return true
                 }
 
                 override fun onPageCommitVisible(view: WebView, url: String) {

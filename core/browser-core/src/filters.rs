@@ -2,14 +2,16 @@
 
 use adblock::lists::{FilterFormat, FilterSet, ParseOptions, RuleTypes};
 use adblock::request::Request;
-use adblock::resources::{InMemoryResourceStorage, PermissionMask, Resource};
+use adblock::resources::{InMemoryResourceStorage, MimeType, PermissionMask, Resource, ResourceType};
 use adblock::Engine;
 use adblock::sourcemap::FilterRuleDebugInfo;
 use crate::rules::RequestType;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
+use regex::Regex;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 /// uBlock Origin's scriptlets and redirect resources, see `tools/dev/gen_resources.mjs`.
 const RESOURCES: &str = include_str!("../resources/ubo.json");
@@ -67,8 +69,68 @@ pub struct PageFilters {
     pub exceptions: Vec<String>,
     /// Generic filters are switched off here (`generichide`).
     pub no_generic: bool,
-    /// Scriptlets, complete and ready to run in the page.
-    pub script: String,
+    /// Scriptlets to run: name of the function in [`scriptlet_library`], then its arguments.
+    pub calls: Vec<Vec<String>>,
+}
+
+/// The definitions of all scriptlets, as the body of a function that returns them by name.
+pub fn scriptlet_library() -> &'static str {
+    &SCRIPTLETS.1
+}
+
+/// The resources for the engine, and the scriptlet library.
+///
+/// The engine would assemble the code of the scriptlets for each page. We need the calls as data
+/// instead, so it only gets empty functions with the same names.
+static SCRIPTLETS: LazyLock<(Vec<Resource>, String)> = LazyLock::new(|| {
+    let all: Vec<Resource> = serde_json::from_str(RESOURCES).expect("built-in resources");
+    let mut resources = Vec::with_capacity(all.len());
+    let (mut classes, mut functions, mut names) = (String::new(), String::new(), Vec::new());
+    for mut r in all {
+        let is_helper = matches!(&r.kind, ResourceType::Mime(MimeType::FnJavascript));
+        let is_script = matches!(&r.kind, ResourceType::Mime(MimeType::ApplicationJavascript));
+        if !is_helper && !is_script {
+            resources.push(r);
+            continue;
+        }
+        let code = BASE64_STANDARD.decode(&r.content).ok().and_then(|c| String::from_utf8(c).ok()).expect("built-in resources");
+        let Some(definition) = DEFINITION.captures(&code) else {
+            // For redirects only.
+            resources.push(r);
+            continue;
+        };
+        // Classes have to be defined before use, functions do not.
+        let target = if &definition[1] == "class" { &mut classes } else { &mut functions };
+        target.push_str(code.trim_end());
+        target.push('\n');
+        if is_script {
+            names.push(definition[2].to_string());
+            r.content = BASE64_STANDARD.encode(format!("function {}() {{}}", &definition[2]));
+            r.dependencies.clear();
+            resources.push(r);
+        }
+    }
+    let library = format!("const scriptletGlobals = {{}};\n{classes}{functions}return {{ {} }};", names.join(", "));
+    (resources, library)
+});
+
+static DEFINITION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:async\s+)?(function|class)\s+([A-Za-z_$][\w$]*)").unwrap());
+
+/// Extracts the calls from what the engine assembled out of the empty functions.
+fn parse_calls(script: &str) -> Vec<Vec<String>> {
+    script
+        .lines()
+        .filter_map(|line| {
+            let (name, arguments) = line.strip_suffix(')')?.split_once('(')?;
+            if name.is_empty() || name.contains(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '$') {
+                return None;
+            }
+            let mut call = vec![name.to_string()];
+            call.extend(serde_json::from_str::<Vec<String>>(&format!("[{arguments}]")).ok()?);
+            Some(call)
+        })
+        .collect()
 }
 
 /// Our own part of the compiled filters.
@@ -110,8 +172,7 @@ impl Filters {
     }
 
     fn with_resources(mut engine: Engine, extra: Extra) -> Self {
-        let resources: Vec<Resource> = serde_json::from_str(RESOURCES).expect("built-in resources");
-        engine.use_resource_storage(InMemoryResourceStorage::from_resources(resources));
+        engine.use_resource_storage(InMemoryResourceStorage::from_resources(SCRIPTLETS.0.iter().cloned()));
         Self { engine, extra }
     }
 
@@ -199,7 +260,7 @@ impl Filters {
             procedural: sorted(r.procedural_actions).iter().filter_map(|j| serde_json::from_str(j).ok()).collect(),
             exceptions: sorted(r.exceptions),
             no_generic: r.generichide,
-            script: r.injected_script,
+            calls: parse_calls(&r.injected_script),
         }
     }
 
@@ -339,7 +400,7 @@ mod tests {
         let p = f.page(PAGE);
         assert!(p.hide.contains(&".ad".to_string()));
         assert_eq!(p.procedural.len(), 1);
-        assert!(p.script.contains("setConstant(\"adblock\", \"false\")"), "{}", &p.script[p.script.len() - 300..]);
+        assert_eq!(p.calls, [["setConstant", "adblock", "false"]]);
         let generic = f.generic(&["generic".into(), "excepted".into(), "allowed".into()], &["banner-id".into()], &p.exceptions);
         assert_eq!(generic, [".generic", "#banner-id"]);
         assert_eq!(f.generic(&["a".into()], &[], &p.exceptions), [".a > .c"]);
@@ -347,15 +408,15 @@ mod tests {
         csp.sort();
         assert_eq!(csp, ["script-src 'self'", "worker-src 'none'"]);
         assert!(f.csp("https://other.example/").is_empty());
-        assert!(f.page("https://other.example/").script.is_empty());
+        assert!(f.page("https://other.example/").calls.is_empty());
     }
 
     #[test]
     fn powerful_scriptlets_need_a_trusted_list() {
         let text = "set.example##+js(trusted-set-cookie, a, b)";
-        assert!(!filters("").page("https://set.example/").script.contains("trustedSetCookie("));
+        assert!(filters("").page("https://set.example/").calls.is_empty());
         let trusted = Filters::compile(&[Source { id: "ublock-x", title: "", text, trusted: true }]);
-        assert!(trusted.page("https://set.example/").script.contains("trustedSetCookie(\"a\", \"b\")"));
+        assert_eq!(trusted.page("https://set.example/").calls, [["trustedSetCookie", "a", "b"]]);
     }
 
     #[test]
@@ -374,6 +435,16 @@ mod tests {
         assert!(Filters::deserialize(&data[..data.len() - 5]).is_none());
         assert!(Filters::deserialize(b"filters1\xff\xff\xff\xff").is_none());
         assert!(Filters::deserialize(b"").is_none());
+    }
+
+    #[test]
+    fn unusual_arguments() {
+        let f = filters("a.example##+js(set-constant, a\\, b, \"x\")\na.example##+js(json-prune, a.b(c) \"q\" \\n)\na.example##+js(nowebrtc)");
+        let mut calls = f.page("https://a.example/").calls;
+        calls.sort();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0], ["jsonPrune", "a.b(c) \"q\" \\n"]);
+        assert_eq!(calls[2][0..2], ["setConstant", "a, b"]);
     }
 
     #[test]

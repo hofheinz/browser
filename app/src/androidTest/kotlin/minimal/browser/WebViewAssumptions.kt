@@ -542,39 +542,59 @@ class WebViewAssumptions {
                 report("fixed script", "$target: head saw ${rig.eval("window.saw")}, bridge left: ${rig.eval("window.left")}, p hidden: ${rig.eval("getComputedStyle(document.querySelector('p')).display")}")
                 assertEquals("for $end", rig.eval("window.saw"))
             }
+            rig.load(server.url("a", "/start?1"))
+            rig.load(server.url("b", "/end?2"))
             rig.forgetFinished()
             onMain { rig.view.goBack() }
-            rig.awaitFinished(server.url("a", "/start"))
-            assertEquals("for ${server.url("a", "/start")}", rig.eval("window.saw"))
+            rig.awaitFinished(server.url("a", "/start?1"))
+            assertEquals("for ${server.url("a", "/start?1")}", rig.eval("window.saw"))
             report("fixed script", "answers on thread ${bridge.thread}")
         }
     }
 
+    private val inner = "$probe<script>let d;try{localStorage.x=1;d='BYPASS'}catch(e){d='denied'};parent.postMessage([document.title||location.href,window.saw,window.left,d].join(' | '),'*')</script>"
+
     @Test fun fixedScriptInFrames() {
-        val inner = "$probe<script>let d;try{localStorage.x=1;d='BYPASS'}catch(e){d='denied'};parent.postMessage([document.title||location.href,window.saw,window.left,d].join(' | '),'*')</script>"
         page("/inner" to "<!doctype html><title>cross</title>$inner", "/innersame" to "<!doctype html><title>same</title>$inner",
             "/frames" to """<!doctype html>$probe<script>window.got=[];onmessage=e=>got.push(e.data)</script><body>
                 <iframe src="http://b.localhost:${server.port}/inner"></iframe><iframe src="/innersame"></iframe>
                 <iframe srcdoc="<title>srcdoc</title>${inner.replace("\"", "&quot;")}"></iframe>
                 <iframe sandbox="allow-scripts" srcdoc="<title>sandboxed srcdoc</title>${inner.replace("\"", "&quot;")}"></iframe>
                 <iframe sandbox="allow-scripts" src="/innersame?sandboxed"></iframe>
-                <iframe src="data:text/html,<title>data</title>${inner.replace("\"", "&quot;")}"></iframe>
-                <script>
-                const look=(n,f)=>{let w=f.contentWindow,d;try{w.localStorage.y=1;d='BYPASS'}catch(e){d='denied'}got.push([n,w.answer,typeof w.appBridge,d].join(' | '))};
-                let f=document.createElement('iframe');document.body.append(f);look('about:blank at once',f);
-                f.remove();document.body.append(f);look('inserted again',f);
-                f=document.createElement('iframe');f.src='javascript:1';document.body.append(f);look('javascript: at once',f);
-                f=document.createElement('iframe');document.body.append(f);f.contentDocument.open();f.contentDocument.write('<p>x');f.contentDocument.close();look('written',f);
-                f=document.createElement('iframe');f.src=URL.createObjectURL(new Blob([`<title>blob</title>${inner.replace("</", "<\\/")}`],{type:'text/html'}));document.body.append(f);look('blob at once',f);
-                document.body.insertAdjacentHTML('beforeend','<iframe id=ih></iframe>');look('insertAdjacentHTML',document.getElementById('ih'));
-                document.body.insertAdjacentHTML('beforeend','<object id=ob data="/innersame?object"></object>');look('object at once',document.getElementById('ob'));
-                </script>""")
+                <iframe src="data:text/html,<title>data</title>${inner.replace("\"", "&quot;")}"></iframe>""")
         val (rig, bridge) = bridged { "ok" }
         rig.use {
             rig.load(server.url("a", "/frames"))
-            Thread.sleep(2000)
-            rig.eval("got.join('\n')").split("\\n").sorted().forEach { report("fixed script in frames", it) }
-            bridge.calls.forEach { report("fixed script in frames", "asked: $it") }
+            Thread.sleep(1000)
+            rig.eval("got.join(' ;; ')").split(" ;; ").sorted().forEach { report("fixed script in frames", it) }
+            bridge.calls.forEach { report("fixed script in frames", "asked: ${it.take(200)}") }
+        }
+    }
+
+    /** Frames that a page accesses in the same moment it creates them. */
+    @Test fun fixedScriptInImmediateFrames() {
+        val frames = listOf(
+            "about:blank" to "const f=document.createElement('iframe');document.body.append(f)",
+            "inserted again" to "const f=document.createElement('iframe');document.body.append(f);f.remove();document.body.append(f)",
+            "javascript:" to "const f=document.createElement('iframe');f.src='javascript:1';document.body.append(f)",
+            "written" to "const f=document.createElement('iframe');document.body.append(f);f.contentDocument.open();f.contentDocument.write('<p>x');f.contentDocument.close()",
+            "blob" to "const f=document.createElement('iframe');f.src=URL.createObjectURL(new Blob(['<p>x'],{type:'text/html'}));document.body.append(f)",
+            "with source" to "const f=document.createElement('iframe');f.src='/innersame';document.body.append(f)",
+            "insertAdjacentHTML" to "document.body.insertAdjacentHTML('beforeend','<iframe id=ih></iframe>');const f=document.getElementById('ih')",
+            "object" to "document.body.insertAdjacentHTML('beforeend','<object id=ob data=\"/innersame?object\"></object>');const f=document.getElementById('ob')",
+            "window.open" to "const f={contentWindow:window.open('about:blank')}",
+        )
+        page("/innersame" to "<!doctype html><p>x", *frames.mapIndexed { i, (_, code) ->
+            "/immediate$i" to """<!doctype html><body><script>$code;const w=f.contentWindow;let d;try{w.localStorage.y=1;d='BYPASS'}catch(e){d='denied'}
+                window.result=[w.answer,typeof w.appBridge,d].join(' | ')</script>"""
+        }.toTypedArray())
+        frames.forEachIndexed { i, (name, _) ->
+            val (rig, bridge) = bridged { "ok" }
+            rig.use {
+                runCatching { rig.load(server.url("a", "/immediate$i")) }
+                Thread.sleep(300)
+                report("immediate frame", "$name: ${rig.eval("window.result")}, asked ${bridge.calls.size} times, gone: ${"renderer gone" in rig.events}")
+            }
         }
     }
 

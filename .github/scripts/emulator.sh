@@ -38,9 +38,12 @@ timeout 1200 "$adb" shell am instrument -w ${TEST_ARGS:-} \
   minimal.browser.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/tests.txt" || status=$?
 "$adb" logcat -d >"$out/logcat-full.txt" || true
 grep -E ' BENCH ' "$out/logcat-full.txt" | sed -E 's/^.* BENCH *: //' >"$out/bench.txt" || true
-grep -E 'AndroidRuntime|chromium|DEBUG  |TestRunner|minimal.browser| E browser' "$out/logcat-full.txt" | tail -3000 >"$out/logcat.txt" || true
+grep -E 'AndroidRuntime|chromium|DEBUG  |TestRunner|minimal.browser| E browser|FATAL|Fatal signal|cr_|lowmemorykiller' "$out/logcat-full.txt" | tail -3000 >"$out/logcat.txt" || true
 rm "$out/logcat-full.txt"
 echo "::group::Report"; cat "$out/bench.txt"; echo "::endgroup::"
+echo "::group::Crashes"
+grep -E 'AndroidRuntime|DEBUG   ?:|F chromium|FATAL|Fatal signal|cr_.*(crash|gone)|lowmemorykiller' "$out/logcat.txt" | cut -c20- | head -200 || true
+echo "::endgroup::"
 "$adb" pull /sdcard/Android/data/minimal.browser/files/screenshots "$out/" 2>/dev/null || true
 "$adb" emu kill || true
 # "am instrument" reports failures only in its output.
