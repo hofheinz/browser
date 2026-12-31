@@ -28,7 +28,9 @@ jobs:
       - run: cargo test --locked --manifest-path core/Cargo.toml
       - run: cargo clippy --locked --all-targets --manifest-path core/Cargo.toml -- -D warnings
       - run: python3 -m unittest discover -s tools/tests
-      - run: pip install --only-binary :all: pynacl==1.6.2 && python3 tools/dev/check_vault.py
+      - run: |
+          pip install --only-binary=:all: pynacl==1.6.2
+          python3 tools/dev/check_vault.py
 
   app:
     runs-on: ubuntu-latest
