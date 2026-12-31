@@ -28,6 +28,9 @@ for s in window_animation_scale transition_animation_scale animator_duration_sca
   "$adb" shell settings put global "$s" 0
 done
 
+# On a slow machine, other apps can fail to respond, and a dialog would cover everything.
+"$adb" shell settings put global hide_error_dialogs 1
+
 # Images for automated tests do not draw anything otherwise.
 "$adb" shell setprop debug.hwui.drawing_enabled 1
 
