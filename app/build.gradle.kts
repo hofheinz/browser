@@ -87,7 +87,10 @@ val buildCore = tasks.register<BuildCore>("buildCore") {
     ndkVersion = android.ndkVersion
     minSdk = 33
     abis = providers.gradleProperty("abis").orElse("arm64-v8a,armeabi-v7a,x86_64").map { it.split(',') }
-    rustVersion = providers.exec { commandLine("rustc", "--version") }.standardOutput.asText
+    rustVersion = providers.exec {
+        workingDir(rootProject.file("core"))
+        commandLine("rustc", "--version")
+    }.standardOutput.asText
 }
 
 androidComponents.onVariants { variant ->
@@ -96,6 +99,8 @@ androidComponents.onVariants { variant ->
 
 dependencies {
     implementation("androidx.webkit:webkit:1.18.0")
+    // Android's own client does not know the methods of WebDAV.
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

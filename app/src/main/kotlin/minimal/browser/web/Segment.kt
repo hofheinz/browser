@@ -1,0 +1,456 @@
+package minimal.browser.web
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.view.ContextThemeWrapper
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.GeolocationPermissions
+import android.webkit.HttpAuthHandler
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import minimal.browser.R
+import minimal.browser.core.Answer
+import minimal.browser.core.PagePlan
+import minimal.browser.core.Reason
+import java.io.ByteArrayInputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** One WebView, which shows a part of a tab's history. */
+@SuppressLint("SetJavaScriptEnabled")
+class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
+    private val browser = tab.browser
+    private val core = browser.core
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile var config = config
+        private set
+
+    /** Whether this is what the tab shows or is about to show. Others may not go anywhere. */
+    @Volatile var active = true
+
+    @Volatile var record = PageRecord(BLANK)
+        private set
+    /** The page that is being loaded, until it replaces the current one. */
+    @Volatile private var next: PageRecord? = null
+
+    override val url get() = record.url
+    var title = ""
+        private set
+    var icon: Bitmap? = null
+        private set
+    /** In percent, 100 if nothing is loading. */
+    var progress = 100
+        private set
+    /** Shown in place of the page. */
+    var notice: Notice? = null
+    var gone = false
+        private set
+    /** The address this was last told to load. */
+    var requested = ""
+        private set
+    /** Position in the history when the page changed last. */
+    private var last = -1
+    var travelling = false
+
+    val view: WebView
+    private val settings: WebSettings
+
+    init {
+        val theme = when (config.shade) {
+            Shade.LIGHT -> R.style.Page_Light
+            Shade.AUTO -> R.style.Page_Auto
+            Shade.FORCED -> R.style.Page_Dark
+        }
+        val data = browser.profiles[config.profile]
+        view = WebView(ContextThemeWrapper(browser.viewContext, theme))
+        if (config.profile != DEFAULT_PROFILE) WebViewCompat.setProfile(view, config.profile)
+        settings = view.settings.apply {
+            javaScriptEnabled = config.javascript
+            domStorageEnabled = config.domStorage
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            safeBrowsingEnabled = browser.safeBrowsing
+        }
+        UserAgent.apply(settings, browser.context, config.desktop)
+        if (supports(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, config.shade == Shade.FORCED)
+        }
+        data.cookies.setAcceptThirdPartyCookies(view, config.thirdPartyCookies)
+
+        val name = randomName()
+        val token = randomName()
+        view.addJavascriptInterface(Bridge(core, token, this), name)
+        WebViewCompat.addDocumentStartJavaScript(view, core.pageScript(name, token), setOf("*"))
+
+        view.webViewClient = Client()
+        view.webChromeClient = Chrome()
+        view.setDownloadListener { url, _, disposition, type, length ->
+            tab.downloading(this)
+            browser.ui?.download(Download(tab, url, disposition, type, length, record.url))
+        }
+        view.setOnLongClickListener { browser.ui?.pressedLong(this) ?: false }
+        view.setOnScrollChangeListener { _, _, y, _, old -> browser.ui?.scrolled(tab, y, old) }
+        view.layout(0, 0, browser.viewport.width, browser.viewport.height)
+    }
+
+    // History.
+
+    private val history get() = view.copyBackForwardList()
+    override val size get() = history.size
+    override val index get() = history.currentIndex
+    override fun entry(offset: Int): HistoryEntry {
+        val item = history.getItemAtIndex(offset)
+        // Until the page has set it, WebView gives the address as title.
+        return HistoryEntry(item.url, item.title?.takeUnless { it == item.url || "https://$it" == item.url } ?: "")
+    }
+
+    fun travel(steps: Int) {
+        travelling = true
+        notice = null
+        view.goBackOrForward(steps)
+    }
+
+    /** Loads a page that has been checked. */
+    fun load(url: String) {
+        notice = null
+        progress = 0
+        requested = url
+        view.loadUrl(url)
+    }
+
+    /** Settings that make no difference to the safety of a page. */
+    private fun adjust(plan: PagePlan) {
+        settings.textZoom = plan.zoom
+        settings.mediaPlaybackRequiresUserGesture = !plan.autoplay
+    }
+
+    fun destroy() {
+        if (gone) return
+        gone = true
+        active = false
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.stopLoading()
+        // WebView does not like to be destroyed by its own callbacks.
+        main.post { view.destroy() }
+    }
+
+    // Which page is this?
+
+    @Synchronized private fun started(url: String) {
+        next = PageRecord(url)
+    }
+
+    /** The target of a redirection, which the interceptor does not see. */
+    @Synchronized fun redirected(url: String) {
+        requested = url
+        next = next?.apply { this.url = url } ?: PageRecord(url)
+    }
+
+    @Synchronized private fun committed(url: String) {
+        if (next == null && record.url == url) return
+        record = next?.apply { this.url = url } ?: PageRecord(url)
+        next = null
+    }
+
+    /**
+     * The page a request belongs to. The new page can already load something before we are told
+     * that it has replaced the old one.
+     */
+    @Synchronized private fun recordOf(headers: Map<String, String>): PageRecord {
+        val next = next ?: return record
+        val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value ?: return next
+        return if (origin(referer) == origin(next.url) && origin(referer) != origin(record.url)) next else record
+    }
+
+    override fun documentStarted(href: String, origin: String, top: String) {
+        if (top.isEmpty() && href.isWeb) committed(href)
+        // Frames are the way for others to store something.
+        val source = if (href.isWeb) href else origin
+        if (source.isWeb) tab.touch(config.profile, source)
+    }
+
+    override fun policyBlocked(url: String, directive: String) {
+        val kind = when (directive.substringBefore("-src")) {
+            "script" -> "script"
+            "img" -> "image"
+            "frame", "child" -> "sub_frame"
+            "font" -> "font"
+            "style" -> "stylesheet"
+            "connect" -> "xmlhttprequest"
+            "worker" -> "worker"
+            else -> "other"
+        }
+        record.add(LogEntry(url, kind, true, Reason(directive, Reason.Source.RULE)))
+        tab.changedInBackground()
+    }
+
+    // Requests. These methods run on threads of WebView.
+
+    private fun intercept(request: WebResourceRequest): WebResourceResponse? {
+        val url = request.url.toString()
+        if (!url.isWeb) return null
+        if (request.isForMainFrame) return interceptPage(url, request.method)
+        val record = recordOf(request.requestHeaders)
+        val answer = core.check(record.url, url, request.method, false, request.requestHeaders)
+        record.add(url, answer)
+        if (answer.block) tab.changedInBackground()
+        else if (config.thirdPartyCookies) tab.touch(config.profile, url)
+        return response(answer, request.requestHeaders)
+    }
+
+    /**
+     * Links and redirections have already been checked. What only comes by here are forms, and
+     * steps through the history by the page.
+     */
+    private fun interceptPage(url: String, method: String): WebResourceResponse? {
+        if (!active) return nothing()
+        val get = method.equals("GET", true)
+        var verdict: Verdict = tab.judge(url, get, config)
+        if (verdict is Verdict.Move && !get) {
+            if (verdict.config.profile == config.profile) {
+                adopt(verdict.config)
+                verdict = Verdict.Load
+            } else {
+                verdict = Verdict.Show(Notice.FormLost(url))
+            }
+        }
+        if (verdict == Verdict.Load) {
+            started(url)
+            tab.touch(config.profile, url)
+            val plan = core.plan(url)
+            main.post {
+                if (gone) return@post
+                notice = null
+                adjust(plan)
+                tab.changed()
+            }
+            return null
+        }
+        main.post { if (!gone) tab.handle(verdict, this) }
+        return nothing()
+    }
+
+    /** Changes the settings before a form is sent. */
+    private fun adopt(new: Config) {
+        settings.javaScriptEnabled = new.javascript
+        settings.domStorageEnabled = new.domStorage
+        val done = CountDownLatch(1)
+        main.post {
+            if (!gone) browser.profiles[config.profile].cookies.setAcceptThirdPartyCookies(view, new.thirdPartyCookies)
+            done.countDown()
+        }
+        done.await(5, TimeUnit.SECONDS)
+        config = config.copy(javascript = new.javascript, domStorage = new.domStorage, thirdPartyCookies = new.thirdPartyCookies)
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) = intercept(request)
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url.toString()
+            if (request.url.scheme?.lowercase() in setOf("about", "blob", "data")) return false
+            if (!url.isWeb) {
+                browser.ui?.external(tab, url, request.hasGesture())
+                tab.leaving(this@Segment)
+                return true
+            }
+            if (!request.isForMainFrame) return false
+            if (!active) return true
+            return tab.navigating(this@Segment, url, request.isRedirect)
+        }
+
+        override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+            if (gone) return
+            committed(url)
+            title = ""
+            icon = favicon
+            if (url.isWeb) adjust(core.plan(url))
+            tab.committed(this@Segment)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            if (gone) return
+            // Also called when a script changes the address.
+            if (next == null) record.url = url
+            val list = history
+            val new = !travelling && !isReload && list.currentIndex == list.size - 1 && list.currentIndex != last
+            travelling = false
+            last = list.currentIndex
+            if (new) tab.advanced(this@Segment)
+            tab.changed()
+        }
+
+        override fun onPageFinished(view: WebView, url: String) {
+            if (gone) return
+            progress = 100
+            tab.finished(this@Segment, url)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (!request.isForMainFrame || gone || notice is Notice.BadCertificate) return
+            failed(request.url.toString(), error.description.toString())
+        }
+
+        @SuppressLint("WebViewClientOnReceivedSslError") // Never proceeds.
+        override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+            handler.cancel()
+            if (gone || error.url != (next ?: record).url) return
+            val text = browser.context.getString(
+                when (error.primaryError) {
+                    SslError.SSL_DATE_INVALID, SslError.SSL_EXPIRED -> R.string.certificate_expired
+                    SslError.SSL_NOTYETVALID -> R.string.certificate_not_yet_valid
+                    SslError.SSL_IDMISMATCH -> R.string.certificate_mismatch
+                    SslError.SSL_UNTRUSTED -> R.string.certificate_untrusted
+                    else -> R.string.certificate_invalid
+                }
+            )
+            if (tab.wasUpgraded(error.url)) return failed(error.url, text)
+            notice = Notice.BadCertificate(error.url, text)
+            tab.failed(this@Segment)
+        }
+
+        private fun failed(url: String, error: String) {
+            notice = if (tab.wasUpgraded(url)) Notice.Insecure(url.replaceFirst("https:", "http:"), error) else Notice.Failed(url, error)
+            tab.failed(this@Segment)
+        }
+
+        override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+            val ui = browser.ui ?: return handler.cancel()
+            ui.askCredentials(tab, host, realm) { answer ->
+                if (answer == null) handler.cancel() else handler.proceed(answer.first, answer.second)
+            }
+        }
+
+        override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) {
+            val ui = browser.ui ?: return dontResend.sendToTarget()
+            ui.confirm(tab, R.string.send_form_again) { (if (it) resend else dontResend).sendToTarget() }
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            if (!gone) {
+                notice = Notice.Crashed(record.url)
+                tab.crashed(this@Segment)
+            }
+            return true
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onProgressChanged(view: WebView, percent: Int) {
+            progress = percent
+            tab.changed()
+        }
+
+        override fun onReceivedTitle(view: WebView, text: String?) {
+            // WebView gives the address if there is no title.
+            title = text.orEmpty().takeUnless { it == record.url || "https://$it" == record.url }.orEmpty()
+            tab.changed()
+        }
+
+        override fun onReceivedIcon(view: WebView, bitmap: Bitmap?) {
+            icon = bitmap
+            tab.changed()
+        }
+
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
+            if (!active || !isUserGesture) {
+                record.add(LogEntry(record.url, "popup", true, null))
+                tab.changed()
+                return false
+            }
+            val popup = browser.popup(this@Segment)
+            (resultMsg.obj as WebView.WebViewTransport).webView = popup.view
+            resultMsg.sendToTarget()
+            return true
+        }
+
+        override fun onCloseWindow(window: WebView) {
+            if (tab.opener != null) browser.close(tab)
+        }
+
+        override fun onConsoleMessage(message: ConsoleMessage) = true
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val ui = browser.ui
+            if (ui == null || !active) return request.deny()
+            ui.askPermission(tab, request.origin.toString(), request.resources.toList()) { granted ->
+                if (granted.isEmpty()) request.deny() else request.grant(granted.toTypedArray())
+            }
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
+            val ui = browser.ui
+            if (ui == null || !active) return callback.invoke(origin, false, false)
+            ui.askPermission(tab, origin, listOf(LOCATION)) { callback.invoke(origin, it.isNotEmpty(), false) }
+        }
+
+        override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            val ui = browser.ui ?: return false
+            ui.chooseFiles(params, callback)
+            return true
+        }
+
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            val ui = browser.ui ?: return callback.onCustomViewHidden()
+            ui.fullScreen(view) { callback.onCustomViewHidden() }
+        }
+
+        override fun onHideCustomView() {
+            browser.ui?.endFullScreen()
+        }
+    }
+
+    companion object {
+        const val BLANK = "about:blank"
+        const val LOCATION = "location"
+
+        fun origin(url: String) = Uri.parse(url).let { "${it.scheme}://${it.encodedAuthority}" }
+
+        private fun response(mime: String, status: Int, phrase: String, headers: Map<String, String>, body: ByteArray) =
+            WebResourceResponse(mime, "utf-8", status, phrase, headers, ByteArrayInputStream(body))
+
+        /** Lets a navigation end without effect. */
+        fun nothing() = response("text/plain", 204, "No Content", emptyMap(), ByteArray(0))
+
+        fun response(answer: Answer, request: Map<String, String>): WebResourceResponse? {
+            if (!answer.block) return null
+            val origin = request.entries.firstOrNull { it.key.equals("Origin", true) }?.value
+            val headers = buildMap {
+                put("Cache-Control", "no-store")
+                if (origin != null) {
+                    put("Access-Control-Allow-Origin", origin)
+                    put("Access-Control-Allow-Credentials", "true")
+                }
+            }
+            val replacement = answer.replacement ?: return response("text/plain", 403, "Blocked", headers, ByteArray(0))
+            return response(replacement.mime, 200, "OK", headers, replacement.body)
+        }
+    }
+}

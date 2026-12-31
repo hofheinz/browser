@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Browser</string>
+
+    <!-- Pages that cannot be shown -->
+    <string name="certificate_expired">The certificate of the site has expired.</string>
+    <string name="certificate_not_yet_valid">The certificate of the site is not valid yet. Is the clock of this device right?</string>
+    <string name="certificate_mismatch">The certificate belongs to another site.</string>
+    <string name="certificate_untrusted">The certificate was not issued by a trusted authority.</string>
+    <string name="certificate_invalid">The certificate of the site is invalid.</string>
+    <string name="address_not_supported">Addresses of this kind are not supported.</string>
+    <string name="too_many_redirects">The address keeps leading to other ones.</string>
+    <string name="feature_private">private tabs</string>
+    <string name="feature_no_cookies">blocking all cookies of a site</string>
+    <string name="feature_container">separate containers</string>
+    <string name="send_form_again">This page is the result of a form. Send the form again?</string>
 </resources>

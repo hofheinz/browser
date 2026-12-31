@@ -24,13 +24,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup update stable --no-self-update && rustup component add clippy
-      - run: cargo test --locked --manifest-path core/Cargo.toml
-      - run: cargo clippy --locked --all-targets --manifest-path core/Cargo.toml -- -D warnings
+      # In the directory of rust-toolchain.toml, which decides on the version.
+      - run: cargo test --locked
+        working-directory: core
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: core
       - run: python3 -m unittest discover -s tools/tests
       - run: |
           pip install --only-binary=:all: pynacl==1.6.2
           python3 tools/dev/check_vault.py
+      - run: |
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+          CHROME=$(command -v google-chrome) node --test tools/tests/page.test.mjs
 
   app:
     runs-on: ubuntu-latest
@@ -57,7 +62,13 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
-      - run: ./gradlew --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            core/target
+          key: rust-android-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
+      - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
       - run: .github/scripts/emulator.sh "${{ matrix.image }}" "results/${{ matrix.name }}"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

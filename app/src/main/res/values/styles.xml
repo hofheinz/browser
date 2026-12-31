@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- WebView tells pages to be dark or not according to these. -->
+    <style name="Page.Light" parent="@android:style/Theme.DeviceDefault.Light" />
+    <style name="Page.Dark" parent="@android:style/Theme.DeviceDefault" />
+    <style name="Page.Auto" parent="@android:style/Theme.DeviceDefault.DayNight" />
+</resources>
