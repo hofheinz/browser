@@ -128,9 +128,26 @@ class UiTest {
     private fun tap(text: String) = act(text, ACTION_CLICK)
     private fun press(text: String) = act(text, ACTION_LONG_CLICK)
 
+    /** Where something is on the screen. The page is asked itself, as WebView does not always tell what it contains. */
+    private fun inPage(text: String): Rect? {
+        val view = onMain { app.browser.current?.takeIf { it.notice == null }?.current?.view?.takeIf { it.isShown } } ?: return null
+        val parts = eval(
+            """(()=>{const e=[...document.querySelectorAll('a,button,input,p')].filter(e=>(e.textContent||e.value||'').trim()==${JSONObject.quote(text)}).pop();
+            if(!e)return'';const r=e.getBoundingClientRect(),v=visualViewport;
+            return[(r.left+r.width/2-v.offsetLeft)/v.width,(r.top+r.height/2-v.offsetTop)/v.height].join()})()""", 3
+        ).split(',').mapNotNull { it.toFloatOrNull() }
+        if (parts.size != 2 || parts.any { it !in 0f..1f }) return null
+        return onMain {
+            val at = IntArray(2).also(view::getLocationOnScreen)
+            val x = at[0] + (parts[0] * view.width).toInt()
+            val y = at[1] + (parts[1] * view.height).toInt()
+            Rect(x - 1, y - 1, x + 1, y + 1)
+        }
+    }
+
     /** With a finger, for things in pages. */
     private fun touch(text: String, milliseconds: Long = 60) {
-        val at = Rect().also { see(text).getBoundsInScreen(it) }
+        val at = wait(text) { inPage(text) ?: find(text)?.place() }
         val start = SystemClock.uptimeMillis()
         fun send(action: Int) {
             val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, at.exactCenterX(), at.exactCenterY(), 0)
@@ -198,11 +215,12 @@ class UiTest {
     /** The title and the page itself. */
     private fun awaitPage(path: String) = wait("page $path") { onMain { app.browser.current?.takeIf { it.title == path && !it.isLoading } } }
 
-    private fun eval(js: String): String {
+    /** If the WebView is just being replaced, there is no answer. */
+    private fun eval(js: String, seconds: Long = 20): String {
         val latch = CountDownLatch(1)
         var result = "timeout"
         onMain { app.browser.current!!.current!!.view.evaluateJavascript(js) { result = it; latch.countDown() } }
-        latch.await(20, TimeUnit.SECONDS)
+        latch.await(seconds, TimeUnit.SECONDS)
         return result.removeSurrounding("\"")
     }
 
@@ -301,7 +319,7 @@ class UiTest {
         assertTrue(hint, hint.startsWith("a.localhost"))
         screenshot("page-fills-the-screen")
         automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-        wait("the page again") { true.takeIf { eval("''+!document.fullscreenElement") == "true" } }
+        wait("the page again") { true.takeIf { eval("''+!document.fullscreenElement", 3) == "true" } }
         see("Fill the screen")
     }
 
@@ -437,14 +455,14 @@ class UiTest {
         val before = server.requests.size
         core.set("setting", "theme", "dark")
         // The activity is created anew, but the page stays.
-        wait("dark page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches") == "true" } }
+        wait("dark page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches", 3) == "true" } }
         see("scripts work")
         screenshot("dark")
         assertEquals(before, server.requests.size)
         // A site that wants to be light.
         press("Dark mode".also { tap("Menu") })
         tap("Dark mode: light")
-        wait("light page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches") == "false" } }
+        wait("light page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches", 3) == "false" } }
         core.set("setting", "theme", null)
     }
 

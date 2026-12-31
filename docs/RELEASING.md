@@ -49,7 +49,17 @@ keytool -genkeypair -keystore browser.keystore -alias browser -keyalg EC -groupn
 ```
 
 `keytool` is a part of Java, for example of the packages `default-jre-headless` (Debian) or
-`openjdk21-jre-headless` (Alpine). It asks for a new password. The name (`CN`) can be seen by everybody who has the app.
+`openjdk21-jre-headless` (Alpine). It asks for a new password. The name (`CN`) can be seen by
+everybody who has the app.
+
+The SHA-256 fingerprint of the certificate for the releases of this repository is
+
+```
+B5:1E:DD:3D:20:6F:49:1C:4A:26:84:92:C2:12:8B:9E:21:03:53:65:4C:3D:4B:6B:6F:49:EA:B6:DF:AC:41:A2
+```
+
+`apksigner verify --print-certs` shows the one of a package. Android itself compares it with every
+update.
 
 For GitHub, in the settings of the repository:
 

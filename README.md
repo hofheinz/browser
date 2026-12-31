@@ -14,6 +14,7 @@ used by people yet.
 
 **Installing:** [releases](https://github.com/hofheinz/browser/releases) contain a package for
 phones and tablets with Android 13 or later. It needs an up-to-date Android System WebView.
+The [fingerprint](docs/RELEASING.md#the-key) of its signature can be checked.
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it works, and what it cannot do
 - [docs/FORMAT.md](docs/FORMAT.md): format of settings and synchronised files, for other clients
