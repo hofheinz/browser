@@ -285,9 +285,9 @@ class UiTest {
         val activity = visit("/news")
         onMain { activity.open(LayoutScreen(activity)) }
         val from = see("Cookies").place()
-        val to = see("Back").place()
+        val to = see("JavaScript").place()
         drag(from, to.left + 4f, to.exactCenterY(), 1000)
-        wait("another order") { core.get(activity.layoutCollection)["bars"]?.toString()?.takeIf { it.startsWith("bottom: cookies back js url") } }
+        wait("another order") { core.get(activity.layoutCollection)["bars"]?.toString()?.takeIf { it.startsWith("bottom: back cookies js url") } }
         screenshot("toolbars")
         tap("Back")
         see("Cookies")
@@ -525,7 +525,7 @@ class UiTest {
         wait("rule") { core.rulesText().trim().takeIf { it == "no-scripting: * true" } }
         tap("Back")
         tap("Rules")
-        see("no-scripting: * true")
+        wait("the rule") { visible().firstOrNull { it.trim() == "no-scripting: * true" } }
         write("no-scripting: * nonsense")
         tap("Save")
         wait("an error") { visible().firstOrNull { it.startsWith("Line 1") } }
