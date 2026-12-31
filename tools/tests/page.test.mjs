@@ -137,6 +137,26 @@ test('storage', async () => {
     assert.deepEqual(r.slice(6).sort(), ['SecurityError', 'SecurityError', 'sw SecurityError', 'true'].sort());
 });
 
+test('storage in frames where the script does not run', async () => {
+    // In WebView, unlike here, empty frames do not get the script. Simulate that.
+    const only = SCRIPT.replace('const bridge =', "if (location.href === 'about:blank' && self !== self.parent) return; const bridge =");
+    pages.set('/page', ['text/html', `<!doctype html><script>
+        const look = f => { try { f(); return 'open' } catch (e) { return e.name } };
+        const f = document.createElement('iframe'); document.documentElement.append(f);
+        window.r = [look(() => f.contentWindow.localStorage.x), look(() => f.contentDocument.defaultView.sessionStorage.x), typeof f.contentWindow.indexedDB];
+        const g = f.contentDocument.createElement('iframe'); f.contentDocument.documentElement.append(g);
+        r.push(look(() => g.contentWindow.localStorage.x), f.contentWindow === f.contentWindow, f.contentDocument instanceof f.contentWindow.Document);
+        </script><iframe src="${other}/own.js"></iframe>`]);
+    const page = await (await browser.newContext()).newPage();
+    await page.addInitScript(plan => { window.theBridge = { frame: () => JSON.stringify(plan), generic: () => '[]', report() { } }; }, { ...PLAN, noStorage: true });
+    await page.addInitScript(only);
+    await page.goto(origin + '/page');
+    assert.deepEqual(await page.evaluate('r'), ['SecurityError', 'SecurityError', 'undefined', 'SecurityError', true, true]);
+    await page.waitForTimeout(200);
+    // Access to frames of other origins still behaves as usual.
+    assert.equal(await page.evaluate("(() => { const w = document.querySelector('iframe[src]').contentWindow; try { w.location.href; return 'open' } catch (e) { return e.name + typeof w.postMessage } })()"), 'SecurityErrorfunction');
+});
+
 test('procedural filters', async () => {
     const op = (type, arg) => ({ type, arg });
     const html = `<!doctype html><style>.pos{position:fixed}.pre::before{content:"Ad"}</style>

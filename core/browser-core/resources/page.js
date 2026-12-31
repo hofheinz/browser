@@ -38,17 +38,41 @@ const scriptlets = () => {
 
     // The page behaves as if the user had blocked storage in Chrome: access throws.
     function denyStorage() {
-        const deny = () => { throw new DOMException('Access is denied for this document.', 'SecurityError'); };
         const define = (object, name, descriptor) => {
             try {
                 Object.defineProperty(object, name, { configurable: false, enumerable: true, ...descriptor });
             } catch { }
         };
-        for (const name of ['localStorage', 'sessionStorage']) define(window, name, { get: deny });
-        for (const name of ['indexedDB', 'caches', 'cookieStore']) define(window, name, { get: () => undefined });
-        const reject = () => Promise.reject(new DOMException('Access is denied for this document.', 'SecurityError'));
-        if (window.StorageManager) define(StorageManager.prototype, 'getDirectory', { value: reject });
-        if (window.ServiceWorkerContainer) define(ServiceWorkerContainer.prototype, 'register', { value: reject });
+        const done = new WeakSet();
+        const patch = target => {
+            if (done.has(target)) return;
+            done.add(target);
+            const error = () => new target.DOMException('Access is denied for this document.', 'SecurityError');
+            const deny = () => { throw error(); };
+            const reject = () => Promise.reject(error());
+            for (const name of ['localStorage', 'sessionStorage']) define(target, name, { get: deny });
+            for (const name of ['indexedDB', 'caches', 'cookieStore']) define(target, name, { get: () => undefined });
+            if (target.StorageManager) define(target.StorageManager.prototype, 'getDirectory', { value: reject });
+            if (target.ServiceWorkerContainer) define(target.ServiceWorkerContainer.prototype, 'register', { value: reject });
+            // This script does not run in frames that are still empty, but the page can use them.
+            for (const type of ['HTMLIFrameElement', 'HTMLObjectElement']) {
+                const prototype = target[type].prototype;
+                for (const name of ['contentWindow', 'contentDocument']) {
+                    const get = Object.getOwnPropertyDescriptor(prototype, name).get;
+                    define(prototype, name, {
+                        get() {
+                            const found = get.call(this);
+                            try {
+                                const inner = name === 'contentWindow' ? found : found?.defaultView;
+                                if (inner?.document) patch(inner);
+                            } catch { }
+                            return found;
+                        },
+                    });
+                }
+            }
+        };
+        patch(window);
     }
 
     // Policies in <meta> elements apply from now on, also after the elements are removed. They have

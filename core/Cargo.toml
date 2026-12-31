@@ -1,5 +1,5 @@
 [workspace]
-members = ["browser-core"]
+members = ["browser-core", "browser-jni"]
 resolver = "2"
 
 [workspace.package]
