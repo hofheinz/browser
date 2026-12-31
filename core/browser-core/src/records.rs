@@ -280,6 +280,10 @@ impl Records {
         changed
     }
 
+    pub fn remove_collections(&mut self, remove: impl Fn(&str) -> bool) {
+        self.map.retain(|(c, _), _| !remove(c));
+    }
+
     /// Forgets deletions older than [`TOMBSTONE_LIFETIME_MS`].
     pub fn expire_tombstones(&mut self, now_ms: u64) {
         self.map

@@ -1,0 +1,23 @@
+{
+  "password": "Zürich, 10 characters",
+  "vault": {
+    "format": "browser-vault",
+    "major": 1,
+    "minor": 0,
+    "id": "Mj-EaA12EcxtJV9vzNwmZQ",
+    "epoch": 1,
+    "kdf": {
+      "name": "argon2id",
+      "m": 19456,
+      "t": 1,
+      "p": 1,
+      "salt": "Wt9EMXU-5xdaY_-ytZ1n3g"
+    },
+    "key": "0FsE_ZDlXdpwLkJjEcs2Fuls3Op4RtEKvGbwDa6tKtZzdguEChGdnPu-HcUloH0EWF4SMEFX6tTT0vqyesTYeez7kavB-ie6"
+  },
+  "key": "browser-vault-key:1:Mj-EaA12EcxtJV9vzNwmZQ:1:NtnLFzRJ1C34Rj50rF4i-ej9lLjwlsH3aQHz7xGx_yE",
+  "device": "00112233aabbccdd",
+  "counter": 42,
+  "file": "YnJ3c3luYwEyP4RoDXYRzG0lX2_M3CZlAQAAAAARIjOqu8zdKgAAAAAAAABbSFpXxR1lnWJCHH5owQqmBKRVBGRDcHUQNTxQHpf0I1jchjIWKVPa0p6qokPOG7RX8WG-9KzC--nPKxYoEpPCPrNA_eaxv7jkqW2MtRnKifSdSaDo2_eNBREqDjImeqkzTLdAhRKtElDAbDtTqLLQKXDZftomS5_uqwtpzJ5UyYZxa0ToFc3ZBFT50ZZu29y-_VeReLVAw5NDz46rtiRGX1vn1EqtRGtD0ebam1NhgQFpLlByZjHyoMBGhYQf5wnZ8mn8m1tvt7fasAuCdwve2_fpVZcN4gwYTSJswQnMb67uBBsMUH0aPkDn5vpODTFaRpPdLBivxlDkiboXhKo77rPmzX575iiop4yoBZe9icmNXNM-DObet6iwsRnuZBJv-pRFyNm89xwLRbYy_Q4igjVfABF-MHdnM-CR7HqMYg77scEDnQh8-iAPyZpGFzT6X3__tIfpRpGxCgKlikDToIOdjsy9gYxCFxCyhsARlclgM4yrwRBXDU-chxaTXEYYMCbXmP7bpAth-gmFtKjKSSEPqcKrhvmxF2KLxKqZ5WABR3yo43UuBP5GZpkiegk5I9r2DCejhDpmNjasPz2jCtXludDk6_Udzz2jIi5LZot3m22yeD3CYEaWfWMU5Xe9K7C96r6E0w92o0SDvlFPjOx4N-6hoq72Mz8ZeAy6KGQ9y3lvfHEEWIje6bgqbTqNpXVuYtKlFG1XMx6TTApbhFuT4-PXirBBDTg2xdngXnKxryX_BgyGEwimpoqrADh3nYlUBwGZaj-YEMWb9vCoXen67SXe0laV5s4YFkikcgcELHnlL9nkq07WQP4A0clzKOO8GAeoeLOCe1-FdSIlTw_ySG4K0uEqdIYhNtTvRskKgqp-d7dN6aogja-1auOsHwBDtkgC5IyMbQd1CxcwDjLIXjdA1QjN8H_DzxWLWxbtmYnpJqMvQp3wyso8Xq0Y_pQhRiIfkQ5qkCDdfxXTRCYfehT6hUG5CzJcFm-mIPE5igARNJhcrcXctvusTz_qknJggsddbMAVKe7-Pes-D6EybgllfM5174HnJmEE89cjaT4mF64_sKevfdZKEO-5mzg3KWwq2WgzTcDebZIP-iYzTiSKu588tJ16nFhbGYjUDSt8qaJNDasjrcRMBzElu3TEp7P16ismJVt6BaFjtT4xhvT0UT8VwCGTuBERD2aeJk8AvdeMPEfjRw4EyoB6ZEvcyGdH6_qvuUx_R85-JcuTmmWeWd55qZesIk5HcjAcXMMVdDtgo1RzF1SqKPrNCN9KVxwYuIfhQ3npCSHQRZA0PFMCGOG61FcBBrX5XiZZhY2Y8NVB3i_R56uyAX285o33suvSL8NLBrcz34wLTF72bDsoAqOzbMYCMOwYBxXgppAvChtdtzcuddNC4lC_JyolQbF_nJNQItFGJdgsvQ0VCHSwewdFtncV3zlrkWKuYo5qw2jH",
+  "snapshot": "{\"format\":\"browser-records\",\"major\":1,\"minor\":0}\n{\"c\":\"rule\",\"k\":\"* * 3p-frame\",\"v\":\"block\",\"t\":\"2026-12-31T18:00:00.000Z-0000\",\"d\":\"00112233aabbccdd\"}\n"
+}

@@ -189,3 +189,81 @@ For data only one client understands, for example `ext/ubo/settings` from the uB
 `rule`, `url-rule` and `switch` records can be written as lines of text (`key`, space, `value`), in
 any order. A first word ending in `:` marks a switch; `://` in the second word marks a URL rule. The
 contents of uBO's "My rules" are valid in this form.
+
+## 5. Synchronised files
+
+Devices exchange snapshots (section 1) through a directory on a server that is trusted neither to
+keep them secret nor to leave them unchanged. The directory contains
+
+| File | Written by | Content |
+|---|---|---|
+| `vault.json` | the first device; again if the password or key changes | 5.1 |
+| `dev-<device>.bin` | only the device with this ID | 5.2 |
+
+Other files are ignored. All binary values in JSON are base64url without padding. All integers in
+`.bin` files are little-endian. `HKDF(key, purpose)` is HKDF-SHA256 with the 16-byte vault ID as
+salt, `browser-sync 1 <purpose>` as info, and 32 bytes of output.
+
+### 5.1 `vault.json`
+
+```json
+{ "format": "browser-vault", "major": 1, "minor": 0,
+  "id": "<16 random bytes>", "epoch": 1,
+  "kdf": { "name": "argon2id", "m": 131072, "t": 3, "p": 1, "salt": "<16 random bytes>" },
+  "key": "<24-byte nonce, then 48 bytes>" }
+```
+
+A random 32-byte **master key** protects all data. `key` is this master key, encrypted with
+XChaCha20-Poly1305 under `HKDF(Argon2id(password), "wrap")`.
+
+- The password is normalised to Unicode NFC and encoded as UTF-8. `m` is in KiB; the output has 32
+  bytes, and the Argon2 version is 1.3.
+- Associated data are the other fields, separated by single spaces:
+  `<format> <major> <id> <epoch> <kdf name> <m> <t> <p> <salt>`.
+- Readers refuse costs outside of `m` = 19456…1048576, `t` = 1…20, `p` = 1…16.
+- Without `kdf` and `key`, the vault has no password. Devices then join only by its **key text**
+  `browser-vault-key:1:<id>:<epoch>:<master key>`, for example as a QR code. This text is as secret as
+  the data itself.
+
+Changing the password only replaces `kdf` and `key`; a copy of the old `vault.json` can still be
+opened with the old password. To lock out a lost device or an exposed password, the master key has to
+be replaced: `epoch` grows by one, and every device has to join again.
+
+### 5.2 `dev-<device>.bin`
+
+A device ID consists of 8 random bytes, written as 16 lower-case hexadecimal digits.
+
+| Offset | Size | |
+|---|---|---|
+| 0 | 8 | `brwsync`, then the byte 1 |
+| 8 | 16 | vault ID |
+| 24 | 4 | epoch |
+| 28 | 8 | device ID |
+| 36 | 8 | counter, grows with every version of this file |
+| 44 | 24 | random nonce |
+| 68 | 32 | `HKDF(master key, "commit <epoch> <device>")` |
+| 100 | | XChaCha20-Poly1305 ciphertext under `HKDF(master key, "file <epoch> <device>")`, with bytes 0–99 as associated data |
+
+The plaintext consists of a 4-byte length, a snapshot of this length compressed with raw DEFLATE, and
+zeros. To hide the exact size, it is padded to the next multiple of 2^(e−s) (“Padmé”), where
+L = max(1024, 4 + compressed length), e = ⌊log₂ L⌋ and s = ⌊log₂ e⌋ + 1. Readers refuse snapshots of
+more than 64 MiB.
+
+The header line of the snapshot has the additional field `written`, a time stamp.
+
+### 5.3 Rules for devices
+
+- A device writes only its own file. It contains everything the device knows, including what it got
+  from others, except for collections that start with `local/`.
+- A file whose counter is lower than one seen before is an old version, and is refused.
+- A file that cannot be read is reported and skipped; the others are still merged.
+- If the snapshot in any file has a newer major version, the device stops writing.
+- A device writes its file at least every 30 days. After 365 days without an update, others delete the
+  file, after having written their own, and ignore it if it comes back. This is shorter than the time
+  for which deletions are remembered (2.3), so an abandoned device cannot bring back deleted records.
+
+A malicious server can withhold files or updates of a device, and it sees when each device writes, from
+which address, and roughly how much. It cannot read or change anything, or pass off old data as new to
+a device that has seen the newer data.
+
+`core/testdata/vault.json` is a test vector.

@@ -9,4 +9,6 @@ pub mod records;
 pub mod rules;
 pub mod store;
 pub mod switches;
+pub mod sync;
 pub mod trusted;
+pub mod vault;
