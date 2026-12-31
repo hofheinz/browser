@@ -8,6 +8,7 @@ import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * A small HTTP server for tests. Chromium resolves every host below `localhost` to the device
@@ -40,7 +41,11 @@ class TestServer : AutoCloseable {
         pool.execute {
             while (true) {
                 val client = try { socket.accept() } catch (_: SocketException) { break }
-                pool.execute { client.use { runCatching { serve(it) } } }
+                try {
+                    pool.execute { client.use { runCatching { serve(it) } } }
+                } catch (_: RejectedExecutionException) {
+                    break
+                }
             }
         }
     }

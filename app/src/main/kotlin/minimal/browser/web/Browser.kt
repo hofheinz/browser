@@ -1,7 +1,9 @@
 package minimal.browser.web
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.MutableContextWrapper
+import android.content.res.Resources
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +24,16 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 class Download(val tab: Tab, val url: String, val disposition: String?, val type: String?, val length: Long, val referrer: String)
+
+/**
+ * The context of a WebView. Activities come and go, but WebView asks for the theme again and again
+ * to find out whether pages should be dark, so this must come from the application.
+ */
+class PageContext(base: Context, private val application: Context, style: Int) : ContextWrapper(base) {
+    private val theme = application.resources.newTheme().apply { applyStyle(style, true) }
+    override fun getTheme(): Resources.Theme = theme
+    override fun getResources(): Resources = application.resources
+}
 
 /** All tabs. Only for use on the main thread, unless noted otherwise. */
 class Browser(val context: Context, val core: Core, directory: File) {

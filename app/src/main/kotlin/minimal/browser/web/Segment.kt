@@ -7,7 +7,6 @@ import android.net.http.SslError
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
-import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
@@ -62,14 +61,14 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     var progress = 100
         private set
     /** Shown in place of the page. */
-    var notice: Notice? = null
+    @Volatile var notice: Notice? = null
     var gone = false
         private set
     /** The address this was last told to load. */
     var requested = ""
         private set
     /** Position in the history when the page changed last. */
-    private var last = -1
+    private var last = 0
     var travelling = false
 
     val view: WebView
@@ -82,7 +81,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             Shade.FORCED -> R.style.Page_Dark
         }
         val data = browser.profiles[config.profile]
-        view = WebView(ContextThemeWrapper(browser.viewContext, theme))
+        view = WebView(PageContext(browser.viewContext, browser.context, theme))
         if (config.profile != DEFAULT_PROFILE) WebViewCompat.setProfile(view, config.profile)
         settings = view.settings.apply {
             javaScriptEnabled = config.javascript
@@ -90,7 +89,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            javaScriptCanOpenWindowsAutomatically = false
+            // Those without a tap are blocked in onCreateWindow, so that they appear in the log.
+            javaScriptCanOpenWindowsAutomatically = true
             setSupportMultipleWindows(true)
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -164,6 +164,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     // Which page is this?
 
     @Synchronized private fun started(url: String) {
+        // Not later on the main thread, where the new page might already have failed.
+        notice = null
         next = PageRecord(url)
     }
 
@@ -247,7 +249,6 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             val plan = core.plan(url)
             main.post {
                 if (gone) return@post
-                notice = null
                 adjust(plan)
                 tab.changed()
             }

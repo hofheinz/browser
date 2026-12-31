@@ -69,6 +69,8 @@ class Tab(val browser: Browser, val privateId: String?, val opener: Tab? = null)
 
     /** For popups: whether it is clear that it is wanted. */
     var confirmed = opener == null
+    /** Opened by another app, to which it leads back. */
+    var external = false
     var lastUse = 0L
     private var visible = false
 

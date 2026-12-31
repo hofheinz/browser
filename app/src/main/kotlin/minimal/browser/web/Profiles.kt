@@ -31,7 +31,12 @@ class Profiles(private val interceptServiceWorker: (profile: String, WebResource
         if (!separate) return
         val store = ProfileStore.getInstance()
         for (name in store.allProfileNames) {
-            if (name.startsWith(PRIVATE_PREFIX)) store.deleteProfile(name)
+            if (!name.startsWith(PRIVATE_PREFIX)) continue
+            try {
+                store.deleteProfile(name)
+            } catch (_: IllegalStateException) {
+                // Still in use. The next start will do.
+            }
         }
     }
 

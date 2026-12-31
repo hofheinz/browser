@@ -198,7 +198,9 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
     // Synchronisation.
 
     fun syncPending() = text("sync-pending") == "true"
-    fun syncDevices() = JSONObject("{\"devices\":${text("sync-devices")}}").opt("devices")
+    /** The other devices, with the time at which they have last written something. */
+    fun syncDevices(): Map<String, Long> =
+        list("sync-devices").let { a -> List(a.length()) { a.getJSONObject(it) } }.associate { it.getString("id") to it.optLong("written_ms") } - device
 
     /** Information about the vault, or `null` if there is none. */
     @Throws(CoreException::class)

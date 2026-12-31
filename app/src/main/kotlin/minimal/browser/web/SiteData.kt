@@ -105,10 +105,17 @@ class SiteData(file: File, private val core: Core, private val profiles: Profile
         val manager = profiles[place.profile].cookies
         return (hosts(place) + place.site).associateWith { host ->
             val url = "https://${bracketed(host)}/"
-            if (supports(WebViewFeature.GET_COOKIE_INFO)) CookieManagerCompat.getCookieInfo(manager, url)
+            if (supports(WebViewFeature.GET_COOKIE_INFO)) CookieManagerCompat.getCookieInfo(manager, url).map(::normalized)
             else manager.getCookie(url)?.split("; ").orEmpty()
         }
     }
+
+    /**
+     * WebView writes `domain=example.com` for cookies of this very host, and `domain=.example.com`
+     * for those that extend to its subdomains. In a Set-Cookie line, both would mean the latter.
+     */
+    private fun normalized(line: String) =
+        line.split("; ").filterIndexed { i, part -> i == 0 || !part.startsWith("domain=") || part.startsWith("domain=.") }.joinToString("; ")
 
     /** Asks which sites have data in IndexedDB, caches or file systems. */
     fun withStorage(profile: String, then: (Set<String>) -> Unit) {

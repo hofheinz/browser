@@ -180,7 +180,11 @@ Key: a position as in 3.6. Value `{"url": ..., "title": ..., "folder": ...}`, `f
 One collection per form factor: `toolbar/android-phone`, `toolbar/android-tablet`, `toolbar/desktop`.
 Clients only interpret their own.
 
-### 3.10 `ext/<client>/<name>`
+### 3.10 `device`
+
+Key: ID of a device (see 5.2). Value `{"name": ..., "client": "android"}`, only for the user.
+
+### 3.11 `ext/<client>/<name>`
 
 For data only one client understands, for example `ext/ubo/settings` from the uBO importer.
 

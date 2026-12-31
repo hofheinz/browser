@@ -55,7 +55,8 @@ class Bench(rules: String = "", filters: String = "", private val directory: Fil
         override fun endFullScreen() = Unit
     }
 
-    fun set(vararg changes: Pair<String, Any?>) {
+    /** Sets switches. */
+    fun set(vararg changes: Pair<String, String?>) {
         core.apply(changes.map { (key, value) -> Change("switch", key, value) })
     }
 
