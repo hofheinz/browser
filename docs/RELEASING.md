@@ -48,7 +48,8 @@ the key should be created on the maintainer's own computer, and backed up togeth
 keytool -genkeypair -keystore browser.keystore -alias browser -keyalg EC -groupname secp256r1 -validity 20000 -dname CN=browser
 ```
 
-This asks for a new password. The name (`CN`) can be seen by everybody who has the app.
+`keytool` is a part of Java, for example of the packages `default-jre-headless` (Debian) or
+`openjdk21-jre-headless` (Alpine). It asks for a new password. The name (`CN`) can be seen by everybody who has the app.
 
 For GitHub, in the settings of the repository:
 

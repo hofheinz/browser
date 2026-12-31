@@ -365,7 +365,9 @@ class Enforcement {
         until("notice") { tab.notice is Notice.Failed && !tab.isLoading }
         assertEquals("http://plain.invalid/path", onMain { tab.url })
         onMain { tab.back() }
-        until("page") { tab.notice != null && tab.url.contains("site.invalid") || tab.notice == null }
+        // Not earlier: WebView 109 ignores the first form after a way back that did not lead anywhere.
+        until("notice again") { tab.notice is Notice.Insecure && !tab.isLoading }
+        assertEquals("http://site.invalid/path", onMain { tab.url })
         // A form.
         load(tab, url("a", "/y"))
         submit(tab, "http://site.invalid/form")
