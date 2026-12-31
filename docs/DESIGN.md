@@ -1,7 +1,21 @@
-# Design proposal
+# Design
 
-Status: **draft for discussion**, nothing implemented yet.
-Priorities, in order: secure, configurable, minimal.
+Status: agreed. Priorities, in order: secure, configurable, minimal.
+
+## 0. Decisions
+
+| Question | Decision |
+|---|---|
+| Engine | Android WebView, limitations accepted |
+| Android version | 13 (API 33) and newer, phones and tablets |
+| Built-in defaults | JavaScript on, filter lists on, third-party cookies blocked, first-party cookies and web storage deleted when the last tab of a site closes. Every default can be changed by the user |
+| First sync backend | WebDAV |
+| License | GPL-3.0 (uBO's scriptlets are GPL-3.0) |
+| Distribution | Signed APK. To be revisited once the rules for apps from outside the Play Store are final |
+
+WebView is updated through the Play Store independently of the Android version. On a device *without*
+the Play Store, WebView usually only changes with updates of the ROM itself, so there the promise of
+automatic engine updates is only as good as the ROM.
 
 ## 1. Engine
 
@@ -307,10 +321,9 @@ The disadvantages are different: the folder cannot truly be hidden (only unsubsc
 clients respect), other clients can modify it, and above all the browser must store a credential that
 opens the whole mailbox, and with it password resets for other accounts.
 
-CalDAV gives the same reach on such providers with a single stateless request instead of a session. It has
-the same credential problem. The clean solution for either is a separate mail account used only for
-sync. Not yet verified: size limits for
-calendar entries at individual providers.
+CalDAV gives the same reach on such providers with a single stateless request instead of a session.
+It has the same credential problem. The clean solution for either is a separate mail account used only for
+sync. Not yet verified: size limits for calendar entries at individual providers.
 
 Cookie sync is opt-in per site and off by default: it copies logins between devices, and sites that
 rotate session tokens may log one device out. Web storage sync is **not** planned: WebView can only
