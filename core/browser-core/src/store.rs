@@ -493,6 +493,10 @@ impl Store {
         self.tables.trusted.find(page_url).map(|d| d.text.as_str())
     }
 
+    pub fn switches(&self) -> &SwitchSet {
+        &self.tables.switches
+    }
+
     pub fn rules(&self) -> &RuleSet {
         &self.tables.rules
     }
@@ -501,6 +505,10 @@ impl Store {
     pub fn decide(&self, page_url: &str, request_url: &str, kind: RequestType) -> Decision {
         if let Some(directive) = self.trusted(page_url) {
             return Decision::Trusted(directive.into());
+        }
+        if kind == RequestType::Document {
+            // As in uBO, only the filter lists can block whole pages.
+            return Decision::Lists(None);
         }
         let page = host::of_url(page_url).unwrap_or("");
         let by_switch = match kind {

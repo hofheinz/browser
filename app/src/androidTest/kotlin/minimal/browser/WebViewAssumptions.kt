@@ -3,13 +3,13 @@ package minimal.browser
 import android.annotation.SuppressLint
 import android.os.Bundle
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.ServiceWorkerClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.webkit.CustomHeader
-import androidx.webkit.JavaScriptExecutionWorld
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebStorageCompat
 import androidx.webkit.WebViewCompat
@@ -491,22 +491,112 @@ class WebViewAssumptions {
         }
     }
 
-    @Test fun isolatedWorld() {
-        assumeTrue(WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD))
-        page("/world" to "<!doctype html><head><script>window.pageSaw=[typeof isolated,typeof bridge].join()</script></head><body><p class=ad>ad<iframe srcdoc='<p>x'></iframe>")
-        val got = ConcurrentLinkedQueue<String>()
-        Rig { view ->
-            val world = JavaScriptExecutionWorld("filters", view)
-            WebViewCompat.addWebMessageListener(view, "bridge", any, world) { _, message, origin, main, reply ->
-                got += "${message.data} from $origin main=$main"
-                reply.postMessage("p{color:red}")
+    /** Object for the fixed script. Methods are called on a background thread while the page waits. */
+    private class Bridge(val answer: (String) -> String) {
+        val calls = ConcurrentLinkedQueue<String>()
+        @Volatile var thread = ""
+
+        @JavascriptInterface fun get(token: String, frame: String): String {
+            thread = Thread.currentThread().name
+            if (token != "secret") return "wrong token".also { calls += "wrong token" }
+            calls += frame
+            return answer(frame)
+        }
+    }
+
+    /**
+     * One script for all pages, registered when the WebView is created, that asks the app
+     * synchronously what to do in this frame. This has to work for every way to create a frame.
+     */
+    private val fixedScript = """(()=>{const b=window.appBridge;delete window.appBridge;const t=performance.now();
+        let top='';try{const a=location.ancestorOrigins;top=a.length?a[a.length-1]:''}catch(e){}
+        const r=b?b.get('secret',[location.href,self.origin,top].join(' ')):'no bridge';window.answer=r;window.took=performance.now()-t;
+        const deny=()=>{throw new DOMException('Denied','SecurityError')};
+        Object.defineProperty(window,'localStorage',{get:deny,configurable:false});
+        if(document.documentElement){const s=new CSSStyleSheet();s.replaceSync('p{display:none!important}');document.adoptedStyleSheets=[s]}
+        })()"""
+
+    private fun bridged(answer: (String) -> String): Pair<Rig, Bridge> {
+        val bridge = Bridge(answer)
+        return Rig {
+            it.addJavascriptInterface(bridge, "appBridge")
+            WebViewCompat.addDocumentStartJavaScript(it, fixedScript, any)
+        } to bridge
+    }
+
+    private val probe = "<script>window.saw=window.answer;window.left=typeof appBridge</script>"
+
+    @Test fun fixedScriptInEveryNavigation() {
+        page("/start" to "<!doctype html>$probe<p>x</p><a id=same href='/end?same'>x</a><a id=cross href='http://b.localhost:${server.port}/end?cross'>x</a><a id=redirect href='/hop'>x</a><form id=post method=post action='http://b.localhost:${server.port}/end?post'></form>",
+            "/end" to "<!doctype html>$probe<p>x</p>")
+        val fallback = server.handler
+        server.handler = { r -> if (r.file == "/hop") TestServer.Response(status = "302 Found", headers = listOf("Location" to "http://b.localhost:${server.port}/end?redirect")) else fallback(r) }
+        val (rig, bridge) = bridged { "for ${it.substringBefore(' ')}" }
+        rig.use {
+            for (target in listOf("same", "cross", "redirect", "post")) {
+                rig.load(server.url("a", "/start"))
+                rig.forgetFinished()
+                onMain { rig.view.evaluateJavascript(if (target == "post") "document.getElementById('post').submit()" else "document.getElementById('$target').click()", null) }
+                val end = if (target == "same") server.url("a", "/end?same") else server.url("b", "/end?$target")
+                rig.awaitFinished(end)
+                report("fixed script", "$target: head saw ${rig.eval("window.saw")}, bridge left: ${rig.eval("window.left")}, p hidden: ${rig.eval("getComputedStyle(document.querySelector('p')).display")}")
+                assertEquals("for $end", rig.eval("window.saw"))
             }
-            WebViewCompat.addJavaScriptOnEvent(view, "window.isolated=1;bridge.onmessage=e=>{const s=new CSSStyleSheet();s.replaceSync(e.data);document.adoptedStyleSheets=[...document.adoptedStyleSheets,s]};bridge.postMessage(document.readyState+' '+!!document.documentElement+' '+location.href)", WebViewCompat.INJECTION_EVENT_DOCUMENT_START, any, world)
-        }.use { rig ->
-            rig.load(server.url("a", "/world"))
-            Thread.sleep(1000)
-            got.forEach { report("isolated world", it) }
-            report("isolated world", "page sees ${rig.eval("window.pageSaw")}, style applied: ${rig.eval("getComputedStyle(document.querySelector('p')).color")}, sheets visible to page: ${rig.eval("document.adoptedStyleSheets.length")}")
+            rig.forgetFinished()
+            onMain { rig.view.goBack() }
+            rig.awaitFinished(server.url("a", "/start"))
+            assertEquals("for ${server.url("a", "/start")}", rig.eval("window.saw"))
+            report("fixed script", "answers on thread ${bridge.thread}")
+        }
+    }
+
+    @Test fun fixedScriptInFrames() {
+        val inner = "$probe<script>let d;try{localStorage.x=1;d='BYPASS'}catch(e){d='denied'};parent.postMessage([document.title||location.href,window.saw,window.left,d].join(' | '),'*')</script>"
+        page("/inner" to "<!doctype html><title>cross</title>$inner", "/innersame" to "<!doctype html><title>same</title>$inner",
+            "/frames" to """<!doctype html>$probe<script>window.got=[];onmessage=e=>got.push(e.data)</script><body>
+                <iframe src="http://b.localhost:${server.port}/inner"></iframe><iframe src="/innersame"></iframe>
+                <iframe srcdoc="<title>srcdoc</title>${inner.replace("\"", "&quot;")}"></iframe>
+                <iframe sandbox="allow-scripts" srcdoc="<title>sandboxed srcdoc</title>${inner.replace("\"", "&quot;")}"></iframe>
+                <iframe sandbox="allow-scripts" src="/innersame?sandboxed"></iframe>
+                <iframe src="data:text/html,<title>data</title>${inner.replace("\"", "&quot;")}"></iframe>
+                <script>
+                const look=(n,f)=>{let w=f.contentWindow,d;try{w.localStorage.y=1;d='BYPASS'}catch(e){d='denied'}got.push([n,w.answer,typeof w.appBridge,d].join(' | '))};
+                let f=document.createElement('iframe');document.body.append(f);look('about:blank at once',f);
+                f.remove();document.body.append(f);look('inserted again',f);
+                f=document.createElement('iframe');f.src='javascript:1';document.body.append(f);look('javascript: at once',f);
+                f=document.createElement('iframe');document.body.append(f);f.contentDocument.open();f.contentDocument.write('<p>x');f.contentDocument.close();look('written',f);
+                f=document.createElement('iframe');f.src=URL.createObjectURL(new Blob([`<title>blob</title>${inner.replace("</", "<\\/")}`],{type:'text/html'}));document.body.append(f);look('blob at once',f);
+                document.body.insertAdjacentHTML('beforeend','<iframe id=ih></iframe>');look('insertAdjacentHTML',document.getElementById('ih'));
+                document.body.insertAdjacentHTML('beforeend','<object id=ob data="/innersame?object"></object>');look('object at once',document.getElementById('ob'));
+                </script>""")
+        val (rig, bridge) = bridged { "ok" }
+        rig.use {
+            rig.load(server.url("a", "/frames"))
+            Thread.sleep(2000)
+            rig.eval("got.join('\n')").split("\\n").sorted().forEach { report("fixed script in frames", it) }
+            bridge.calls.forEach { report("fixed script in frames", "asked: $it") }
+        }
+    }
+
+    @Test fun fixedScriptWithStrictPolicy() {
+        page("/strict" to "<!doctype html><meta charset=utf-8><p>x</p>")
+        val fallback = server.handler
+        server.handler = { r -> if (r.file == "/strict") TestServer.Response("<!doctype html><p>x</p>", "text/html", "Content-Security-Policy" to "default-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'") else fallback(r) }
+        val big = "x".repeat(200_000)
+        val (rig, _) = bridged { big }
+        rig.use {
+            repeat(4) {
+                rig.load(server.url("a", "/strict?$it"))
+                report("fixed script", "strict policy: ${rig.eval("window.answer.length")} characters in ${rig.eval("window.took")} ms, p hidden: ${rig.eval("getComputedStyle(document.querySelector('p')).display")}")
+            }
+            assertEquals("none", rig.eval("getComputedStyle(document.querySelector('p')).display"))
+        }
+        val (small, _) = bridged { "x" }
+        small.use {
+            repeat(4) {
+                small.load(server.url("a", "/strict?$it"))
+                report("fixed script", "one character in ${small.eval("window.took")} ms")
+            }
         }
     }
 

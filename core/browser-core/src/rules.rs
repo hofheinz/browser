@@ -98,11 +98,13 @@ pub enum RequestType {
     Ping,
     Object,
     WebSocket,
+    /// A page that another page wants to open in a new tab.
+    Popup,
     Other,
 }
 
 impl RequestType {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Document,
         Self::Frame,
         Self::Script,
@@ -115,6 +117,7 @@ impl RequestType {
         Self::Ping,
         Self::Object,
         Self::WebSocket,
+        Self::Popup,
         Self::Other,
     ];
 
@@ -132,6 +135,7 @@ impl RequestType {
             Self::Ping => "ping",
             Self::Object => "object",
             Self::WebSocket => "websocket",
+            Self::Popup => "popup",
             Self::Other => "other",
         }
     }
