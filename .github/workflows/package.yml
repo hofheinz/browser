@@ -1,0 +1,98 @@
+# Builds an installable package for every push, and attaches one to every release.
+# See docs/RELEASING.md.
+name: Package
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    # Also those made by creating a release on the website.
+    tags: ["v*"]
+  # Makes a release with the next version number.
+  workflow_dispatch:
+    inputs:
+      part:
+        description: Part of the version number to increase
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' && github.event_name == 'push' }}
+
+jobs:
+  # Runs code of others, such as plugins of the build system. So it has no access to the key.
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The version number depends on tags.
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - id: version
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          case $GITHUB_EVENT_NAME-$GITHUB_REF_TYPE in
+            workflow_dispatch-*) release=$(.github/scripts/next_version.sh "$PART") ;;
+            push-tag) release=$GITHUB_REF_NAME ;;
+            *) release= ;;
+          esac
+          echo "release=$release" >>"$GITHUB_OUTPUT"
+      # No cache: what other workflows leave behind must not get into a release.
+      - env:
+          RELEASE: ${{ steps.version.outputs.release }}
+        run: |
+          ./gradlew --console=plain :app:assembleRelease ${RELEASE:+"-Prelease=${RELEASE#v}"}
+          out=app/build/outputs/apk/release
+          mkdir unsigned
+          mv "$out/app-release-unsigned.apk" "unsigned/browser-$(jq -r '.elements[0].versionName' "$out/output-metadata.json").apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned
+          path: unsigned
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Contains the key. Without it, a temporary one is used.
+    environment: ${{ (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && 'release' || '' }}
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: gh run download "$GITHUB_RUN_ID" --name unsigned --dir unsigned
+      - env:
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: .github/scripts/sign.sh unsigned/*.apk signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: signed/*.apk
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+      - if: needs.build.outputs.release != ''
+        env:
+          RELEASE: ${{ needs.build.outputs.release }}
+        run: .github/scripts/publish.sh "$RELEASE" signed/*.apk

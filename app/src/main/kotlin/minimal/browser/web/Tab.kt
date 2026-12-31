@@ -388,7 +388,7 @@ class Tab(val browser: Browser, val privateId: String?, val opener: Tab? = null)
     }
 
     fun stop() {
-        if (pending != null) dropPending() else current?.view?.stopLoading()
+        if (pending != null) dropPending() else current?.stop()
         changed()
     }
 

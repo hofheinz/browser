@@ -12,37 +12,60 @@ and [rustup](https://rustup.rs), which gets the right version of Rust by itself.
 The result, `app/build/outputs/apk/release/app-release-unsigned.apk`, has to be signed before it can
 be installed. `-Pabis=arm64-v8a` builds only for the processors of current devices.
 
+## Packages made by GitHub
+
+`.github/workflows/package.yml` builds and signs an installable package
+
+- **for every push** to `main` and `claude/**`. It is under *Actions > Package > (the run) >
+  Artifacts*, for 30 days and for people who are logged in.
+- **for every release**, where it is attached to the release and can be downloaded by everybody.
+
+There are three ways to make a release. Wait for the tests (*Actions > CI*) before.
+
+- *Actions > Package > Run workflow*, on `main`: takes the next version number. GitHub offers this
+  only if the workflow is in the default branch.
+- On the command line, also with the next number:
+  ```
+  tag=$(.github/scripts/next_version.sh) && git tag "$tag" && git push origin "$tag"
+  ```
+- *Releases > Draft a new release*, with a new tag like `v0.1.0`. The package is attached some
+  minutes later.
+
+## Version numbers
+
+They come from the tags, so nothing has to be changed in the source code. The first release is
+`v0.1.0`. After that, `next_version.sh` increases the last part, or the one it is told (`minor`,
+`major`). What is built from commits after `v0.1.0` is called `0.1.1-dev.N`, after N commits. It can
+replace 0.1.0, and can be replaced by 0.1.1.
+
 ## The key
 
 Android installs an update only if it is signed with the same key as the installed version. Whoever
 has the key can make updates; without it, users have to uninstall the app, and lose their data. So
-the key should be created on the maintainer's own computer and backed up, for example with the
-passwords:
+the key should be created on the maintainer's own computer, and backed up together with its password:
 
 ```
 keytool -genkeypair -keystore browser.keystore -alias browser -keyalg EC -groupname secp256r1 -validity 20000 -dname CN=browser
 ```
 
-The name (`CN`) can be seen by everybody who has the app.
+This asks for a new password. The name (`CN`) can be seen by everybody who has the app.
 
-## Releases with GitHub
+For GitHub, in the settings of the repository:
 
-`.github/workflows/release.yml` builds, signs and uploads the app when a tag is pushed. In the
-settings of the repository:
-
-1. Under *Environments*, create `release`, and allow only tags that match `v*` to use it.
-2. There, add the secrets `KEYSTORE` (output of `base64 -w0 browser.keystore`) and
+1. *Environments > New environment*: `release`. (It exists already if the workflow has run on
+   `main`.)
+2. *Deployment branches and tags > Selected branches and tags*: add the branch `main` and the tag
+   `v*`. So what is pushed to other branches cannot use the key.
+3. *Environment secrets*: add `KEYSTORE`, the output of `base64 < browser.keystore`, and
    `KEYSTORE_PASSWORD`.
 
-This means trusting GitHub with the key. The alternative is to build and sign locally:
+As long as there is no key, and always for other branches than `main`, packages are signed with a
+temporary key and have `temporary-key` in their names. They can be installed, but not over another
+version, and not be updated.
+
+All this means trusting GitHub with the key. The part of the workflow that runs code of others, such
+as plugins for building, has no access to it. The alternative is to build and sign locally:
 
 ```
-apksigner sign --ks browser.keystore --out browser.apk app/build/outputs/apk/release/app-release-unsigned.apk
+KEYSTORE=$(base64 < browser.keystore) KEYSTORE_PASSWORD=... .github/scripts/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk signed
 ```
-
-For each version:
-
-1. Increase `versionCode` and `versionName` in `app/build.gradle.kts`, and wait for the tests.
-2. `git tag v0.1 && git push origin v0.1`
-3. The workflow creates a draft of a release. Check it, compare the certificate shown in the log
-   with the last one, and publish it.

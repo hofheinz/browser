@@ -47,10 +47,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     /** Whether this is what the tab shows or is about to show. Others may not go anywhere. */
     @Volatile var active = true
 
-    @Volatile var record = PageRecord(BLANK)
-        private set
-    /** The page that is being loaded, until it replaces the current one. */
-    @Volatile private var next: PageRecord? = null
+    private val pages = Pages(BLANK)
+    val record get() = pages.shown
     /** What to return to if a form that needed other settings does not lead to another page. */
     private var before: Config? = null
 
@@ -64,6 +62,12 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         private set
     /** Shown in place of the page. */
     @Volatile var notice: Notice? = null
+        private set
+    /** The address the notice is about, as WebView gives it. */
+    private var failure: String? = null
+    /** What to load as soon as WebView has put its own error page in place. Before, it might forget it. */
+    private var queued: (() -> Unit)? = null
+    private var settling = false
     var gone = false
         private set
     /** The address this was last told to load. */
@@ -114,6 +118,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
         view.setDownloadListener { url, _, disposition, type, length ->
+            pages.stayed()
             stayed()
             tab.downloading(this)
             browser.ui?.download(Download(tab, url, disposition, type, length, record.url, cookies(url), settings.userAgentString))
@@ -138,9 +143,11 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     }
 
     fun travel(steps: Int) {
-        travelling = true
         notice = null
-        view.goBackOrForward(steps)
+        whenSettled {
+            travelling = true
+            view.goBackOrForward(steps)
+        }
     }
 
     /** Loads a page that has been checked. */
@@ -148,7 +155,35 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         notice = null
         progress = 0
         requested = url
-        view.loadUrl(url)
+        whenSettled { view.loadUrl(url) }
+    }
+
+    fun stop() {
+        if (queued != null) progress = 100
+        queued = null
+        view.stopLoading()
+    }
+
+    private fun whenSettled(action: () -> Unit) {
+        if (settling) queued = action else action()
+    }
+
+    private val settled = Runnable {
+        settling = false
+        val action = queued
+        queued = null
+        if (!gone) action?.invoke()
+    }
+
+    /** The page has failed. WebView will replace it by an error page, which is not visible. */
+    private fun failed(url: String, notice: Notice) {
+        this.notice = notice
+        failure = url
+        settling = true
+        main.removeCallbacks(settled)
+        // In case that it never tells.
+        main.postDelayed(settled, 1000)
+        tab.failed(this)
     }
 
     /** Settings that make no difference to the safety of a page. */
@@ -169,32 +204,22 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
 
     // Which page is this?
 
-    @Synchronized private fun started(url: String) {
-        // Not later on the main thread, where the new page might already have failed.
-        notice = null
-        next?.decided?.countDown()
-        next = PageRecord(url)
-    }
-
     /** The target of a redirection, which the interceptor does not see. */
-    @Synchronized fun redirected(url: String) {
+    fun redirected(url: String) {
         requested = url
-        next = next?.apply { this.url = url } ?: PageRecord(url)
+        pages.redirected(url)
     }
 
-    @Synchronized private fun committed(url: String) {
-        before = null
-        if (next == null && record.url == url) return
-        val new = next?.apply { this.url = url } ?: PageRecord(url)
-        record = new
-        next = null
-        new.decided.countDown()
+    private fun committed(url: String) {
+        pages.committed(url)
+        // The failure of the page before can have been reported after this one was requested.
+        if (!Pages.isSame(failure, url)) notice = null
+        synchronized(this) { if (pages.next == null) before = null }
     }
 
     /** What was loading does not replace the page: it is a download, was cancelled, or is nothing. */
     @Synchronized private fun stayed() {
-        next?.decided?.countDown()
-        next = null
+        if (pages.next != null) return
         val old = before ?: return
         before = null
         settings.javaScriptEnabled = old.javascript
@@ -209,7 +234,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
      */
     private fun recordOf(headers: Map<String, String>): PageRecord {
         val old = record
-        val next = next ?: return record
+        val next = pages.next ?: return record
         val source = source(headers)
         if (source != null && origin(source) == origin(old.url) && source != next.url.substringBefore('#')) return old
         if (next.decided.await(500, TimeUnit.MILLISECONDS)) return record
@@ -222,7 +247,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         if (source.isWeb) tab.touch(config.profile, source)
     }
 
-    override fun wasBlocked(url: String) = record.hasBlocked(url) || next?.hasBlocked(url) == true
+    override fun wasBlocked(url: String) = record.hasBlocked(url) || pages.next?.hasBlocked(url) == true
 
     override fun policyBlocked(url: String, directive: String) {
         val kind = when (directive.substringBefore("-src")) {
@@ -270,7 +295,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             }
         }
         if (verdict == Verdict.Load) {
-            started(url)
+            pages.started(url)
             tab.touch(config.profile, url)
             val plan = core.plan(url)
             main.post {
@@ -326,20 +351,25 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
             if (gone) return
             // Also called when a script changes the address.
-            if (next == null || origin(url) == origin(record.url)) record.url = url
+            if (pages.next == null || origin(url) == origin(record.url)) record.url = url
             val list = history
             val new = !travelling && !isReload && list.currentIndex == list.size - 1 && list.currentIndex != last
             travelling = false
             last = list.currentIndex
             if (new) tab.advanced(this@Segment)
+            if (settling && Pages.isSame(url, failure)) {
+                main.removeCallbacks(settled)
+                settled.run()
+            }
             tab.changed()
         }
 
         override fun onPageFinished(view: WebView, url: String) {
             if (gone) return
-            progress = 100
+            if (queued == null) progress = 100
             // This is called for the page that is shown, but also for one that never will be.
-            if (url != record.url || url == next?.url) stayed()
+            pages.finished(url)
+            stayed()
             tab.finished(this@Segment, url)
         }
 
@@ -351,7 +381,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         @SuppressLint("WebViewClientOnReceivedSslError") // Never proceeds.
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
-            if (gone || error.url != (next ?: record).url) return
+            if (gone || error.url != (pages.next ?: record).url) return
             val text = browser.context.getString(
                 when (error.primaryError) {
                     SslError.SSL_DATE_INVALID, SslError.SSL_EXPIRED -> R.string.certificate_expired
@@ -362,14 +392,11 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
                 }
             )
             if (tab.wasUpgraded(error.url)) return failed(error.url, text)
-            notice = Notice.BadCertificate(error.url, text)
-            tab.failed(this@Segment)
+            failed(error.url, Notice.BadCertificate(error.url, text))
         }
 
-        private fun failed(url: String, error: String) {
-            notice = if (tab.wasUpgraded(url)) Notice.Insecure(url.replaceFirst("https:", "http:"), error) else Notice.Failed(url, error)
-            tab.failed(this@Segment)
-        }
+        private fun failed(url: String, error: String) =
+            failed(url, if (tab.wasUpgraded(url)) Notice.Insecure(url.replaceFirst("https:", "http:"), error) else Notice.Failed(url, error))
 
         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
             val ui = browser.ui ?: return handler.cancel()
@@ -394,6 +421,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
 
     private inner class Chrome : WebChromeClient() {
         override fun onProgressChanged(view: WebView, percent: Int) {
+            // This is still about the page before.
+            if (queued != null) return
             progress = percent
             tab.changed()
         }

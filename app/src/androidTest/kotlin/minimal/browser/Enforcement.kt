@@ -372,6 +372,18 @@ class Enforcement {
         until("notice") { tab.notice is Notice.Insecure }
     }
 
+    @Test fun aPageRightAfterOneThatFailed() = with(bench()) {
+        val tab = open(url("a", "/x"))
+        for (i in 1..10) {
+            onMain { tab.load("http://site.invalid/$i") }
+            until("notice $i") { tab.notice is Notice.Insecure }
+            // WebView is not done yet with the page before.
+            load(tab, url("a", "/$i"))
+            assertNull(onMain { tab.notice })
+            assertEquals("/$i", onMain { tab.title })
+        }
+    }
+
     @Test fun invertedColours() = with(bench("dark: a.localhost css")) {
         page("/p" to "<body style='background:#fff'><img id=i src=/i.png>")
         val tab = open(url("a", "/p"))

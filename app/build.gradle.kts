@@ -44,6 +44,38 @@ abstract class BuildCore @Inject constructor(private val exec: ExecOperations) :
     }
 }
 
+/**
+ * Name and number of the version. They come from tags like v0.1.0. What is built from later commits
+ * is called 0.1.1-dev.N, after N commits. Android refuses to replace a version by one with a lower
+ * number, so between those of releases, there is room for up to 999 such builds.
+ */
+fun version(): Pair<String, Int> {
+    fun git(vararg arguments: String) = providers.exec {
+        commandLine("git", *arguments)
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+
+    fun code(major: Int, minor: Int, patch: Int): Int {
+        require(major <= 20 && minor <= 99 && patch <= 999) { "too large for the number of a version" }
+        return ((major * 100 + minor) * 1000 + patch) * 1000
+    }
+
+    val number = """(\d+)\.(\d+)\.(\d+)"""
+    providers.gradleProperty("release").orNull?.let { release ->
+        val parts = requireNotNull(Regex(number).matchEntire(release)) { "the version must be like 0.1.0, not $release" }
+        val (major, minor, patch) = parts.destructured.toList().map(String::toInt)
+        return release to code(major, minor, patch)
+    }
+    val parts = Regex("v$number-(\\d+)-g.*").matchEntire(git("describe", "--tags", "--long", "--match", "v[0-9]*.[0-9]*.[0-9]*"))
+    if (parts == null) {
+        val commits = git("rev-list", "--count", "HEAD").toIntOrNull() ?: 0
+        return "0.1.0-dev.$commits" to commits + 1
+    }
+    val (major, minor, patch, commits) = parts.destructured.toList().map(String::toInt)
+    if (commits == 0) return "$major.$minor.$patch" to code(major, minor, patch)
+    return "$major.$minor.${patch + 1}-dev.$commits" to code(major, minor, patch) + commits.coerceAtMost(999)
+}
+
 android {
     // WebView sends the application ID to every site (X-Requested-With), so it must not identify
     // anyone.
@@ -55,8 +87,10 @@ android {
         applicationId = "minimal.browser"
         minSdk = 33
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1"
+        version().let { (name, code) ->
+            versionName = name
+            versionCode = code
+        }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
