@@ -2,6 +2,7 @@
 //! that occur for every request are separated by lines, all others are JSON.
 
 use crate::engine::{Account, Engine, affects_filters};
+use crate::host;
 use crate::policy::{Incoming, Location};
 use crate::store::Change;
 use crate::switches::{DEFINITIONS, Kind};
@@ -61,6 +62,8 @@ pub fn call(engine: &Engine, method: &str, argument: &[u8], http: Option<&dyn Ht
             json(Value::Object(records))
         }
         "site" => json(engine.store().site_view(text()?)),
+        // One line per URL, with its registrable domain (or IP address).
+        "sites-of" => Ok(text()?.lines().map(|u| host::site(host::of_url(u).unwrap_or(""))).collect::<Vec<_>>().join("\n").into_bytes()),
         "sites" => json(json!(engine.store().sites())),
         "switches" => json(definitions()),
         "rules" => Ok(engine.store().rules_text().into_bytes()),
@@ -224,6 +227,7 @@ mod tests {
         assert_eq!(value("plan", "https://a.example/")["cookies"], "session");
         text("apply", r#"[{"c":"switch","k":"cookies: a.example","v":"allow"},{"c":"setting","k":"home","v":"https://h.example/"}]"#).unwrap();
         assert_eq!(value("plan", "https://a.example/")["cookies"], "allow");
+        assert_eq!(text("sites-of", "https://x.a.example/1\nabout:blank\nhttp://127.0.0.1:80/").unwrap(), "a.example\n\n127.0.0.1");
         assert_eq!(value("get", "setting")["home"], "https://h.example/");
         assert!(text("apply", r#"[{"c":"switch","k":"cookies: a.example","v":"maybe"}]"#).is_err());
         assert_eq!(text("rules", "").unwrap(), "cookies: a.example allow\n");

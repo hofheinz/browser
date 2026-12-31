@@ -31,6 +31,14 @@ pub struct PagePlan {
     pub third_party_cookies: bool,
     /// Name of the separate cookie jar, or empty.
     pub container: String,
+    /// Whether the page may be loaded without encryption.
+    pub allow_http: bool,
+    pub autoplay: bool,
+    /// `off`, `auto`, `force` or `css`.
+    pub dark: String,
+    /// In percent.
+    pub zoom: u32,
+    pub desktop_site: bool,
     /// Policies to add to every document of the page.
     pub csp: Vec<String>,
 }
@@ -48,6 +56,11 @@ pub fn plan(store: &Store, page: &str) -> PagePlan {
         storage: switch("storage"),
         third_party_cookies: switch("3p-cookies") == "allow",
         container: if container == "none" { String::new() } else { container },
+        allow_http: switch("allow-http") == "true",
+        autoplay: switch("no-autoplay") != "true",
+        dark: switch("dark"),
+        zoom: switch("zoom").parse().unwrap_or(100),
+        desktop_site: switch("desktop-site") == "true",
         csp: if trusted.is_some() { Vec::new() } else { page_csp(store, page) },
         trusted,
     }
@@ -128,6 +141,10 @@ pub fn frame_plan(store: &Store, filters: &Filters, frame: &Location, found: &Pa
     };
     if plan.trusted.is_some() {
         return result;
+    }
+    if !plan.javascript {
+        // Whoever asks is a script, so the setting of the engine came too late.
+        result.csp.push("script-src 'none'".into());
     }
     if plan.storage == "block" {
         // Workers have storage of their own.
@@ -426,6 +443,15 @@ mod tests {
     }
 
     const PAGE: &str = "https://www.page.example/x";
+
+    #[test]
+    fn settings_of_a_page() {
+        let p = plan(&store(""), PAGE);
+        assert!(p.javascript && !p.allow_http && !p.autoplay && !p.desktop_site && !p.third_party_cookies);
+        assert_eq!((p.dark.as_str(), p.zoom, p.cookies.as_str(), p.container.as_str()), ("auto", 100, "session", ""));
+        let p = plan(&store("zoom: page.example 150\nallow-http: * true\ncontainer: www.page.example bank"), PAGE);
+        assert_eq!((p.zoom, p.allow_http, p.container.as_str()), (150, true, "bank"));
+    }
     const HTML: &str = "Accept: text/html,application/xhtml+xml\n";
 
     fn csp(rules: &str) -> String {
@@ -619,6 +645,8 @@ mod tests {
         let p = of(&store("storage: page.example block\nno-cosmetic-filtering: page.example true"), main);
         assert!(p.no_storage && !p.filter && p.hide.is_empty());
         assert_eq!(p.csp, ["worker-src 'none'"]);
+        let p = of(&store("no-scripting: page.example true"), at("https://www.page.example/x", "https://www.page.example", ""));
+        assert_eq!(p.csp, ["script-src 'none'"]);
 
         let mut s = store("page.example * 3p-script block\nstorage: page.example block");
         s.apply(&[crate::store::Change::new(crate::store::TRUSTED, "page.example", true)], 1).unwrap();
