@@ -11,7 +11,7 @@ mkdir -p "$out"
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
 sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
 
-yes | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
+(yes || true) | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
 export ANDROID_AVD_HOME=$RUNNER_TEMP/avd
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$tools/avdmanager" create avd -n test -k "$image" -d "${DEVICE:-pixel_6}" --force
@@ -40,6 +40,7 @@ timeout 1200 "$adb" shell am instrument -w ${TEST_ARGS:-} \
 grep -E ' BENCH ' "$out/logcat-full.txt" | sed -E 's/^.* BENCH *: //' >"$out/bench.txt" || true
 grep -E 'AndroidRuntime|chromium|DEBUG  |TestRunner|minimal.browser| E browser' "$out/logcat-full.txt" | tail -3000 >"$out/logcat.txt" || true
 rm "$out/logcat-full.txt"
+echo "::group::Report"; cat "$out/bench.txt"; echo "::endgroup::"
 "$adb" pull /sdcard/Android/data/minimal.browser/files/screenshots "$out/" 2>/dev/null || true
 "$adb" emu kill || true
 # "am instrument" reports failures only in its output.
