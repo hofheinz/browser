@@ -1,7 +1,6 @@
 package minimal.browser.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
 import android.app.SearchManager
@@ -78,6 +77,7 @@ class MainActivity : Activity(), Browser.Ui {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         browser = app.browser
+        @Suppress("DEPRECATION") // The default only since Android 15.
         window.setDecorFitsSystemWindows(false)
         root = FrameLayout(this)
         root.setBackgroundColor(color(android.R.attr.colorBackground))
@@ -129,8 +129,14 @@ class MainActivity : Activity(), Browser.Ui {
         handle(intent)
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        changed()
+    }
+
     override fun onStart() {
         super.onStart()
+        app.sync.runIfDue()
         browser.current?.show()
     }
 
@@ -138,7 +144,7 @@ class MainActivity : Activity(), Browser.Ui {
         super.onStop()
         browser.current?.hide()
         browser.save()
-        app.background({ core.save() })
+        app.background({ core.save() }) { app.sync.runIfPending() }
     }
 
     override fun onDestroy() {
@@ -250,7 +256,8 @@ class MainActivity : Activity(), Browser.Ui {
      */
     private fun announceHost(state: State) {
         val host = Uri.parse(state.url).host.orEmpty()
-        if (host == chipHost) return
+        // Before that, nothing counts as shown.
+        if (!content.isAttachedToWindow || host == chipHost) return
         chipHost = host
         val visible = bars.any { b -> b.isShown && b.bar.items.any { it.name == Elements.URL } }
         main.removeCallbacksAndMessages(chip)

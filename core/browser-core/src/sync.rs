@@ -25,6 +25,10 @@ const REFRESH_MS: u64 = 30 * DAY_MS;
 /// [`records::TOMBSTONE_LIFETIME_MS`], or deleted records could come back.
 const ABANDONED_MS: u64 = 365 * DAY_MS;
 
+/// Tags of many servers consist of size and modification time in seconds, and files are padded to
+/// few different sizes. Two versions within a second could look the same.
+const PAUSE_MS: u64 = 3000;
+
 /// Collections with this prefix never leave the device.
 pub const LOCAL_PREFIX: &str = "local/";
 
@@ -191,6 +195,12 @@ impl Sync {
         }
         let text = snapshot(store, now_ms, keep);
         Some((name, vault.seal(device, self.counter + 1, &text)))
+    }
+
+    /// How long to wait before writing the next version of our file.
+    pub fn pause_ms(&self, now_ms: u64) -> u64 {
+        // If the clock was turned back, nobody knows, but nobody waits for hours either.
+        now_ms.checked_sub(self.uploaded_ms).map_or(PAUSE_MS, |passed| PAUSE_MS.saturating_sub(passed))
     }
 
     /// To be called when the file from [`Self::outgoing`] was written, provided that the store did
@@ -384,6 +394,14 @@ mod tests {
         assert_eq!(a.run(&mut server, T), [SyncError::Format(FormatError::TooNew(2))]);
         assert!(a.sync.is_read_only());
         assert!(!server.files.contains_key(&vault::file_name(&a.id)));
+    }
+
+    #[test]
+    fn versions_are_seconds_apart() {
+        let mut sync = Sync::new();
+        assert_eq!(sync.pause_ms(T), 0);
+        sync.uploaded(T, false);
+        assert_eq!((sync.pause_ms(T), sync.pause_ms(T + 1000), sync.pause_ms(T + 5000), sync.pause_ms(T - 1)), (3000, 2000, 0, 3000));
     }
 
     #[test]

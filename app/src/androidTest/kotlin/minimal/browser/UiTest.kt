@@ -5,16 +5,23 @@ import android.app.Instrumentation
 import android.app.UiAutomation
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK
 import android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import minimal.browser.ui.MainActivity
 import minimal.browser.ui.SettingsScreen
 import minimal.browser.web.Notice
@@ -27,9 +34,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** Uses the app like a person: looks for texts on the screen and taps on them. */
 @RunWith(AndroidJUnit4::class)
@@ -37,21 +41,21 @@ class UiTest {
     private val instrumentation: Instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation: UiAutomation = instrumentation.uiAutomation
     private val app = instrumentation.targetContext.applicationContext as App
-    private val server = TestServer()
+    private val server = LocalServer()
     private val core get() = app.core
     private val browser get() = onMain { app.browser }
 
-    private val pages = HashMap<String, TestServer.Response>()
+    private val pages = HashMap<String, LocalServer.Response>()
 
     init {
-        server.handler = { r -> pages[r.file] ?: if (r.file == "/favicon.ico") null else TestServer.Response(page(r.path)) }
+        server.handler = { r -> pages[r.file] ?: if (r.file == "/favicon.ico") null else LocalServer.Response(page(r.path)) }
     }
 
     private fun page(title: String, body: String = "") = """<!DOCTYPE html><html><head><title>$title</title>
         <meta name="viewport" content="width=device-width"><style>:root{color-scheme:light dark}body{font:16px sans-serif}</style></head>
         <body><h1>$title</h1><p id="js">no scripts</p><script>document.getElementById('js').textContent='scripts work'</script>$body</body></html>"""
 
-    private fun put(path: String, body: String) { pages[path] = TestServer.Response(page(path, body)) }
+    private fun put(path: String, body: String) { pages[path] = LocalServer.Response(page(path, body)) }
 
     @After fun end() {
         onMain {
@@ -59,7 +63,7 @@ class UiTest {
             (app.browser.ui as? MainActivity)?.finish()
         }
         core.setRulesText("")
-        for (name in core.get("setting").keys) core.set("setting", name, null)
+        for (collection in listOf("setting", "device")) for (name in core.get(collection).keys) core.set(collection, name, null)
         Thread.sleep(700)
         server.close()
     }
@@ -92,15 +96,35 @@ class UiTest {
         }
     }
 
-    private fun see(text: String) = wait(text) { nodes().firstOrNull { it.says(text) } }
+    /** If there are several, the one that says nothing else. */
+    private fun find(text: String): AccessibilityNodeInfo? {
+        val all = nodes().filter { it.says(text) }.toList()
+        return all.firstOrNull { (it.text ?: it.contentDescription).toString() == text } ?: all.firstOrNull()
+    }
+
+    private fun see(text: String) = wait(text) { find(text) }
     private fun gone(text: String) = wait("no $text") { true.takeIf { nodes().none { it.says(text) } } }
 
     private fun act(text: String, action: Int) = wait("$text to touch") {
-        generateSequence(nodes().firstOrNull { it.says(text) && it.isEnabled }) { it.parent }.firstOrNull { node -> node.actionList.any { it.id == action } }?.performAction(action)?.takeIf { it }
+        generateSequence(find(text)?.takeIf { it.isEnabled }) { it.parent }.firstOrNull { node -> node.actionList.any { it.id == action } }?.performAction(action)?.takeIf { it }
     }
 
     private fun tap(text: String) = act(text, ACTION_CLICK)
     private fun press(text: String) = act(text, ACTION_LONG_CLICK)
+
+    /** With a finger, for things in pages. */
+    private fun touch(text: String, milliseconds: Long = 60) {
+        val at = Rect().also { see(text).getBoundsInScreen(it) }
+        val start = SystemClock.uptimeMillis()
+        fun send(action: Int) {
+            val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, at.exactCenterX(), at.exactCenterY(), 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            assertTrue(automation.injectInputEvent(event, true))
+        }
+        send(MotionEvent.ACTION_DOWN)
+        Thread.sleep(milliseconds)
+        send(MotionEvent.ACTION_UP)
+    }
 
     private fun write(text: String) = wait("a field for text") {
         nodes().firstOrNull { it.isEditable }?.performAction(ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })?.takeIf { it }
@@ -197,7 +221,7 @@ class UiTest {
     @Test fun tabs() {
         put("/one", "<a href='/two'>link</a>")
         visit("/one")
-        press("link")
+        touch("link", 1200)
         screenshot("link-menu")
         tap("Open in background")
         see("Tab 1 of 2")
@@ -251,7 +275,7 @@ class UiTest {
     @Test fun dialogsOfPages() {
         put("/confirm", "<button onclick=\"document.title=confirm('Really?')?'yes':'no'\">ask</button>")
         visit("/confirm")
-        tap("ask")
+        touch("ask")
         see("Really?")
         screenshot("page-dialog")
         wait("OK") { nodes().firstOrNull { it.text?.toString()?.equals("ok", true) == true && it.isClickable }?.performAction(ACTION_CLICK)?.takeIf { it } }
@@ -259,9 +283,10 @@ class UiTest {
     }
 
     @Test fun choicesInForms() {
-        put("/form", "<select aria-label='choice' onchange='document.title=this.value'><option>first<option>second</select>")
+        put("/form", "<select onchange='document.title=this.value'><option>first<option>second</select>")
         visit("/form")
-        wait("select") { nodes().firstOrNull { it.className?.contains("Spinner") == true }?.performAction(ACTION_CLICK)?.takeIf { it } }
+        touch("first")
+        screenshot("choice")
         tap("second")
         awaitPage("second")
     }
@@ -297,13 +322,13 @@ class UiTest {
 
     @Test fun downloads() {
         val name = "test-${System.nanoTime()}"
-        pages["/file"] = TestServer.Response("content".toByteArray(), "application/octet-stream", headers = listOf("Content-Disposition" to "attachment; filename=\"$name-a.bin\""))
+        pages["/file"] = LocalServer.Response("content".toByteArray(), "application/octet-stream", headers = listOf("Content-Disposition" to "attachment; filename=\"$name-a.bin\""))
         put("/files", """<a href="/file">file</a> <a download="$name-b.txt" href="data:text/plain;base64,ZGF0YQ==">data</a>
             <a id="blob" download="$name-c.txt">blob</a><script>document.getElementById('blob').href=URL.createObjectURL(new Blob(['x'.repeat(3000000)],{type:'text/plain'}))</script>""")
         start(Intent(Intent.ACTION_VIEW, Uri.parse("http://localhost:${server.port}/files")))
         awaitPage("/files")
         for ((link, end, size) in listOf(Triple("file", "a.bin", 7), Triple("data", "b.txt", 4), Triple("blob", "c.txt", 3_000_000))) {
-            tap(link)
+            touch(link)
             see("Save file?")
             if (link == "file") screenshot("download")
             write("$name-$end")
@@ -318,18 +343,18 @@ class UiTest {
     @Test fun permissions() {
         put("/camera", "<button onclick=\"navigator.mediaDevices.getUserMedia({audio:true}).then(()=>document.title='granted',e=>document.title=e.name)\">start</button>")
         visit("/camera")
-        tap("start")
+        touch("start")
         see("Microphone")
         screenshot("permission")
         tap("Block")
         awaitPage("NotAllowedError")
         assertEquals("microphone: a.localhost block", core.rulesText().trim())
         // Not asked again.
-        tap("start")
+        touch("start")
         Thread.sleep(500)
         assertTrue(nodes().none { it.says("Once") })
         core.setRulesText("")
-        tap("start")
+        touch("start")
         tap("Once")
         wait("answer") { onMain { app.browser.current?.title }?.takeIf { it != "NotAllowedError" } }.let { report("microphone", it) }
     }
@@ -374,6 +399,94 @@ class UiTest {
         screenshot("storage")
         tap("Back")
         see("Websites")
+    }
+
+    /** A minimal WebDAV server with a single directory. */
+    private fun webdav(files: java.util.TreeMap<String, ByteArray>) {
+        var exists = false
+        var version = 0
+        val tags = HashMap<String, Int>()
+        server.handler = handler@{ r ->
+            fun status(text: String) = LocalServer.Response(ByteArray(0), status = text)
+            val name = r.file.substringAfterLast('/')
+            if (r.headers["authorization"] != "Basic dXNlcjpzZWNyZXQ=") return@handler status("401 Unauthorized")
+            synchronized(files) {
+                when (r.method) {
+                    "MKCOL" -> { exists = true; status("201 Created") }
+                    "PUT" -> if (r.headers["if-none-match"] == "*" && name in files) status("412 Precondition Failed") else { files[name] = r.content; tags[name] = ++version; status("201 Created") }
+                    "GET" -> files[name]?.let { LocalServer.Response(it, "application/octet-stream") }
+                    "PROPFIND" -> if (!exists) status("404 Not Found") else LocalServer.Response(
+                        files.keys.joinToString("", "<d:multistatus xmlns:d='DAV:'>", "</d:multistatus>") {
+                            "<d:response><d:href>/dav/$it</d:href><d:propstat><d:prop><d:getetag>\"${tags[it]}\"</d:getetag></d:prop></d:propstat></d:response>"
+                        }.toByteArray(), "application/xml", "207 Multi-Status",
+                    )
+                    else -> status("405 Method Not Allowed")
+                }
+            }
+        }
+    }
+
+    private fun writeInto(hint: String, text: String) = wait("field $hint") {
+        nodes().firstOrNull { it.isEditable && it.hintText?.toString() == hint }
+            ?.performAction(ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })?.takeIf { it }
+    }
+
+    @Test fun synchronisation() {
+        val files = java.util.TreeMap<String, ByteArray>()
+        webdav(files)
+        val activity = start()
+        core.set("switch", "zoom: x.example", "120")
+        onMain { activity.open(minimal.browser.ui.SyncScreen(activity)) }
+        tap("Set up")
+        writeInto("Address", "http://localhost:${server.port}/dav/")
+        writeInto("User name", "user")
+        writeInto("Password", "secret")
+        screenshot("sync-account")
+        tap("Next")
+        see("New encrypted storage")
+        writeInto("Password for encryption", "correct horse")
+        writeInto("Once more", "correct horse")
+        tap("Next")
+        see("Devices")
+        wait("end of synchronisation", 60) { true.takeIf { onMain { app.sync.lastSuccess > 0 && !app.sync.running } } }
+        assertNull(onMain { app.sync.lastError })
+        screenshot("sync")
+        assertEquals(setOf("dev-${core.device}.bin", "vault.json"), synchronized(files) { files.keys.toSet() })
+        // Nothing can be read there.
+        assertTrue(synchronized(files) { files.values.none { "x.example" in String(it) } })
+
+        // Another device with the password gets the settings.
+        val other = minimal.browser.core.Core(Bench.freshDirectory(), emptyList(), minimal.browser.core.HttpClient())
+        val account = minimal.browser.core.Account("http://localhost:${server.port}/dav/", "user", "secret")
+        val key = other.syncJoin(account, "correct horse")
+        assertEquals("[]", other.sync(account, key).getJSONArray("errors").toString())
+        assertEquals("zoom: x.example 120", other.rulesText().trim())
+        assertEquals(1, other.get("device").size)
+        tap("Turn off")
+        wait("question") { nodes().filter { it.says("Turn off") && it.className == "android.widget.Button" }.firstOrNull()?.performAction(ACTION_CLICK)?.takeIf { it } }
+        see("Set up")
+        assertNull(onMain { app.sync.account })
+    }
+
+    @Test fun selfTest() {
+        val activity = start()
+        onMain { activity.open(minimal.browser.ui.DiagnosticsScreen(activity)) }
+        // The text appears twice: as a heading and as something to tap on.
+        tap("Self-test")
+        val results = wait("end of the test", 120) { SelfTest(app).run() }
+        for (r in results) report("self-test", "${app.getString(r.label)}: ${if (r.passed) "works" else "does not work"}")
+        screenshot("about")
+        if (minimal.browser.ui.DiagnosticsScreen.isComplete) assertEquals(emptyList<String>(), results.filter { !it.passed }.map { app.getString(it.label) })
+    }
+
+    /** A test that cannot fail would be of no use. */
+    @Test fun selfTestNotices() {
+        start()
+        val results = SelfTest(app, "cookies: * allow\nstorage: * allow\n3p-cookies: * allow", "").run()
+        onMain { app.browser.data.deleteAll(minimal.browser.web.DEFAULT_PROFILE) }
+        // Private tabs are separate, whatever the rules say.
+        val expected = setOf(R.string.test_pages) + if (minimal.browser.web.supports(androidx.webkit.WebViewFeature.MULTI_PROFILE)) setOf(R.string.test_private) else emptySet()
+        assertEquals(expected.map { app.getString(it) }, results.filter { it.passed }.map { app.getString(it.label) })
     }
 
     /** With the real lists from the internet. */

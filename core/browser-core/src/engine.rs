@@ -28,7 +28,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const DEFAULT_EXPIRY_HOURS: u32 = 5 * 24;
@@ -698,9 +698,11 @@ impl Engine {
             // device use the same time stamps again for something else.
             self.unsaved.store(true, Ordering::Release);
             let _ = self.save();
+            let pause = lock(&self.sync).pause_ms(now);
+            std::thread::sleep(Duration::from_millis(pause));
             dav.put(&name, &content)?;
             let mut sync = lock(&self.sync);
-            sync.uploaded(now, self.store().save() != before);
+            sync.uploaded(now_ms(), self.store().save() != before);
             report.uploaded = true;
         }
         let obsolete = lock(&self.sync).obsolete(&files, now);

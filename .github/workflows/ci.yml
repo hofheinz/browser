@@ -69,6 +69,13 @@ jobs:
             core/target
           key: rust-android-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
       - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - if: matrix.name == 'android-37'
+        run: |
+          pip install --only-binary=:all: wsgidav==4.4.1 cheroot==11.1.2
+          mkdir "$RUNNER_TEMP/dav"
+          wsgidav --config tools/tests/webdav.yaml --root "$RUNNER_TEMP/dav" >"$RUNNER_TEMP/dav.log" 2>&1 &
+          timeout 30 sh -c 'until curl -s -o /dev/null http://localhost:8099/; do sleep 1; done'
+          ./gradlew --console=plain -Pabis=x86_64 -Pwebdav=http://localhost:8099/ :app:testDebugUnitTest
       - run: .github/scripts/emulator.sh "${{ matrix.image }}" "results/${{ matrix.name }}"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

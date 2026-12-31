@@ -74,6 +74,8 @@ android {
         includeInBundle = false
     }
 
+    buildFeatures.buildConfig = true
+
     testOptions.unitTests.isIncludeAndroidResources = true
 
     lint {
@@ -107,8 +109,12 @@ val buildHostCore = tasks.register<Exec>("buildHostCore") {
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildHostCore)
+    // Robolectric loads classes several times, but Java loads a library only once.
+    setForkEvery(1)
     systemProperty("java.library.path", rootProject.file("core/target/release").path)
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
+    // Address of a server for tests of synchronisation, see SyncTest.
+    systemProperty("webdav", providers.gradleProperty("webdav").getOrElse(""))
     // Robolectric reaches into the JDK.
     jvmArgs("--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.util=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
 }

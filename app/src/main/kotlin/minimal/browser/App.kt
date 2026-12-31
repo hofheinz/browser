@@ -2,16 +2,17 @@ package minimal.browser
 
 import android.app.Application
 import android.app.UiModeManager
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.Executors
 import minimal.browser.core.Core
 import minimal.browser.core.Http
 import minimal.browser.core.HttpClient
 import minimal.browser.core.Secrets
 import minimal.browser.web.Browser
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 /** What exists once, independently of whether anything is shown. */
 open class App : Application() {
@@ -46,6 +47,8 @@ open class App : Application() {
     fun begin() {
         Background.schedule(this)
         if (core.isMissingLists()) updateLists(false)
+        // Not while the first page is loading.
+        main.postDelayed({ SelfTest.runIfDue(this) }, 10_000)
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -91,6 +94,11 @@ open class App : Application() {
                 else -> UiModeManager.MODE_NIGHT_AUTO
             }
         )
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (lazyBrowser.isInitialized()) browser.configurationChanged(newConfig)
     }
 
     override fun onTrimMemory(level: Int) {

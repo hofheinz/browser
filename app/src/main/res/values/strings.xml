@@ -212,6 +212,11 @@
     <string name="rules">Rules</string>
     <string name="rules_summary">All settings of sites as text</string>
     <string name="rules_help">One rule per line, as in uBlock Origin: “source destination type action”, or “switch: host value”.</string>
+    <string name="rules_not_enforced">WebView offers no way to follow these, so they have no effect here: %1$s</string>
+    <string name="webview_outdated">WebView has not been updated for a long time</string>
+    <string name="webview_outdated_note">Version %1$s is from %2$s or before. Pages could use known security holes. Please update Android System WebView.</string>
+    <string name="webview_older">WebView is older than before</string>
+    <string name="webview_older_note">Version %1$s is installed, but it was %2$s before. Pages could use security holes that had already been closed.</string>
     <string name="temporary">Temporary settings</string>
 
     <!-- Cookies and storage -->
@@ -352,6 +357,25 @@
 
     <!-- About -->
     <string name="installed_on">installed on %1$s</string>
+    <string name="test_failed">WebView does not do what it should</string>
+    <string name="test_failed_note">These protections do not work with the installed version: %1$s</string>
+    <string name="self_test">Self-test</string>
+    <string name="self_test_note">Checks with real pages, which come from this device, whether all protections work. This also happens by itself after each update of WebView.</string>
+    <string name="self_test_running">Testing …</string>
+    <string name="self_test_impossible">The test could not be run.</string>
+    <string name="passed">works</string>
+    <string name="failed">does not work</string>
+    <string name="test_pages">Showing pages and running scripts</string>
+    <string name="test_scripts">Blocking JavaScript</string>
+    <string name="test_inline">Blocking inline scripts</string>
+    <string name="test_external">Blocking external scripts</string>
+    <string name="test_requests">Blocking requests by filter</string>
+    <string name="test_hiding">Hiding elements by filter</string>
+    <string name="test_cookies">Blocking cookies</string>
+    <string name="test_third_party">Blocking cookies and storage of others</string>
+    <string name="test_storage">Blocking web storage</string>
+    <string name="test_deletion">Deleting data with the last tab</string>
+    <string name="test_private">Separating private tabs</string>
     <string name="webview_features">What WebView must be able to do</string>
     <string name="available">available</string>
     <string name="missing_feature">missing</string>

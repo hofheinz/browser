@@ -11,11 +11,13 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 /**
- * A small HTTP server for tests. Chromium resolves every host below `localhost` to the device
- * itself, so `http://a.localhost:port` and `http://b.localhost:port` are different sites.
+ * A small HTTP server for tests, also for those that the app does itself. Only the device can reach
+ * it. Chromium resolves every host below `localhost` to the device, so `http://a.localhost:port`
+ * and `http://b.localhost:port` are different sites.
  */
-class TestServer : AutoCloseable {
-    class Request(val method: String, val host: String, val path: String, val headers: Map<String, String>, val body: String) {
+class LocalServer : AutoCloseable {
+    class Request(val method: String, val host: String, val path: String, val headers: Map<String, String>, val content: ByteArray) {
+        val body get() = String(content)
         val file get() = path.substringBefore('?')
         override fun toString() = "$method $host$path"
     }
@@ -65,7 +67,7 @@ class TestServer : AutoCloseable {
         val headers = generateSequence { input.line()?.takeIf { it.isNotEmpty() } }
             .associate { it.substringBefore(':').lowercase() to it.substringAfter(':').trim() }
         val length = headers["content-length"]?.toIntOrNull() ?: 0
-        val body = String(input.readNBytes(length))
+        val body = input.readNBytes(length)
         val request = Request(method, headers["host"].orEmpty().substringBefore(".localhost"), path, headers, body)
         requests += request
         val response = handler(request) ?: Response(ByteArray(0), status = "404 Not Found")

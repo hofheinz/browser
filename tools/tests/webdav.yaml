@@ -1,0 +1,12 @@
+# Settings of WsgiDAV for app/src/test/kotlin/minimal/browser/SyncTest.kt:
+#     wsgidav --config tools/tests/webdav.yaml --root <empty directory>
+host: localhost
+port: 8099
+http_authenticator:
+  domain_controller: null
+simple_dc:
+  user_mapping:
+    "*":
+      user:
+        password: secret
+verbose: 2

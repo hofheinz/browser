@@ -3,6 +3,7 @@ package minimal.browser.web
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.MutableContextWrapper
+import android.content.res.Configuration
 import android.content.res.Resources
 import android.net.Uri
 import android.os.Handler
@@ -29,14 +30,31 @@ class Download(val tab: Tab, val url: String, val disposition: String?, val type
  * The context of a WebView. Activities come and go, but WebView asks for the theme again and again
  * to find out whether pages should be dark, so this must come from the application.
  */
-class PageContext(base: Context, private val application: Context, style: Int) : ContextWrapper(base) {
-    private val theme = application.resources.newTheme().apply { applyStyle(style, true) }
-    override fun getTheme(): Resources.Theme = theme
+class PageContext(base: Context, private val application: Context, private val style: Int) : ContextWrapper(base) {
+    private var theme: Resources.Theme? = null
+    private var mode = 0
+
+    /** A theme does not follow changes between day and night. */
+    override fun getTheme(): Resources.Theme {
+        val now = application.resources.configuration.uiMode
+        theme?.let { if (mode == now) return it }
+        mode = now
+        return application.resources.newTheme().also {
+            it.applyStyle(style, true)
+            theme = it
+        }
+    }
+
     override fun getResources(): Resources = application.resources
 }
 
-/** All tabs. Only for use on the main thread, unless noted otherwise. */
-class Browser(val context: Context, val core: Core, directory: File) {
+/**
+ * All tabs. Only for use on the main thread, unless noted otherwise.
+ *
+ * Profiles exist once in the app, with a single handler for service workers each. So a second
+ * browser has to use those of the first, or it would take the service workers away from it.
+ */
+class Browser(val context: Context, val core: Core, directory: File, shared: Profiles? = null) {
     /** What only an activity can do. */
     interface Ui {
         /** Something about the tabs has changed. */
@@ -65,7 +83,7 @@ class Browser(val context: Context, val core: Core, directory: File) {
     var viewport = Size(1080, 1920)
 
     private val main = Handler(Looper.getMainLooper())
-    val profiles = Profiles(::interceptServiceWorker).apply { removeLeftovers() }
+    val profiles = shared ?: Profiles(::interceptServiceWorker).apply { removeLeftovers() }
     val data = SiteData(File(directory, "sites.json"), core, profiles)
     private val file = AtomicFile(File(directory, "tabs.json"))
 
@@ -198,6 +216,9 @@ class Browser(val context: Context, val core: Core, directory: File) {
     }
 
     // Life.
+
+    /** For all tabs, because WebViews without a window, or that get a new one, do not notice that it is night now. */
+    fun configurationChanged(configuration: Configuration) = list.forEach { it.configurationChanged(configuration) }
 
     fun freezeOthers() = list.forEach { if (it !== current) it.freeze() }
 

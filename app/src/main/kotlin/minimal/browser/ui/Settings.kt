@@ -1,17 +1,12 @@
 package minimal.browser.ui
 
 import android.app.Activity.RESULT_OK
-import android.os.Build
 import android.text.InputType
-import android.webkit.WebView
 import android.widget.LinearLayout
-import androidx.webkit.WebViewFeature
 import minimal.browser.R
 import minimal.browser.core.Account
 import minimal.browser.core.CoreException
-import minimal.browser.web.supports
 import org.json.JSONObject
-import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -301,40 +296,5 @@ class SyncScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
         activity.askText(text(R.string.sync_change_password), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD, R.string.sync_password) { password ->
             work({ core.syncChangePassword(account, key, password) }, { activity.message(text(R.string.saved)) }, ::changePassword)
         }
-    }
-}
-
-/** What the installed WebView can and cannot do. */
-class DiagnosticsScreen(activity: MainActivity) : ListScreen(activity, activity.getString(R.string.diagnostics)) {
-    override fun signature() = 0
-
-    override fun LinearLayout.fill() {
-        val info = WebView.getCurrentWebViewPackage()
-        val app = context.packageManager.getPackageInfo(context.packageName, 0)
-        row(text(R.string.app_name), "${app.versionName} (${app.longVersionCode})")
-        row("Android", "${Build.VERSION.RELEASE}, ${Build.VERSION.SECURITY_PATCH}")
-        val installed = info?.lastUpdateTime?.let { DateFormat.getDateInstance().format(Date(it)) }
-        row("WebView", "${info?.packageName} ${info?.versionName}" + if (installed != null) "\n" + text(R.string.installed_on, installed) else "")
-        heading(R.string.webview_features)
-        for ((feature, label) in REQUIRED) {
-            val ok = supports(feature)
-            row(text(label), text(if (ok) R.string.available else R.string.missing_feature), context.tinted(if (ok) R.drawable.ic_check else R.drawable.ic_warning, if (ok) android.R.attr.textColorPrimary else android.R.attr.colorError))
-        }
-        heading(R.string.licenses)
-        note(text(R.string.licenses_text))
-    }
-
-    companion object {
-        /** What the browser needs from WebView to keep all promises. */
-        val REQUIRED = listOf(
-            WebViewFeature.DOCUMENT_START_SCRIPT to R.string.needs_scripts,
-            WebViewFeature.MULTI_PROFILE to R.string.needs_profiles,
-            WebViewFeature.DELETE_BROWSING_DATA to R.string.needs_deletion,
-            WebViewFeature.GET_COOKIE_INFO to R.string.needs_cookies,
-            WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST to R.string.needs_workers,
-            WebViewFeature.CUSTOM_REQUEST_HEADERS to R.string.needs_headers,
-            WebViewFeature.ALGORITHMIC_DARKENING to R.string.needs_darkening,
-        )
-        val isComplete get() = REQUIRED.all { supports(it.first) }
     }
 }

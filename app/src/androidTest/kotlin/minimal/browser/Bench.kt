@@ -21,7 +21,7 @@ import java.util.concurrent.TimeUnit
 /** The browser without its user interface, with a server to visit. */
 class Bench(rules: String = "", filters: String = "", private val directory: File = freshDirectory()) : AutoCloseable {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
-    val server = TestServer()
+    val server = LocalServer()
     val events = CopyOnWriteArrayList<String>()
     var grant: (List<String>) -> List<String> = { emptyList() }
 
@@ -61,15 +61,15 @@ class Bench(rules: String = "", filters: String = "", private val directory: Fil
     }
 
     fun page(vararg pages: Pair<String, String>) = respond(*pages.map { (path, body) ->
-        path to TestServer.Response(body, if (path.endsWith(".js")) "text/javascript" else "text/html; charset=utf-8")
+        path to LocalServer.Response(body, if (path.endsWith(".js")) "text/javascript" else "text/html; charset=utf-8")
     }.toTypedArray())
 
-    private val responses = java.util.concurrent.ConcurrentHashMap<String, TestServer.Response>()
+    private val responses = java.util.concurrent.ConcurrentHashMap<String, LocalServer.Response>()
 
     /** By path, or host and path. */
-    fun respond(vararg new: Pair<String, TestServer.Response>) {
+    fun respond(vararg new: Pair<String, LocalServer.Response>) {
         responses += new
-        server.handler = { r -> responses[r.host + r.file] ?: responses[r.file] ?: if (r.file == "/favicon.ico") null else TestServer.Response("<title>${r.path}</title>") }
+        server.handler = { r -> responses[r.host + r.file] ?: responses[r.file] ?: if (r.file == "/favicon.ico") null else LocalServer.Response("<title>${r.path}</title>") }
     }
 
     init {
@@ -79,7 +79,7 @@ class Bench(rules: String = "", filters: String = "", private val directory: Fil
     fun url(host: String, path: String) = server.url(host, path)
 
     fun redirect(to: String, status: String = "302 Found", vararg headers: Pair<String, String>) =
-        TestServer.Response(ByteArray(0), status = status, headers = headers.toList() + ("Location" to to))
+        LocalServer.Response(ByteArray(0), status = status, headers = headers.toList() + ("Location" to to))
 
     fun open(url: String, private: Boolean = false): Tab {
         val tab = onMain { browser.open(url, private) }

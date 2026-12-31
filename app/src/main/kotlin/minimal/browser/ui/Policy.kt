@@ -97,6 +97,9 @@ class Policy(val name: String, val label: Int, val icon: Int, val mark: String?,
             listOf(Value("ask", R.string.ask, Look.NORMAL), Value("allow", R.string.allowed, Look.MORE), Value("block", R.string.blocked, Look.OFF)),
         )
 
+        /** Switches that are kept, but WebView offers no way to follow them. */
+        val NOT_ENFORCED = listOf("no-large-media", "no-csp-reports")
+
         val ALL: List<Policy> = listOf(
             switch("js", R.string.javascript, R.drawable.ic_js, "no-scripting", "false", "true"),
             type("inline-js", R.string.inline_scripts, R.drawable.ic_inline, "inline-script"),

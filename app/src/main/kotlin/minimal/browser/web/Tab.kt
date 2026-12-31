@@ -1,10 +1,11 @@
 package minimal.browser.web
 
+import android.content.res.Configuration
 import android.net.Uri
+import java.util.concurrent.ConcurrentHashMap
 import minimal.browser.core.Lifetime
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 class HistoryEntry(val url: String, val title: String)
 
@@ -446,6 +447,9 @@ class Tab(val browser: Browser, val privateId: String?, val opener: Tab? = null)
         if (current == null && pending == null && position >= 0 && message == null) travelTo(flatPosition())
         current?.view?.onResume()
     }
+
+    fun configurationChanged(configuration: Configuration) =
+        (items + pending).forEach { (it as? Segment)?.view?.dispatchConfigurationChanged(configuration) }
 
     fun hide() {
         visible = false

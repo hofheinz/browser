@@ -119,7 +119,7 @@ class Enforcement {
     @Test fun cookiesBlocked() = with(bench("cookies: none.localhost block")) {
         needProfiles()
         val cookie = "Set-Cookie" to "id=1; Max-Age=1000"
-        respond("/c" to TestServer.Response("<script>document.cookie='js=1'</script>", headers = arrayOf(cookie)))
+        respond("/c" to LocalServer.Response("<script>document.cookie='js=1'</script>", headers = arrayOf(cookie)))
         val none = url("none", "/c")
         val some = url("some", "/c")
         val tab = open(some)
@@ -159,7 +159,7 @@ class Enforcement {
 
     @Test fun thirdPartyCookies() = with(bench("3p-cookies: open.localhost allow")) {
         val store = "<script>let r;try{localStorage.x=1;r='stored'}catch(e){r=e.name}document.title=r;parent.postMessage(r,'*')</script>"
-        respond("/frame" to TestServer.Response(store, headers = arrayOf("Set-Cookie" to "third=1")))
+        respond("/frame" to LocalServer.Response(store, headers = arrayOf("Set-Cookie" to "third=1")))
         page("/p" to "<script>onmessage=e=>document.title=e.data</script><iframe src='${url("tracker", "/frame")}'></iframe>")
         val tab = open(url("shut", "/p"))
         awaitTitle(tab, "SecurityError")
@@ -394,7 +394,7 @@ class Enforcement {
     }
 
     @Test fun downloads() = with(bench("no-scripting: files.localhost true")) {
-        respond("/f" to TestServer.Response("data", "application/octet-stream", "Content-Disposition" to "attachment; filename=f.bin"))
+        respond("/f" to LocalServer.Response("data", "application/octet-stream", "Content-Disposition" to "attachment; filename=f.bin"))
         val tab = open(url("a", "/x"))
         // From a site with other settings, whose WebView is then superfluous.
         eval(tab, "location.href='${url("files", "/f")}'")
@@ -415,7 +415,7 @@ class Enforcement {
     }
 
     @Test fun credentials() = with(bench()) {
-        respond("/a" to TestServer.Response(ByteArray(0), status = "401 Unauthorized", headers = listOf("WWW-Authenticate" to "Basic realm=\"r\"")))
+        respond("/a" to LocalServer.Response(ByteArray(0), status = "401 Unauthorized", headers = listOf("WWW-Authenticate" to "Basic realm=\"r\"")))
         onMain { browser.open(url("a", "/a")) }
         until("question") { "credentials r" in events }
         until("answer") { server.hits("/a").any { it.headers["authorization"] == "Basic dXNlcjpzZWNyZXQ=" } }

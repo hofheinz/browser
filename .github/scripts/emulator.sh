@@ -28,6 +28,9 @@ for s in window_animation_scale transition_animation_scale animator_duration_sca
   "$adb" shell settings put global "$s" 0
 done
 
+# Images for automated tests do not draw anything otherwise.
+"$adb" shell setprop debug.hwui.drawing_enabled 1
+
 "$adb" logcat -G 16M
 "$adb" logcat -c
 status=0

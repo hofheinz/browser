@@ -35,14 +35,14 @@ import java.util.concurrent.TimeUnit
 @FixMethodOrder(MethodSorters.NAME_ASCENDING)
 @RunWith(AndroidJUnit4::class)
 class WebViewAssumptions {
-    private val server = TestServer()
+    private val server = LocalServer()
     private val any = setOf("*")
 
     @Before fun up() {
         server.handler = { r ->
             when {
-                r.file == "/blank" -> TestServer.Response("<!doctype html><title>blank</title><body>blank")
-                r.file == "/set.js" -> TestServer.Response("window.${r.path.substringAfter('?')}=1", "text/javascript")
+                r.file == "/blank" -> LocalServer.Response("<!doctype html><title>blank</title><body>blank")
+                r.file == "/set.js" -> LocalServer.Response("window.${r.path.substringAfter('?')}=1", "text/javascript")
                 else -> null
             }
         }
@@ -60,7 +60,7 @@ class WebViewAssumptions {
                     r.file.endsWith(".css") -> "text/css"
                     else -> "text/html; charset=utf-8"
                 }
-                TestServer.Response(it, type)
+                LocalServer.Response(it, type)
             } ?: fallback(r)
         }
     }
@@ -181,7 +181,7 @@ class WebViewAssumptions {
         page("/early" to "<!doctype html><html><head><script>window.saw=!!window.early</script></head><body><script>window.sawBody=!!window.early</script>",
             "/start" to "<a id=same href='/early?same'>x</a><a id=cross href='http://b.localhost:${server.port}/early?cross'>x</a><a id=redirect href='/hop'>x</a><form id=post method=post action='http://b.localhost:${server.port}/early?post'></form>")
         val fallback = server.handler
-        server.handler = { r -> if (r.file == "/hop") TestServer.Response(status = "302 Found", headers = listOf("Location" to "http://b.localhost:${server.port}/early?redirect")) else fallback(r) }
+        server.handler = { r -> if (r.file == "/hop") LocalServer.Response(status = "302 Found", headers = listOf("Location" to "http://b.localhost:${server.port}/early?redirect")) else fallback(r) }
         fun Rig.register() = onMain { WebViewCompat.addDocumentStartJavaScript(view, "window.early=1", any) }
         fun Rig.result() = "head ${eval("window.saw")} body ${eval("window.sawBody")}"
         for (target in listOf("same", "cross", "redirect", "post")) for (moment in listOf("override", "intercept")) Rig().use { rig ->
@@ -256,7 +256,7 @@ class WebViewAssumptions {
         page("/js" to "<script>document.cookie='js=1';localStorage.ls=1</script>")
         val fallback = server.handler
         server.handler = { r ->
-            if (r.file == "/cookie") TestServer.Response("<script>document.cookie='js=1'</script>", "text/html", "Set-Cookie" to "http=1; Max-Age=1000") else fallback(r)
+            if (r.file == "/cookie") LocalServer.Response("<script>document.cookie='js=1'</script>", "text/html", "Set-Cookie" to "http=1; Max-Age=1000") else fallback(r)
         }
         onMain { ProfileStore.getInstance().getOrCreateProfile("nocookies").cookieManager.setAcceptCookie(false) }
         val url = server.url("prof", "/cookie")
@@ -293,8 +293,8 @@ class WebViewAssumptions {
         val fallback = server.handler
         server.handler = { r ->
             when (r.file) {
-                "/top" -> TestServer.Response("<iframe src='$b/third'></iframe><img src='$b/pixel'>")
-                "/third", "/pixel" -> TestServer.Response("<script>document.cookie='tpjs=1; SameSite=None; Secure'; try{localStorage.tp=(+localStorage.tp||0)+1}catch(e){}</script>", "text/html", "Set-Cookie" to "tp=1; Path=/; SameSite=None; Secure", "Set-Cookie" to "chips=1; Path=/; SameSite=None; Secure; Partitioned")
+                "/top" -> LocalServer.Response("<iframe src='$b/third'></iframe><img src='$b/pixel'>")
+                "/third", "/pixel" -> LocalServer.Response("<script>document.cookie='tpjs=1; SameSite=None; Secure'; try{localStorage.tp=(+localStorage.tp||0)+1}catch(e){}</script>", "text/html", "Set-Cookie" to "tp=1; Path=/; SameSite=None; Secure", "Set-Cookie" to "chips=1; Path=/; SameSite=None; Secure; Partitioned")
                 else -> fallback(r)
             }
         }
@@ -384,13 +384,13 @@ class WebViewAssumptions {
         val b = "http://b.localhost:${server.port}"
         val fallback = server.handler
         server.handler = { r ->
-            fun to(url: String, status: String = "302 Found") = TestServer.Response(status = status, headers = listOf("Location" to url))
+            fun to(url: String, status: String = "302 Found") = LocalServer.Response(status = status, headers = listOf("Location" to url))
             when (r.file) {
-                "/page" -> TestServer.Response("<script src='/hop'></script><form id=f method=post action='$b/posted'><input name=q value=1></form>")
+                "/page" -> LocalServer.Response("<script src='/hop'></script><form id=f method=post action='$b/posted'><input name=q value=1></form>")
                 "/hop" -> to("$b/set.js?redirected")
                 "/nav" -> to("$b/blank?nav")
-                "/posted" -> TestServer.Response("posted")
-                "/form307" -> TestServer.Response("<form id=f method=post action='/hop307'><input name=q value=1></form>")
+                "/posted" -> LocalServer.Response("posted")
+                "/form307" -> LocalServer.Response("<form id=f method=post action='/hop307'><input name=q value=1></form>")
                 "/hop307" -> to("$b/posted", "307 Temporary Redirect")
                 else -> fallback(r)
             }
@@ -530,7 +530,7 @@ class WebViewAssumptions {
         page("/start" to "<!doctype html>$probe<p>x</p><a id=same href='/end?same'>x</a><a id=cross href='http://b.localhost:${server.port}/end?cross'>x</a><a id=redirect href='/hop'>x</a><form id=post method=post action='http://b.localhost:${server.port}/end?post'></form>",
             "/end" to "<!doctype html>$probe<p>x</p>")
         val fallback = server.handler
-        server.handler = { r -> if (r.file == "/hop") TestServer.Response(status = "302 Found", headers = listOf("Location" to "http://b.localhost:${server.port}/end?redirect")) else fallback(r) }
+        server.handler = { r -> if (r.file == "/hop") LocalServer.Response(status = "302 Found", headers = listOf("Location" to "http://b.localhost:${server.port}/end?redirect")) else fallback(r) }
         val (rig, bridge) = bridged { "for ${it.substringBefore(' ')}" }
         rig.use {
             for (target in listOf("same", "cross", "redirect", "post")) {
@@ -601,7 +601,7 @@ class WebViewAssumptions {
     @Test fun fixedScriptWithStrictPolicy() {
         page("/strict" to "<!doctype html><meta charset=utf-8><p>x</p>")
         val fallback = server.handler
-        server.handler = { r -> if (r.file == "/strict") TestServer.Response("<!doctype html><p>x</p>", "text/html", "Content-Security-Policy" to "default-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'") else fallback(r) }
+        server.handler = { r -> if (r.file == "/strict") LocalServer.Response("<!doctype html><p>x</p>", "text/html", "Content-Security-Policy" to "default-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'") else fallback(r) }
         val big = "x".repeat(200_000)
         val (rig, _) = bridged { big }
         rig.use {

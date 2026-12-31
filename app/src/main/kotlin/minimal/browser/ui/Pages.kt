@@ -21,7 +21,7 @@ fun startView(activity: MainActivity): View = ScrollView(activity).apply {
         if (tab?.isPrivate == true) {
             add(centered(context, R.drawable.ic_private, context.getString(R.string.private_title), context.getString(R.string.private_note)))
         }
-        if (!DiagnosticsScreen.isComplete) row(context.getString(R.string.webview_old), context.getString(R.string.webview_old_note), context.tinted(R.drawable.ic_warning, android.R.attr.colorError)) {
+        for ((title, text) in WebViewCheck(activity).warnings()) row(title, text, context.tinted(R.drawable.ic_warning, android.R.attr.colorError)) {
             activity.open(DiagnosticsScreen(activity))
         }
         val bookmarks = Bookmarks(activity.core).all()
@@ -103,5 +103,6 @@ fun noticeView(activity: MainActivity, tab: Tab, notice: Notice): View {
 
 private fun LinearLayout.addButton(label: Int, action: () -> Unit) = add(Button(context).apply {
     setText(label)
+    isAllCaps = false
     setOnClickListener { action() }
 }, WRAP_CONTENT)

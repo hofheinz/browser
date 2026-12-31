@@ -62,6 +62,16 @@ class Sync(private val app: App) {
         main.postDelayed({ app.background({ app.core.syncPending() }) { if (it.getOrDefault(false)) main.postDelayed(soon, 20_000) } }, 1000)
     }
 
+    /** Looks for changes of other devices, but not each time the app is opened. */
+    fun runIfDue() {
+        if (System.currentTimeMillis() - lastSuccess !in 0..INTERVAL) run()
+    }
+
+    /** The app disappears, and may not get another chance soon. */
+    fun runIfPending() {
+        if (isOn && !running) app.background({ app.core.syncPending() }) { if (it.getOrDefault(false)) run() }
+    }
+
     /** Called with an error, or `null`. */
     fun run(then: (String?) -> Unit = {}) {
         if (running || !isOn) return
@@ -84,5 +94,9 @@ class Sync(private val app: App) {
             app.changed()
             then(error)
         }
+    }
+
+    private companion object {
+        const val INTERVAL = 15 * 60_000L
     }
 }

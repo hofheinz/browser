@@ -1,18 +1,13 @@
 package minimal.browser.ui
 
-import android.content.Intent
 import android.graphics.Typeface
 import android.text.InputType
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import minimal.browser.R
 
@@ -20,11 +15,15 @@ import minimal.browser.R
 abstract class TextScreen(activity: MainActivity, title: Int, private val help: Int) : Screen(activity, activity.getString(title)) {
     private lateinit var field: EditText
     private lateinit var errors: TextView
+    private lateinit var remark: TextView
     private var saved = ""
 
     protected abstract fun load(): String
     /** Returns errors as line number and message. */
     protected abstract fun save(text: String): List<Pair<Int, String>>
+
+    /** Something the user should know about the text as it is stored. */
+    protected open fun remark(text: String): String? = null
 
     override fun LinearLayout.buttons() {
         button(R.drawable.ic_check, R.string.save) { store() }
@@ -32,11 +31,13 @@ abstract class TextScreen(activity: MainActivity, title: Int, private val help: 
 
     override fun build(): View = activity.column {
         note(text(help))
+        remark = note("")
         errors = add(activity.label("", 14f, android.R.attr.colorError).apply {
             setPadding(activity.dp(16), 0, activity.dp(16), activity.dp(8))
             visibility = View.GONE
         })
         saved = load()
+        showRemark()
         field = activity.field(saved, type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS).apply {
             typeface = Typeface.MONOSPACE
             textSize = 13f
@@ -50,6 +51,11 @@ abstract class TextScreen(activity: MainActivity, title: Int, private val help: 
         add(field, height = 0, weight = 1f)
     }
 
+    private fun showRemark() {
+        remark.text = remark(saved)
+        remark.visibility = if (remark.text.isEmpty()) View.GONE else View.VISIBLE
+    }
+
     private fun store(): Boolean {
         val text = field.text.toString()
         val problems = save(text)
@@ -58,6 +64,7 @@ abstract class TextScreen(activity: MainActivity, title: Int, private val help: 
             // As it is stored, for example sorted.
             saved = load()
             field.setText(saved)
+            showRemark()
             activity.message(text(R.string.saved))
             return true
         }
@@ -82,6 +89,8 @@ abstract class TextScreen(activity: MainActivity, title: Int, private val help: 
 class RulesScreen(activity: MainActivity) : TextScreen(activity, R.string.rules, R.string.rules_help) {
     override fun load() = core.rulesText()
     override fun save(text: String) = core.setRulesText(text)
+    override fun remark(text: String) = Policy.NOT_ENFORCED.filter { name -> text.lines().any { it.startsWith("$name:") } }
+        .ifEmpty { null }?.let { text(R.string.rules_not_enforced, it.joinToString()) }
 }
 
 class UserFiltersScreen(activity: MainActivity) : TextScreen(activity, R.string.user_filters, R.string.user_filters_help) {

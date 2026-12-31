@@ -259,6 +259,9 @@ The header line of the snapshot has the additional field `written`, a time stamp
 
 - A device writes only its own file. It contains everything the device knows, including what it got
   from others, except for collections that start with `local/`.
+- To find out what has changed, devices compare ETags, or modification times and sizes. Many servers
+  derive these from seconds and sizes, and many files have the same size because of the padding. A
+  device therefore waits at least 3 seconds between two versions of its file.
 - A file whose counter is lower than one seen before is an old version, and is refused.
 - A file that cannot be read is reported and skipped; the others are still merged.
 - If the snapshot in any file has a newer major version, the device stops writing.
