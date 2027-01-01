@@ -26,7 +26,7 @@ done
 su tester -c "$name --version && $name-bookmarks --help"
 for page in "1 $name" "5 $name" "5 $name-settings" "5 $name-commands" "7 $name-sync" "1 $name-bookmarks"; do
   # shellcheck disable=SC2086
-  man $page | grep -q "SEE ALSO" || { echo "no manpage: $page" >&2; exit 1; }
+  [ "$(man $page | wc -l)" -gt 50 ] || { echo "no manpage: $page" >&2; exit 1; }
 done
 
 apk add --no-progress cargo curl-dev g++ pkgconf qt6-qtwebengine-dev qt6-qtwebengine

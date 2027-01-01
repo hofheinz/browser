@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QEventLoop>
 #include <QFileInfo>
+#include <QFontInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
@@ -813,12 +814,25 @@ void br_spelling(Text t) {
     for (auto &[id, p] : profiles) if (p.engine) applySettings(p.engine);
 }
 
+// The real font behind a name. In a list, Qt would prefer every real font to an alias of fontconfig. And with a
+// style hint, it would ignore most aliases.
+static QString realFont(const QString &name) {
+    const auto found = [](const QString &n) { return QFontInfo(QFont(QStringList{n})).family(); };
+    const QString real = found(name);
+    if (real.compare(name, Qt::CaseInsensitive) == 0) return real;
+    // These can be the same as what stands for fonts that do not exist.
+    static const QStringList usual{QStringLiteral("sans-serif"), QStringLiteral("sans"), QStringLiteral("serif"), QStringLiteral("system-ui")};
+    return usual.contains(name) || real != found(QStringLiteral("there is no such font")) ? real : QString();
+}
+
 int32_t br_font(Text families, double points, int32_t pixels) {
     QFont f = QApplication::font();
-    QStringList names = string(families).split(QLatin1Char(','));
-    for (QString &n : names) n = n.trimmed();
-    // Without a style hint, which would count more than most aliases of fontconfig.
-    f.setFamilies(names);
+    QStringList names, known;
+    for (const QString &n : string(families).split(QLatin1Char(','))) names.append(n.trimmed());
+    for (const QString &n : names)
+        if (const QString real = realFont(n); !real.isEmpty()) known.append(real);
+    // If there is none, the name may still be an alias for the usual font.
+    f.setFamilies(known.isEmpty() ? names : known);
     pixels ? f.setPixelSize(pixels) : f.setPointSizeF(points);
     barFont = f;
     for (auto &[id, w] : windows) w->input->setFont(f);
