@@ -101,23 +101,31 @@ class Video {
         Thread.sleep(1000)
     }
 
-    @Test fun variants() {
+    private val ask = """(()=>{window.__r=[];const say=(n,x)=>__r.push(n+': '+x);
+        const u='https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1999999999&id=o-a&itag=18&source=youtube&requiressl=yes&mime=video%2Fmp4&c=MWEB&sig=x&alr=yes';
+        const go=(n,u,o)=>fetch(u,o).then(r=>say(n,r.status+' '+r.type+' '+r.headers.get('content-type')),e=>say(n,e));
+        go('get',u);go('post',u,{method:'POST',body:new Uint8Array([120,0])});go('nocors',u,{mode:'no-cors'});go('204','https://rr1---sn-4g5e6nsz.googlevideo.com/generate_204');
+        go('204 nocors','https://rr1---sn-4g5e6nsz.googlevideo.com/generate_204',{mode:'no-cors'});
+        go('image','https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg');
+        go('own','/youtubei/v1/guide?prettyPrint=false',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+        go('waa','https://jnn-pa.googleapis.com/${'$'}rpc/google.internal.waa.v1.Waa/GenerateIT',{method:'POST',headers:{'content-type':'application/json+protobuf','x-goog-api-key':'x','x-user-agent':'grpc-web-javascript/0.1'},body:'[]'});
+        return 1})()"""
+
+    /** What do the servers of the videos answer, with and without our change of a header? */
+    @Test fun servers() {
         app.startActivity(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Thread.sleep(3000)
-        val done = CountDownLatch(1)
-        onMain { app.updateLists(true) { done.countDown() } }
-        done.await(180, TimeUnit.SECONDS)
-        core.compile()
-        minimal.browser.web.Hooks.script = fake
-        minimal.browser.web.Hooks.video = instrumentation.context.assets.open("video.mp4").readBytes()
-        val search = "https://m.youtube.com/results?search_query=big+buck+bunny"
-        variant("default", "")
-        variant("autoplay", "no-autoplay: youtube.com false")
-        variant("relaxed", "", relaxed = true)
-        variant("unfiltered", "", trusted = true)
-        variant("search", "", url = search)
-        variant("search-relaxed", "", relaxed = true, url = search)
-        variant("search-autoplay", "no-autoplay: youtube.com false", url = search)
-        variant("search-unfiltered", "", trusted = true, url = search)
+        for (own in listOf(true, false)) {
+            if (!own) {
+                if (!minimal.browser.web.supports(androidx.webkit.WebViewFeature.CUSTOM_REQUEST_HEADERS)) return
+                onMain { androidx.webkit.ProfileStore.getInstance().getOrCreateProfile("Default").clearAllCustomHeaders() }
+            }
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com/watch?v=aqz-KE-bpKQ")).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(12_000)
+            eval(ask)
+            Thread.sleep(6_000)
+            report("servers", "header changed=$own ${eval("JSON.stringify(window.__r)")}")
+            onMain { app.browser.run { tabs.toList().forEach { close(it) } } }
+        }
     }
 }

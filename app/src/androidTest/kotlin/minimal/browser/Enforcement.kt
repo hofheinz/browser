@@ -449,6 +449,35 @@ class Enforcement {
         }
     }
 
+    /**
+     * Requests that a page may send to other sites without asking them first. Sites that serve
+     * videos from another address rely on it.
+     */
+    @Test fun simpleRequestsToOtherSites() = with(bench()) {
+        val allow = arrayOf("Access-Control-Allow-Origin" to "*")
+        respond(
+            "/data" to LocalServer.Response("data", "text/plain", *allow),
+            "/image" to LocalServer.Response("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>", "image/svg+xml", *allow),
+            "/worker.js" to LocalServer.Response("onmessage=e=>fetch(e.data).then(r=>postMessage(r.status),e=>postMessage('worker '+e))", "text/javascript"),
+        )
+        val b = url("b", "/data")
+        page("/p" to """<script>
+            const image = () => new Promise((done, failed) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => done(200); i.onerror = () => failed('image'); i.src = '${url("b", "/image")}' });
+            const xhr = () => new Promise((done, failed) => { const x = new XMLHttpRequest(); x.open('GET', '$b?xhr'); x.responseType = 'arraybuffer'; x.onload = () => done(x.status); x.onerror = () => failed('xhr'); x.send() });
+            const worker = () => new Promise(done => { const w = new Worker('/worker.js'); w.onmessage = e => done(e.data); w.postMessage('$b?worker') });
+            const get = (name, options) => fetch('$b?' + name, options).then(r => r.status, e => name + ' ' + e);
+            onload = async () => {
+                const all = [get('get'), get('post', { method: 'POST', body: new Uint8Array(9) }), get('range', { headers: { Range: 'bytes=0-3' } }), image(), xhr(), worker()];
+                document.title = 'results ' + (await Promise.all(all.map(p => p.catch(String)))).join();
+            };
+            </script>""")
+        val tab = open(url("a", "/p"))
+        until("results") { tab.title.startsWith("results") }
+        report("simple requests", "${title(tab)} ${server.requests.filter { it.host == "b" }.map { "$it '${it.headers["x-requested-with"]}' ${it.headers["access-control-request-headers"]}" }}")
+        assertEquals("results 200,200,200,200,200,200", title(tab))
+        assertEquals(emptyList<String>(), server.requests.filter { it.method == "OPTIONS" }.map { it.toString() })
+    }
+
     /** What the page script tells can come from the page. */
     @Test fun pagesCannotChooseTheirAddress() = with(bench()) {
         val here = url("a", "/x")
