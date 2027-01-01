@@ -111,7 +111,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         if (supports(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, config.shade == Shade.FORCED)
         }
-        if (supports(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
+        if (!Hooks.integrity && supports(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
             // By default, every page can have Google attest which app and device this is. Players
             // that ask for it wait for the answer.
             val status = if (config.protectedMedia) WEBVIEW_MEDIA_INTEGRITY_API_ENABLED_WITHOUT_APP_IDENTITY else WEBVIEW_MEDIA_INTEGRITY_API_DISABLED
@@ -284,6 +284,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     private fun intercept(request: WebResourceRequest): WebResourceResponse? {
         val url = request.url.toString()
         if (!url.isWeb) return null
+        if (request.url.host?.endsWith("googlevideo.com") == true) android.util.Log.i("BENCH", "stream: ${request.method} ${request.url.path} ${request.url.query?.split('&')?.filter { it.substringBefore('=') in setOf("expire", "sabr", "itag", "mime", "c", "ctier", "rn", "alr", "pot") }?.joinToString("&") { it.take(40) }}")
         Hooks.video?.let { video ->
             if (request.url.host?.endsWith("googlevideo.com") == true && request.url.path == "/videoplayback") {
                 android.util.Log.i("BENCH", "videoplayback ${request.method} ${request.requestHeaders["Range"]} ${url.takeLast(60)}")

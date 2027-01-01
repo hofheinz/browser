@@ -137,6 +137,64 @@ class Video {
         player("tablet-unfiltered", w, trusted = true)
     }
 
+    /** Only watches. */
+    private val watch = """(()=>{
+        const start=performance.now(),log=[];window.__log=log;const say=t=>log.push(((performance.now()-start)/1000).toFixed(1)+' '+t);
+        const p=HTMLMediaElement.prototype,play=p.play;
+        p.play=function(){say('play() muted='+this.muted+' active='+navigator.userActivation?.isActive+'/'+navigator.userActivation?.hasBeenActive);const r=play.call(this);r&&r.then(()=>say('playing'),e=>say('refused: '+e.name+' '+e.message.slice(0,90)));return r};
+        addEventListener('error',e=>say('error '+(e.message||e.target.error?.message||e.target.src)),true);
+        addEventListener('unhandledrejection',e=>say('rejection '+e.reason));
+        for(const n of ['loadedmetadata','playing','waiting','stalled','pause'])document.addEventListener(n,e=>say('event '+n),true);
+        const add=MediaSource.prototype.addSourceBuffer;MediaSource.prototype.addSourceBuffer=function(t){say('buffer '+t);const b=add.call(this,t);b.addEventListener('error',()=>say('buffer error'));let n=0;b.addEventListener('updateend',()=>{if(n++<2)say('appended to '+t.slice(0,9)+' '+(b.buffered.length?b.buffered.end(0):0))});return b};
+        const w=window.android?.webview,mode='MODE';if(w){const g=w.getExperimentalMediaIntegrityTokenProvider;
+            w.getExperimentalMediaIntegrityTokenProvider=function(...a){say('integrity');
+            if(mode==='never')return new Promise(()=>{});
+            if(mode==='token')return Promise.resolve({requestToken(){say('requestToken');return new Promise(()=>{})}});
+            const r=g.apply(this,a);r.then(x=>say('integrity given'),e=>say('integrity refused '+e.mediaIntegrityErrorName));return r}}
+    })()"""
+
+    private val state = """(()=>{const v=document.querySelector('video'),p=document.querySelector('#movie_player,.html5-video-player'),t=f=>{try{return f()}catch(e){return String(e)}};
+        const r=t(()=>p.getPlayerResponse());
+        return JSON.stringify({url:location.href.slice(0,70),
+        video:v&&{paused:v.paused,ready:v.readyState,at:v.currentTime,muted:v.muted,error:v.error?.message,src:v.src.slice(0,24)},
+        status:r?.playabilityStatus?.status||r,reason:r?.playabilityStatus?.reason,sabr:!!r?.streamingData?.serverAbrStreamingUrl,state:t(()=>p.getPlayerState()),
+        debug:t(()=>p.getDebugText()).slice(0,900),
+        net:performance.getEntriesByType('resource').filter(e=>/googlevideo|jnn-pa|youtubei.v1.(player|get_watch|next|att)/.test(e.name)).slice(0,14).map(e=>new URL(e.name).pathname.slice(0,40)+' '+e.responseStatus+' '+e.decodedBodySize+' '+Math.round(e.startTime)+'+'+Math.round(e.duration)),
+        log:(window.__log||[]).splice(0).slice(0,50),text:document.body?.innerText.replace(/\s+/g,' ').slice(0,140)})})()"""
+
+    /** Real playback, as far as YouTube lets this machine. */
+    @Test fun real() {
+        app.startActivity(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(3000)
+        val done = CountDownLatch(1)
+        onMain { app.updateLists(true) { done.countDown() } }
+        done.await(180, TimeUnit.SECONDS)
+        core.compile()
+        class Case(val name: String, val mode: String = "", val integrity: Boolean = false, val rules: String = "", val trusted: Boolean = false)
+        val cases = listOf(
+            Case("new"), Case("old", integrity = true), Case("never", "never"), Case("token", "token"),
+            Case("unfiltered", trusted = true), Case("autoplay", rules = "no-autoplay: youtube.com false"),
+        )
+        for (round in 1..4) for (case in cases) {
+            val name = "real-${case.name}-$round"
+            minimal.browser.web.Hooks.script = watch.replace("MODE", case.mode)
+            minimal.browser.web.Hooks.integrity = case.integrity
+            core.setRulesText(case.rules)
+            core.set("trusted", "youtube.com", if (case.trusted) true else null)
+            report("stream", "--- $name")
+            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com/watch?v=aqz-KE-bpKQ")).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            Thread.sleep(9_000)
+            report(name, "1 ${eval(state)}")
+            if (round == 1) screenshot("$name-1")
+            tapPlayer()
+            Thread.sleep(6_000)
+            report(name, "2 ${eval(state)}")
+            if (round == 1) screenshot("$name-2")
+            onMain { app.browser.run { tabs.toList().forEach { close(it) } } }
+            Thread.sleep(300)
+        }
+    }
+
     private val ask = """(()=>{window.__r=[];const say=(n,x)=>__r.push(n+': '+x);
         const u='https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1999999999&id=o-a&itag=18&source=youtube&requiressl=yes&mime=video%2Fmp4&c=MWEB&sig=x&alr=yes';
         const go=(n,u,o)=>fetch(u,o).then(r=>say(n,r.status+' '+r.type+' '+r.headers.get('content-type')),e=>say(n,e));
