@@ -500,6 +500,17 @@ fn password_manager() {
     b.ok("fill");
     b.wait("{title}", "typed p\"ä");
     b.js_is("(f => [f.user.value, f.stay.checked, f.lang.value, f.more.value, f.token.value])(document.forms[0])", json!(["me", true, "en", "two\nlines", "s3cret"]));
+    // Also without the word in front, if there is no name.
+    b.ok("reload");
+    b.js_is("document.forms[0]?.pw.value", json!(""));
+    b.js("document.forms[0].pw.removeAttribute('name')");
+    let nameless = json!({"eid": "form.1", "type": "form", "url": b.server.url("a", ""), ":password": "short"}).to_string();
+    let old = fs::read_to_string(&entry).unwrap();
+    fs::write(&entry, nameless).unwrap();
+    b.ok("fill");
+    b.wait("{message}", "filled 1 field");
+    b.js_is("document.querySelector('[type=password]').value", json!("short"));
+    fs::write(&entry, old).unwrap();
     // For another site only after a question.
     b.open("b", "/form", "Form");
     b.ok("fill");
@@ -763,4 +774,14 @@ fn network_filter_lists() {
     b.open("a", "/", "Home");
     b.ok("js --page Object.assign(new Image(), {src: 'https://securepubads.g.doubleclick.net/x.png'})");
     b.wait("{blocked}", "1 blocked");
+}
+
+/// Depends on how the distribution has built the engine. For others: `--skip distribution`.
+#[test]
+#[ignore = "needs the engine of Alpine"]
+fn distribution_has_formats_of_videos() {
+    let mut b = Browser::start("");
+    b.open("a", "/", "Home");
+    let all = b.js("['avc1.42E01E, mp4a.40.2', 'av01.0.05M.08, opus'].map(c => MediaSource.isTypeSupported(`video/mp4; codecs=\"${c}\"`)).concat(MediaSource.isTypeSupported('video/webm; codecs=\"vp9, opus\"'))");
+    assert_eq!(all, json!([true, true, true]), "H.264 with AAC, AV1, VP9");
 }
