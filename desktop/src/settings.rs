@@ -47,7 +47,7 @@ pub const ALL: &[Definition] = &[
     def("font", Text, "monospace 10", "Font of all bars: one or more names, separated by commas, then the size in points."),
     def("bar.padding", number(0.0, 40.0), "3", "Pixels above and below the text of bars."),
     def("window.title", Text, "{title}", "Title of the window."),
-    def("tab.text", Text, "{index}: {title}{audio}", "Text of a tab."),
+    def("tab.text", Text, "{index}: {audio} {title}", "Text of a tab."),
     def("tab.min", number(1.0, 200.0), "8", "Smallest width of a tab, in characters. If there is not enough space, only the tabs around the current one are shown."),
     def("tab.max", number(1.0, 1000.0), "1000", "Largest width of a tab, in characters."),
     def("tab.align", OneOf(&["left", "centre"]), "left", "Where the text of a tab is."),
@@ -160,6 +160,11 @@ pub fn find(name: &str) -> Option<&'static Definition> {
     ALL.iter().find(|d| d.name == name).or_else(|| FAMILIES.iter().find(|d| name.len() > d.name.len() && name.starts_with(d.name)))
 }
 
+/// Whether names in braces in a value are for later, when it is used.
+pub fn is_template(name: &str) -> bool {
+    matches!(name, "window.title" | "tab.text") || find(name).is_some_and(|d| d.kind == Kind::Words)
+}
+
 pub fn colour(text: &str) -> Option<Colour> {
     let hex = text.strip_prefix('#')?;
     if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -168,7 +173,7 @@ pub fn colour(text: &str) -> Option<Colour> {
     let n = u32::from_str_radix(hex, 16).ok()?;
     match hex.len() {
         6 => Some(0xff00_0000 | n),
-        3 => Some(0xff00_0000 | (n >> 8 & 15) * 0x11_0000 | (n >> 4 & 15) * 0x1100 | (n & 15) * 0x11),
+        3 => Some(0xff00_0000 | (((n >> 8) & 15) * 0x11_0000) | (((n >> 4) & 15) * 0x1100) | ((n & 15) * 0x11)),
         _ => None,
     }
 }

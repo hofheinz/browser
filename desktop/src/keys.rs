@@ -254,7 +254,7 @@ impl Bindings {
 }
 
 /// Keys typed so far that do not make a command yet.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Typed {
     count: String,
     keys: Vec<Key>,
@@ -270,12 +270,12 @@ pub enum Outcome {
 }
 
 impl Typed {
-    pub fn is_empty(&self) -> bool {
-        self.count.is_empty() && self.keys.is_empty()
-    }
-
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    pub fn keys(&self) -> &[Key] {
+        &self.keys
     }
 
     pub fn show(&self) -> String {
@@ -397,6 +397,6 @@ mod tests {
         typed.press(parse("z").unwrap()[0], Mode::Normal, &b);
         assert_eq!(typed.show(), "3z");
         assert_eq!(typed.finish(Mode::Normal, &b), Some(("short".into(), Some(3))));
-        assert!(typed.is_empty());
+        assert_eq!(typed, Typed::default());
     }
 }

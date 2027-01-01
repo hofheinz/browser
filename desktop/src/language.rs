@@ -171,7 +171,9 @@ impl Ready {
 
 impl Call {
     pub fn expand(&self, variables: Variables, count: Option<u32>) -> Ready {
-        let mut rest = if self.definition.rest.expands() { expand(&self.rest, variables) } else { self.rest.clone() };
+        let arguments: Vec<String> = self.arguments.iter().map(|w| w.expand(variables)).collect();
+        let is_later = matches!(self.definition.name, "set" | "cycle") && arguments.first().is_some_and(|name| crate::settings::is_template(name));
+        let mut rest = if self.definition.rest.expands() && !is_later { expand(&self.rest, variables) } else { self.rest.clone() };
         // `prompt open` is there to go on typing, so the space is not left to chance. After a value,
         // there is nothing to add.
         if self.definition.name == "prompt" && !self.rest.is_empty() && !self.rest.ends_with('}') {
@@ -180,7 +182,7 @@ impl Call {
         Ready {
             name: self.definition.name,
             options: self.options.iter().map(|(k, v)| (*k, v.expand(variables))).collect(),
-            arguments: self.arguments.iter().map(|w| w.expand(variables)).collect(),
+            arguments,
             rest,
             count,
         }

@@ -211,6 +211,17 @@ impl Guard {
                 _ => Step::Refuse,
             };
         }
+        // Pages cannot open what belongs to the browser or to this computer.
+        if matches!(scheme, "browser" | "file" | "view-source" | "devtools") {
+            let from = self.shown(going.view);
+            let is_ours = ["browser:", "file:", "view-source:", "devtools:", "data:"].iter().any(|s| from.starts_with(s));
+            match going.how {
+                Navigation::Typed | Navigation::History | Navigation::Reload => {}
+                Navigation::Redirect => return Step::Refuse,
+                _ if !is_ours => return Step::Refuse,
+                _ => {}
+            }
+        }
         match scheme {
             "http" => {
                 let may = self.plan(url).allow_http || is_local(url) || lock(&self.insecure).contains(host::of_url(url).unwrap_or(""));
@@ -222,7 +233,9 @@ impl Guard {
             "https" | "about" | "data" | "blob" | "file" | "view-source" | "browser" | "devtools" | "chrome-extension" => Step::Go(self.page_settings(url)),
             "javascript" => Step::Refuse,
             s if s == self.scheme => Step::Refuse,
-            _ => Step::External,
+            // Not by itself, or a page could ask again and again.
+            _ if going.user || going.how == Navigation::Typed => Step::External,
+            _ => Step::Refuse,
         }
     }
 
@@ -233,6 +246,10 @@ impl Guard {
     /// Called as soon as a page begins to load, and when its address changes.
     pub fn shows(&self, view: ViewId, url: &str) {
         lock(&self.views).insert(view, url.into());
+    }
+
+    pub fn shown(&self, view: ViewId) -> String {
+        lock(&self.views).get(&view).cloned().unwrap_or_default()
     }
 
     pub fn closed(&self, view: ViewId) {
@@ -286,12 +303,16 @@ impl Guard {
         stored.save();
     }
 
-    /// Origins whose storage is to be deleted now that these sites are closed. They count as
-    /// deleted after `forget`.
-    pub fn origins_to_clear(&self, sites: &BTreeSet<String>) -> Vec<String> {
+    /// Origins that may have stored something while pages of these sites were open.
+    pub fn origins(&self, sites: &BTreeSet<String>) -> BTreeSet<String> {
         let stored = lock(&self.stored);
-        let origins: BTreeSet<&String> = stored.sites.iter().filter(|(s, _)| sites.contains(*s)).flat_map(|(_, o)| o).collect();
-        origins.into_iter().filter(|o| self.plan(&format!("{o}/")).storage != "allow").cloned().collect()
+        stored.sites.iter().filter(|(s, _)| sites.contains(*s)).flat_map(|(_, o)| o).cloned().collect()
+    }
+
+    /// Origins whose storage is to be deleted now that these sites are closed, or also those that
+    /// may keep it. They count as deleted after `forget`.
+    pub fn origins_to_clear(&self, sites: &BTreeSet<String>, all: bool) -> Vec<String> {
+        self.origins(sites).into_iter().filter(|o| all || self.plan(&format!("{o}/")).storage != "allow").collect()
     }
 
     pub fn forget(&self, sites: &BTreeSet<String>) {
@@ -323,7 +344,7 @@ impl Guard {
         let Ok(Value::Array(parts)) = serde_json::from_str(message) else { return Value::Null };
         let text = |i: usize| parts.get(i).and_then(Value::as_str).unwrap_or("");
         let view = parts.get(1).and_then(Value::as_u64).unwrap_or(0) as ViewId;
-        let tab = lock(&self.views).get(&view).cloned().unwrap_or_default();
+        let tab = self.shown(view);
         match text(0) {
             what @ ("frame" | "generic") => {
                 let (mut href, mut claimed) = (text(2).to_string(), text(3));
@@ -459,7 +480,7 @@ mod tests {
     const PAGE: &str = "https://www.page.example/x";
 
     fn request<'a>(url: &'a str, kind: RequestType) -> Request<'a> {
-        Request { profile: Profile::Normal, kind, main: kind == RequestType::Document, method: "GET", url, page: PAGE, initiator: "https://www.page.example" }
+        Request { kind, main: kind == RequestType::Document, method: "GET", url, page: PAGE, initiator: "https://www.page.example" }
     }
 
     #[test]
@@ -479,6 +500,7 @@ mod tests {
         assert!(!s.javascript && s.images && !s.autoplay && s.force_dark);
         assert!(matches!(g.decide(&going("https://a.example/")), Step::Go(s) if s.javascript && !s.force_dark));
         assert_eq!(g.decide(&going("http://a.example/x")), Step::Encrypt("https://a.example/x".into()));
+        g.shows(1, "browser:start");
         for url in ["http://old.example/", "http://localhost:1/", "http://127.0.0.1/", "browser:help", "about:blank"] {
             assert!(matches!(g.decide(&going(url)), Step::Go(_)), "{url}");
         }
@@ -486,6 +508,14 @@ mod tests {
         assert!(matches!(g.decide(&going("http://a.example/x")), Step::Go(_)));
         assert_eq!(g.decide(&Going { how: Navigation::Form, ..going("http://b.example/") }), Step::Insecure);
         assert_eq!(g.decide(&going("mailto:a@b.example")), Step::External);
+        assert_eq!(g.decide(&Going { user: false, ..going("mailto:a@b.example") }), Step::Refuse);
+        g.shows(1, PAGE);
+        assert_eq!((g.decide(&going("browser:help")), g.decide(&going("file:///etc/x"))), (Step::Refuse, Step::Refuse));
+        assert!(matches!(g.decide(&Going { how: Navigation::Typed, ..going("browser:help") }), Step::Go(_)));
+        g.shows(1, "about:blank");
+        assert_eq!(g.decide(&going("browser:help")), Step::Refuse);
+        g.shows(1, "browser:start");
+        assert_eq!(g.decide(&Going { how: Navigation::Redirect, ..going("browser:help") }), Step::Refuse);
         assert_eq!((g.decide(&going("xq:ask")), g.decide(&going("javascript:1"))), (Step::Refuse, Step::Refuse));
         assert_eq!(g.decide(&Going { main: false, ..going("mailto:a@b.example") }), Step::Refuse);
         std::fs::remove_dir_all(d).unwrap();
@@ -525,7 +555,7 @@ mod tests {
         drop(g);
         let g = Guard::open(&d.join("rules"), &d, &[], "xq").unwrap();
         let sites = BTreeSet::from(["a.example".to_string(), "open.example".into()]);
-        assert_eq!(g.origins_to_clear(&sites), ["https://a.example", "https://b.example"]);
+        assert_eq!(g.origins_to_clear(&sites, false), ["https://a.example", "https://b.example"]);
         g.forget(&sites);
         assert!(g.stored_sites().is_empty() && !d.join("stored").exists());
         assert!(!g.keeps_cookies(".a.example"));

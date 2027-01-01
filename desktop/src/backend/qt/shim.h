@@ -56,7 +56,6 @@ enum EventKind : int32_t {
 enum DialogKind : int32_t { DialogAlert, DialogConfirm, DialogPrompt };
 
 struct Request {
-    uint32_t profile;
     int32_t kind;       // QWebEngineUrlRequestInfo::ResourceType
     int32_t navigation; // QWebEngineUrlRequestInfo::NavigationType
     Text method;
@@ -107,12 +106,12 @@ void br_engine_font_size(Text which, int32_t pixels);
 void br_spelling(Text languages); // separated by spaces; empty: off
 
 // Windows. An area is a stack of text lines.
-enum AreaId : uint8_t { AreaTop, AreaBottom, AreaOverBottom, AreaOverTop };
+enum AreaId : uint8_t { AreaTop, AreaBottom, AreaOver };
 struct Item {
     int32_t line, x, width;
     Text text;
     uint32_t foreground, background; // ARGB; a transparent background is not painted
-    uint8_t bold, elide, align;      // elide: none, right, middle, left; align: left, centre, right
+    uint8_t bold, elide, align;      // elide: end, start; align: left, centre, right
 };
 int32_t br_font(Text family, double points); // height of a line
 int32_t br_measure(Text, bool bold);
@@ -150,14 +149,13 @@ size_t br_frames(uint32_t view); // takes a new list of the frames; 0 is the pag
 void br_frame_url(uint32_t view, size_t frame, void *to, Sink);
 void br_script(uint32_t view, size_t frame, uint32_t world, Text code, uint64_t reply);
 void br_find(uint32_t view, Text text, bool backward, bool exact);
-void br_click(uint32_t view, double x, double y, int32_t button, uint32_t modifiers); // in CSS pixels
+void br_click(uint32_t view, double x, double y); // in CSS pixels
 void br_hover(uint32_t view, double x, double y);
 void br_press(uint32_t view, int32_t key, uint32_t modifiers, Text text);
 void br_edit(uint32_t view, Text action); // copy, cut, paste, undo, redo, select-all
 void br_save(uint32_t view, Text path, int32_t format); // 0: HTML only, 1: with files, 2: MHTML
 void br_print(uint32_t view, Text path);
 void br_fetch(uint32_t view, Text url, Text name); // as a download
-void br_source(uint32_t view);
 void br_inspect(uint32_t view, uint32_t tools);
 
 // Answers to questions. `text` is used by prompts, logins (user, newline, password) and files.

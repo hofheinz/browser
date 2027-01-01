@@ -32,7 +32,6 @@ type Sink = extern "C" fn(*mut c_void, Text);
 
 #[repr(C)]
 struct RawRequest {
-    profile: u32,
     kind: i32,
     navigation: i32,
     method: Text,
@@ -124,14 +123,13 @@ unsafe extern "C" {
     fn br_frame_url(view: u32, frame: usize, to: *mut c_void, sink: Sink);
     fn br_script(view: u32, frame: usize, world: u32, code: Text, reply: u64);
     fn br_find(view: u32, text: Text, backward: bool, exact: bool);
-    safe fn br_click(view: u32, x: f64, y: f64, button: i32, modifiers: u32);
+    safe fn br_click(view: u32, x: f64, y: f64);
     safe fn br_hover(view: u32, x: f64, y: f64);
     fn br_press(view: u32, key: i32, modifiers: u32, text: Text);
     fn br_edit(view: u32, action: Text);
     fn br_save(view: u32, path: Text, format: i32);
     fn br_print(view: u32, path: Text);
     fn br_fetch(view: u32, url: Text, name: Text);
-    safe fn br_source(view: u32);
     safe fn br_inspect(view: u32, tools: u32);
     fn br_answer(question: u64, yes: bool, text: Text);
     fn br_download(download: u64, path: Text);
@@ -227,7 +225,7 @@ extern "C" fn on_request(r: *const RawRequest, to: *mut c_void, sink: Sink) -> i
         254 => WebSocket,
         _ => Other,
     };
-    let request = Request { profile: to_profile(r.profile), kind, main: kind == Document, method: &method, url: &url, page: &page, initiator: &initiator };
+    let request = Request { kind, main: kind == Document, method: &method, url: &url, page: &page, initiator: &initiator };
     match guard.request(&request) {
         Verdict::Allow => 0,
         Verdict::Block => 1,
@@ -280,7 +278,7 @@ extern "C" fn on_open(view: u32, url: Text, target: i32, user: bool) -> u32 {
 }
 
 fn to_area(a: i64) -> Area {
-    [Area::Top, Area::Bottom, Area::OverBottom, Area::OverTop][(a & 3) as usize]
+    [Area::Top, Area::Bottom, Area::Over][(a & 0xff).clamp(0, 2) as usize]
 }
 
 extern "C" fn on_event(kind: i32, id: u64, a: i64, b: i64, s: Text, t: Text) {
@@ -625,8 +623,8 @@ impl Backend for Qt {
     fn find(&self, view: ViewId, text: &str, backward: bool, exact: bool) {
         unsafe { br_find(view, Text::new(text), backward, exact) }
     }
-    fn click(&self, view: ViewId, x: f64, y: f64, button: Button, control: bool) {
-        br_click(view, x, y, button as i32 + 1, if control { 2 } else { 0 });
+    fn click(&self, view: ViewId, x: f64, y: f64) {
+        br_click(view, x, y);
     }
     fn hover(&self, view: ViewId, x: f64, y: f64) {
         br_hover(view, x, y);
@@ -646,9 +644,6 @@ impl Backend for Qt {
     }
     fn fetch(&self, view: ViewId, url: &str, name: &str) {
         unsafe { br_fetch(view, Text::new(url), Text::new(name)) }
-    }
-    fn source(&self, view: ViewId) {
-        br_source(view);
     }
     fn inspect(&self, view: ViewId, tools: ViewId) {
         br_inspect(view, tools);

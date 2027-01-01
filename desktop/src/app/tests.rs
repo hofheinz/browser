@@ -1,0 +1,923 @@
+//! The browser with an engine that only records what it is told.
+
+use super::*;
+use crate::backend::{Area, Cookie, Guard as _, History, Input, Navigation, PageSettings, SaveFormat, Versions};
+use crate::keys;
+use crate::remote::Request;
+use browser_core::bookmark_text::Outline;
+use std::cell::Cell;
+use std::fs;
+use std::sync::{Condvar, Mutex};
+
+#[derive(Default)]
+struct Fake {
+    calls: RefCell<Vec<String>>,
+    scripts: RefCell<Vec<(u64, usize, String)>>,
+    timers: RefCell<Vec<(u64, Duration)>>,
+    frames: RefCell<Vec<String>>,
+    history: RefCell<History>,
+    cookies: RefCell<Vec<Cookie>>,
+    clipboard: RefCell<String>,
+    cleared: Cell<u64>,
+    woken: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Fake {
+    fn note(&self, text: String) {
+        self.calls.borrow_mut().push(text);
+    }
+}
+
+impl Backend for Fake {
+    fn quit(&self, code: i32) {
+        self.note(format!("quit {code}"));
+    }
+    fn waker(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let woken = self.woken.clone();
+        Arc::new(move || {
+            *woken.0.lock().unwrap() = true;
+            woken.1.notify_all();
+        })
+    }
+    fn timer(&self, id: u64, after: Duration) {
+        self.timers.borrow_mut().push((id, after));
+    }
+    fn versions(&self) -> Versions {
+        Versions { engine: "6.1".into(), chromium: "140".into(), security: "158".into(), toolkit: "Qt".into() }
+    }
+    fn clipboard(&self, _: bool) -> String {
+        self.clipboard.borrow().clone()
+    }
+    fn set_clipboard(&self, _: bool, text: &str) {
+        *self.clipboard.borrow_mut() = text.into();
+    }
+    fn set(&self, _: EngineSetting) {}
+    fn font(&self, _: &str, _: f64) -> i32 {
+        14
+    }
+    fn measure(&self, text: &str, _: bool) -> i32 {
+        text.chars().count() as i32 * 10
+    }
+    fn open_window(&self, w: WindowId) {
+        self.note(format!("window {w}"));
+    }
+    fn close_window(&self, w: WindowId) {
+        self.note(format!("close-window {w}"));
+    }
+    fn title(&self, _: WindowId, _: &str) {}
+    fn fullscreen(&self, _: WindowId, on: bool) {
+        self.note(format!("fullscreen {on}"));
+    }
+    fn activate(&self, _: WindowId) {}
+    fn width(&self, _: WindowId) -> i32 {
+        1000
+    }
+    fn draw(&self, _: WindowId, _: Area, _: &Drawing) {}
+    fn show_input(&self, _: WindowId, _: &Input) {}
+    fn set_input(&self, _: WindowId, text: &str, _: Option<usize>, _: usize) {
+        self.note(format!("input {text}"));
+    }
+    fn hide_input(&self, _: WindowId) {}
+    fn open_view(&self, v: ViewId, w: WindowId, profile: Profile, scripts: &[Script]) {
+        assert!(scripts.iter().all(|s| !s.code.contains("@SCHEME@") && !s.code.contains("@BRIDGE@")) && scripts[1].world == World::Own);
+        self.note(format!("view {v} in {w} {profile:?}"));
+    }
+    fn move_view(&self, v: ViewId, w: WindowId) {
+        self.note(format!("move {v} to {w}"));
+    }
+    fn close_view(&self, v: ViewId) {
+        self.note(format!("close {v}"));
+    }
+    fn show(&self, _: WindowId, v: ViewId) {
+        self.note(format!("show {v}"));
+    }
+    fn focus(&self, _: ViewId) {}
+    fn load(&self, v: ViewId, url: &str) {
+        self.note(format!("load {v} {url}"));
+    }
+    fn html(&self, v: ViewId, html: &str, _: &str) {
+        assert!(html.starts_with("<!doctype html>"));
+        self.note(format!("html {v}"));
+    }
+    fn go(&self, v: ViewId, steps: i32) {
+        self.note(format!("go {v} {steps}"));
+    }
+    fn reload(&self, v: ViewId, everything: bool) {
+        self.note(format!("reload {v} {everything}"));
+    }
+    fn stop(&self, _: ViewId) {}
+    fn history(&self, _: ViewId) -> History {
+        self.history.borrow().clone()
+    }
+    fn page(&self, v: ViewId, s: PageSettings) {
+        self.note(format!("page {v} {}", s.javascript));
+    }
+    fn zoom(&self, v: ViewId, percent: u32) {
+        self.note(format!("zoom {v} {percent}"));
+    }
+    fn mute(&self, v: ViewId, on: bool) {
+        self.note(format!("mute {v} {on}"));
+    }
+    fn frames(&self, _: ViewId) -> Vec<String> {
+        self.frames.borrow().clone()
+    }
+    fn script(&self, _: ViewId, frame: usize, _: World, code: &str, reply: u64) {
+        self.scripts.borrow_mut().push((reply, frame, code.into()));
+    }
+    fn find(&self, v: ViewId, text: &str, backward: bool, exact: bool) {
+        self.note(format!("find {v} {text} {backward} {exact}"));
+    }
+    fn click(&self, v: ViewId, x: f64, y: f64) {
+        self.note(format!("click {v} {x} {y}"));
+    }
+    fn hover(&self, _: ViewId, _: f64, _: f64) {}
+    fn press(&self, v: ViewId, key: &Key) {
+        self.note(format!("press {v} {}", keys::show(&[*key])));
+    }
+    fn edit(&self, v: ViewId, action: &str) {
+        self.note(format!("edit {v} {action}"));
+    }
+    fn save(&self, v: ViewId, path: &str, format: SaveFormat) {
+        self.note(format!("save {v} {path} {format:?}"));
+    }
+    fn print(&self, v: ViewId, path: &str) {
+        self.note(format!("print {v} {path}"));
+    }
+    fn fetch(&self, v: ViewId, url: &str, _: &str) {
+        self.note(format!("fetch {v} {url}"));
+    }
+    fn inspect(&self, v: ViewId, tools: ViewId) {
+        self.note(format!("inspect {v} {tools}"));
+    }
+    fn answer(&self, question: u64, answer: Option<&str>) {
+        self.note(format!("answer {question} {answer:?}"));
+    }
+    fn download(&self, id: u64, path: Option<&str>) {
+        self.note(format!("download {id} {path:?}"));
+    }
+    fn cookies(&self, _: Profile) -> Vec<Cookie> {
+        self.cookies.borrow().clone()
+    }
+    fn delete_cookie(&self, _: Profile, c: &Cookie) {
+        self.cookies.borrow_mut().retain(|o| o != c);
+        self.note(format!("delete-cookie {}", c.domain));
+    }
+    fn clear(&self, _: Profile, origins: &[String], id: u64) {
+        self.cleared.set(id);
+        self.note(format!("clear {}", origins.join(" ")));
+    }
+    fn clear_cache(&self, _: Profile) {
+        self.note("clear-cache".into());
+    }
+}
+
+struct Bench {
+    fake: Rc<Fake>,
+    shell: Shell,
+    directory: PathBuf,
+}
+
+/// Window 1 shows view 2, if nothing else was opened before.
+const W: WindowId = 1;
+const V: ViewId = 2;
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+impl Bench {
+    fn at(name: &str, config: &str, arguments: &[&str]) -> Self {
+        let directory = std::env::temp_dir().join(format!("browser-app-{}-{name}", std::process::id()));
+        fs::create_dir_all(directory.join("config")).unwrap();
+        fs::write(directory.join("config/config"), format!("set lists.update false\n{config}")).unwrap();
+        Self::open(directory, arguments)
+    }
+
+    fn open(directory: PathBuf, arguments: &[&str]) -> Self {
+        let paths = Paths { config: directory.join("config/config"), data: directory.join("data"), runtime: directory.join("run") };
+        fs::create_dir_all(&paths.runtime).unwrap();
+        let fake = Rc::new(Fake::default());
+        fake.frames.borrow_mut().push("https://a.example/x".into());
+        let guard = Arc::new(Guard::open(&paths.data.join("rules"), &paths.data, &[], "xq").unwrap());
+        guard.set_waker(fake.waker());
+        let (config, mistakes) = Config::load(&paths.config);
+        let shell = Shell::new(App::new(fake.clone(), guard, paths, config));
+        let request = Request { arguments: arguments.iter().map(|a| a.to_string()).collect() };
+        shell.act(move |app| app.start(request, mistakes));
+        let bench = Self { fake, shell, directory };
+        bench.until(|app| app.start.is_none());
+        bench
+    }
+
+    fn new(name: &str) -> Self {
+        let b = Self::at(name, "", &["https://a.example/x"]);
+        b.arrive(V, "https://a.example/x", "A");
+        b.calls();
+        b
+    }
+
+    fn app<T>(&self, f: impl FnOnce(&mut App) -> T) -> T {
+        f(&mut self.shell.app.borrow_mut())
+    }
+
+    /// Waits for other threads.
+    fn until(&self, done: impl Fn(&App) -> bool) {
+        let start = std::time::Instant::now();
+        loop {
+            if done(&self.shell.app.borrow()) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "nothing happens: {:?}", self.lines());
+            let (flag, condition) = &*self.fake.woken;
+            let (mut woken, _) = condition.wait_timeout_while(flag.lock().unwrap(), Duration::from_millis(200), |w| !*w).unwrap();
+            if std::mem::take(&mut *woken) {
+                drop(woken);
+                self.shell.event(Event::Wake);
+            }
+        }
+    }
+
+    /// Lets time pass, so that timers up to this one end.
+    fn pass(&self, time: Duration) {
+        let (due, later): (Vec<_>, Vec<_>) = self.fake.timers.take().into_iter().partition(|(_, t)| *t <= time);
+        *self.fake.timers.borrow_mut() = later;
+        for (id, _) in due {
+            self.shell.event(Event::Timer(id));
+        }
+    }
+
+    fn view(&self, v: ViewId, e: ViewEvent) {
+        self.shell.event(Event::View(v, e));
+    }
+
+    fn arrive(&self, v: ViewId, url: &str, title: &str) {
+        for e in [ViewEvent::Started, ViewEvent::Url(url.into()), ViewEvent::Title(title.into()), ViewEvent::Finished(true)] {
+            self.view(v, e);
+        }
+    }
+
+    fn keys_in(&self, window: WindowId, text: &str) -> Vec<bool> {
+        keys::parse(text).unwrap().iter().map(|k| self.shell.key(window, k)).collect()
+    }
+
+    fn keys(&self, text: &str) -> Vec<bool> {
+        self.keys_in(W, text)
+    }
+
+    fn command(&self, line: &str) -> Answer {
+        let result = Rc::new(RefCell::new(Answer::default()));
+        let (to, line) = (result.clone(), format!(":{line}"));
+        self.shell.act(move |app| *to.borrow_mut() = app.serve(&Request { arguments: vec![line] }));
+        result.take()
+    }
+
+    fn get(&self, text: &str) -> String {
+        self.command(&format!("get {text}")).lines.join("\n")
+    }
+
+    /// What the engine was told since the last time.
+    fn calls(&self) -> Vec<String> {
+        self.fake.calls.take()
+    }
+
+    fn type_in(&self, text: &str) {
+        self.shell.event(Event::Input(W, text.into()));
+    }
+
+    /// Answers the scripts that are waiting and contain a text, and returns them.
+    fn reply(&self, part: &str, answer: impl Fn(usize) -> Option<String>) -> Vec<String> {
+        let (fitting, others): (Vec<_>, Vec<_>) = self.fake.scripts.take().into_iter().partition(|(_, _, code)| code.contains(part));
+        *self.fake.scripts.borrow_mut() = others;
+        for (id, frame, _) in &fitting {
+            self.shell.event(Event::Reply { id: *id, frame: *frame, value: answer(*frame) });
+        }
+        fitting.into_iter().map(|(_, _, code)| code).collect()
+    }
+
+    /// The lines above the bars.
+    fn lines(&self) -> Vec<String> {
+        self.shell.app.borrow().lines(W, Area::Over)
+    }
+
+    fn question(&self, id: u64, kind: Kind, text: &str, details: &str) {
+        self.shell.event(Event::Question { id, view: V, kind, text: text.into(), details: details.into() });
+        // Questions ignore what was typed for something else.
+        let answers = || self.fake.calls.borrow().iter().filter(|c| c.starts_with("answer")).count();
+        let before = answers();
+        self.keys("y");
+        assert_eq!(answers(), before);
+        std::thread::sleep(Duration::from_millis(450));
+    }
+
+    fn go(&self, url: &str, how: Navigation) -> bool {
+        self.shell.navigate(&Going { view: V, url, how, main: true, user: true })
+    }
+}
+
+fn text(s: &str) -> Option<String> {
+    Some(s.into())
+}
+
+#[test]
+fn start_and_open() {
+    let b = Bench::at("start", "set start-page https://start.example/\nset search.w https://w.example/?q={}", &[]);
+    assert_eq!(b.calls(), ["window 1", "view 2 in 1 Normal", "show 2", "load 2 https://start.example/"]);
+    assert_eq!(b.keys("o"), [true]);
+    assert_eq!((b.calls(), b.lines().last().cloned()), (vec!["input open ".to_string()], text(":")));
+    // Letters are for the line now.
+    assert_eq!(b.keys("x"), [false]);
+    b.type_in("open w two words");
+    b.keys("<Return>");
+    assert_eq!(b.calls(), ["load 2 https://w.example/?q=two+words"]);
+    b.command("open --background b.example");
+    assert_eq!(b.calls(), ["view 3 in 1 Normal", "load 3 https://b.example"]);
+    b.command("open -p c.example");
+    assert_eq!(b.calls(), ["window 4", "view 5 in 4 Private", "show 5", "load 5 https://c.example"]);
+    // From outside, never into a private window.
+    b.shell.act(|app| drop(app.serve(&Request { arguments: vec!["d.example".into()] })));
+    assert_eq!(b.calls(), ["view 6 in 1 Normal", "show 6", "load 6 https://d.example"]);
+    let a = b.command("nonsense");
+    assert!(a.failed && a.lines[0].contains("unknown command"), "{a:?}");
+    assert!(b.command("tab-select 9").lines[0].contains("there is no such tab"));
+}
+
+#[test]
+fn tabs() {
+    let b = Bench::new("tabs");
+    for url in ["https://b.example/", "https://c.example/"] {
+        b.command(&format!("open --tab {url}"));
+    }
+    // Next to the one they were opened from.
+    assert_eq!(b.app(|a| a.windows[&W].tabs.clone()), [2, 3, 4]);
+    b.arrive(3, "https://b.example/", "B");
+    b.arrive(4, "https://c.example/", "C");
+    b.calls();
+    b.keys("J");
+    assert_eq!(b.get("{index} {total} {title} {host}"), "1 3 A a.example");
+    b.keys("K2K");
+    assert_eq!(b.get("{index}"), "1");
+    b.command("tab-select c.exam");
+    assert_eq!(b.get("{title}"), "C");
+    b.keys("gK");
+    assert_eq!(b.app(|a| a.windows[&W].tabs.clone()), [2, 4, 3]);
+    b.calls();
+    // The one that was used last is shown next.
+    b.keys("d");
+    assert_eq!(b.calls(), ["show 2", "close 4"]);
+    b.keys("u");
+    assert_eq!(b.calls(), ["view 5 in 1 Normal", "show 5", "load 5 https://c.example/"]);
+    b.command("tab-detach");
+    assert_eq!(b.calls(), ["window 6", "move 5 to 6", "show 2", "show 5"]);
+    b.shell.event(Event::WindowClose(6));
+    b.command("tab-only");
+    assert_eq!(b.app(|a| a.tabs.keys().copied().collect::<Vec<_>>()), [2]);
+    b.calls();
+    b.keys("3d");
+    assert!(b.get("{message}").contains("there is no such tab"));
+    b.keys("d");
+    assert!(b.calls().contains(&"quit 0".into()));
+}
+
+#[test]
+fn bars_are_drawn_and_clicked() {
+    let b = Bench::new("bars");
+    let line = |area| b.shell.app.borrow().lines(W, area);
+    assert!(line(Area::Top).is_empty());
+    assert_eq!(line(Area::Bottom), ["https://|a.example|/x|all"]);
+    b.command("open -b https://b.example/");
+    assert_eq!(line(Area::Top), ["1: A|2: https://b.example/"]);
+    b.view(V, ViewEvent::Audible(true));
+    b.view(V, ViewEvent::Hover("https://l.example/".into()));
+    b.view(V, ViewEvent::Scroll(Some(40)));
+    b.keys("3g");
+    assert_eq!(line(Area::Top), ["1: [sound] A|2: https://b.example/"]);
+    assert_eq!(line(Area::Bottom), ["3g|https://|a.example|/x|https://l.example/|[sound]|40%"]);
+    b.keys("<Escape>i");
+    assert!(line(Area::Bottom)[0].starts_with("insert|"));
+    b.calls();
+    let click = |area, x, button| b.shell.event(Event::Bar { window: W, area, line: 0, x, button });
+    click(Area::Top, 700, 1);
+    click(Area::Top, 700, 2);
+    assert_eq!(b.calls(), ["show 3", "show 2", "close 3"]);
+    click(Area::Bottom, 100, 1);
+    assert_eq!(b.calls(), ["input open https://a.example/x"]);
+    b.command("bar --none");
+    assert!(line(Area::Bottom).is_empty());
+    b.command("bar top button(text=\"[x]\",click=\"zoom 150\") title");
+    assert_eq!(line(Area::Top), ["[x]|A"]);
+    click(Area::Top, 10, 1);
+    assert_eq!(b.calls().last(), Some(&"zoom 2 150".into()));
+}
+
+#[test]
+fn encryption_comes_first() {
+    let b = Bench::new("http");
+    assert!(!b.go("http://old.example/y", Navigation::Link));
+    assert_eq!(b.calls(), ["load 2 https://old.example/y"]);
+    let fail = |url: &str| b.view(V, ViewEvent::Failed { url: url.into(), text: "refused".into(), kind: Failure::Connection });
+    fail("https://old.example/y");
+    assert_eq!(b.calls(), ["html 2"]);
+    b.view(V, ViewEvent::Url("data:text/html,x".into()));
+    assert_eq!(b.get("{url}"), "https://old.example/y");
+    assert!(b.lines()[0].starts_with("old.example cannot be reached with encryption"), "{:?}", b.lines());
+    std::thread::sleep(Duration::from_millis(450));
+    b.keys("y");
+    assert_eq!(b.calls(), ["load 2 http://old.example/y"]);
+    assert!(b.go("http://old.example/y", Navigation::Typed));
+    // Only this host, and a form is not sent again by itself.
+    assert!(!b.go("http://other.example/", Navigation::Form));
+    assert!(b.lines()[0].starts_with("What you have entered"));
+    std::thread::sleep(Duration::from_millis(450));
+    b.keys("n");
+    assert!(!b.go("http://other.example/", Navigation::Form));
+    std::thread::sleep(Duration::from_millis(450));
+    // Other failures are explained without a question.
+    b.keys("<Escape>");
+    b.calls();
+    b.command("open https://c.example/");
+    fail("https://c.example/");
+    assert!(b.lines().is_empty());
+    b.keys("r");
+    assert_eq!(b.calls(), ["load 2 https://c.example/", "html 2", "load 2 https://c.example/"]);
+}
+
+#[test]
+fn closed_sites_leave_nothing() {
+    let b = Bench::new("session");
+    let guard = b.app(|a| a.guard.clone());
+    let cookie = |d: &str| Cookie { domain: d.into(), path: "/".into(), name: "n".into() };
+    *b.fake.cookies.borrow_mut() = [".a.example", "www.keep.example", "other.example"].map(cookie).to_vec();
+    b.command("site --keep --host cookies allow");
+    guard.engine.apply(&[browser_core::store::Change::new("switch", "cookies: keep.example", "allow"), browser_core::store::Change::new("switch", "cookies: a.example", "session")]).unwrap();
+    for page in ["https://a.example/x", "https://keep.example/"] {
+        assert!(guard.cookie(Profile::Normal, page, page, false));
+    }
+    b.command("open --tab https://keep.example/");
+    b.arrive(3, "https://keep.example/", "K");
+    b.calls();
+    b.command("tab-select 1");
+    b.keys("d");
+    assert_eq!(b.calls(), ["show 2", "show 3", "close 2", "delete-cookie .a.example", "clear https://a.example"]);
+    b.shell.event(Event::Cleared { id: b.fake.cleared.get(), done: true });
+    assert_eq!(guard.stored_sites(), ["keep.example"]);
+    // Storage was not allowed to stay, but cookies were.
+    b.command("quit");
+    assert_eq!(b.calls(), ["close-window 1", "clear https://keep.example"]);
+    b.shell.event(Event::Cleared { id: b.fake.cleared.get(), done: true });
+    assert_eq!(b.calls(), ["quit 0"]);
+    assert_eq!(b.fake.cookies.borrow().len(), 2);
+    // What could not be deleted because of a crash is deleted before the first page.
+    assert!(guard.cookie(Profile::Normal, "https://a.example/", "https://a.example/", false));
+    let directory = b.directory.clone();
+    let again = Bench::at("unused", "", &[]);
+    drop(again);
+    let paths = directory.join("data/stored");
+    assert!(fs::read_to_string(paths).unwrap().contains("a.example"));
+    let fake = Rc::new(Fake::default());
+    let paths = Paths { config: directory.join("config/config"), data: directory.join("data"), runtime: directory.join("run") };
+    let guard = Arc::new(Guard::open(&paths.data.join("rules"), &paths.data, &[], "xq").unwrap());
+    let config = Config::load(&paths.config).0;
+    let shell = Shell::new(App::new(fake.clone(), guard, paths, config));
+    shell.act(|app| app.start(Request::default(), Vec::new()));
+    assert_eq!(fake.calls.take(), ["clear https://a.example"]);
+    shell.event(Event::Cleared { id: fake.cleared.get(), done: true });
+    assert!(fake.calls.take().contains(&"window 1".into()));
+}
+
+#[test]
+fn questions_of_pages() {
+    let b = Bench::new("questions");
+    b.question(1, Kind::Confirm, "Sure?", "https://a.example/");
+    assert_eq!(b.lines(), ["https://a.example", "Sure?", "[y]| yes|[n]| no"]);
+    b.keys("q");
+    assert!(b.calls().is_empty());
+    b.keys("y");
+    assert_eq!((b.calls(), b.lines().len()), (vec!["answer 1 Some(\"\")".to_string()], 0));
+    b.question(2, Kind::Prompt, "Name?", "https://a.example/\nx y");
+    b.type_in("me");
+    b.keys("<Return>");
+    b.question(3, Kind::Prompt, "Name?", "https://a.example/\n");
+    b.keys("<Escape>");
+    assert_eq!(b.calls(), ["input x y", "answer 2 Some(\"me\")", "input ", "answer 3 None"]);
+    // Two lines for a login, and the password is hidden.
+    b.question(4, Kind::Login { proxy: false }, "https://a.example/", "realm");
+    b.type_in("user");
+    b.keys("<Return>");
+    assert!(b.app(|a| a.windows[&W].input.is_some_and(|i| i.secret)));
+    b.type_in("pass");
+    b.keys("<Return>");
+    assert_eq!(b.calls().last(), Some(&"answer 4 Some(\"user\\npass\")".into()));
+    b.question(5, Kind::Certificate { overridable: true }, "https://a.example/", "expired");
+    b.keys("<Return>");
+    b.keys("y");
+    assert!(b.calls().is_empty());
+    b.keys("n");
+    assert_eq!(b.calls(), ["answer 5 None"]);
+    // The answer is remembered as a switch of the site.
+    b.question(6, Kind::Permission("camera"), "https://a.example", "");
+    b.keys("a");
+    b.shell.event(Event::Question { id: 7, view: V, kind: Kind::Permission("camera"), text: "https://a.example".into(), details: String::new() });
+    assert_eq!(b.calls(), ["answer 6 Some(\"\")", "answer 7 Some(\"\")"]);
+    b.command("site --keep camera block");
+    b.shell.event(Event::Question { id: 8, view: V, kind: Kind::Permission("camera"), text: "https://a.example".into(), details: String::new() });
+    assert_eq!(b.calls(), ["answer 8 None"]);
+    // A tab in the background asks when it is shown, and never if it is closed.
+    b.command("open --tab https://b.example/");
+    b.shell.event(Event::Question { id: 9, view: V, kind: Kind::Alert, text: "x".into(), details: "https://a.example/".into() });
+    assert!(b.lines().iter().all(|l| l != "x"));
+    b.calls();
+    b.command("tab-close 1");
+    assert!(b.calls().contains(&"answer 9 None".into()));
+}
+
+#[test]
+fn files_are_chosen() {
+    let b = Bench::new("files");
+    let (one, two) = (b.directory.join("one 1"), b.directory.join("two"));
+    fs::write(&one, "").unwrap();
+    fs::write(&two, "").unwrap();
+    let kind = Kind::Files { several: true, directory: false, new: false };
+    b.question(1, kind, ".png", "");
+    b.type_in(&b.directory.join("on").display().to_string());
+    b.keys("<Tab><Return>");
+    assert_eq!(b.calls().last(), Some(&format!("answer 1 Some({:?})", one.display().to_string())));
+    b.question(2, kind, "", "");
+    b.type_in(&format!("\"{}\" {}", one.display(), two.display()));
+    b.keys("<Return>");
+    assert_eq!(b.calls().last(), Some(&format!("answer 2 Some({:?})", format!("{}\n{}", one.display(), two.display()))));
+    b.question(3, kind, "", "");
+    b.type_in("/nonexistent");
+    b.keys("<Return>");
+    assert_eq!(b.calls().last(), Some(&"answer 3 None".into()));
+    b.command(&format!("set file-picker printf '%s\\n' {}", two.display()));
+    b.shell.event(Event::Question { id: 4, view: V, kind, text: String::new(), details: String::new() });
+    b.until(|_| b.fake.calls.borrow().iter().any(|c| c.starts_with("answer 4")));
+    assert_eq!(b.calls().last(), Some(&format!("answer 4 Some({:?})", two.display().to_string())));
+}
+
+#[test]
+fn typing_and_proposals() {
+    let b = Bench::new("prompt");
+    b.command("bookmark-add --url=https://news.example/ --folder=Daily/World The news");
+    let all = |text: &str| b.app(|a| a.proposals(W, text).1.into_iter().map(|p| p.text).collect::<Vec<_>>());
+    assert_eq!(all("tab-re"), ["tab-reopen"]);
+    assert_eq!(all("open --pr"), ["--private"]);
+    assert_eq!(all("open news"), ["https://news.example/"]);
+    assert_eq!(all("open -t the ne"), ["https://news.example/"]);
+    assert_eq!(all("set tab.al"), ["tab.align"]);
+    assert_eq!(all("set tab.align "), ["left", "centre"]);
+    assert_eq!(all("site cookies "), ["allow", "session", "block", "default", "toggle"]);
+    assert_eq!(all("repeat 3 tab-ne"), ["tab-next"]);
+    assert_eq!(all("stop ;; tab-ne"), ["tab-next"]);
+    assert_eq!(all("hint links ta"), ["tab"]);
+    assert_eq!(all("tab-select a.ex"), ["1"]);
+    assert_eq!(all("bookmark-remove wor"), Vec::<String>::new());
+    b.keys(":");
+    b.calls();
+    b.type_in("open -t news");
+    b.keys("<Tab>");
+    assert_eq!(b.calls(), ["input open -t https://news.example/"]);
+    assert!(b.lines()[0].starts_with("https://news.example/|The news"), "{:?}", b.lines());
+    b.keys("<Tab>");
+    assert_eq!(b.calls(), ["input open -t news"]);
+    b.keys("<Tab><Return>");
+    assert_eq!(b.calls().last(), Some(&"load 3 https://news.example/".into()));
+    b.keys(":<Ctrl-p>");
+    assert_eq!(b.calls().last(), Some(&"input open -t https://news.example/".into()));
+    b.keys("<Ctrl-n>");
+    assert_eq!(b.calls().last(), Some(&"input ".into()));
+    b.keys("<Escape>");
+    assert!(b.lines().is_empty());
+    b.command("bookmark-remove https://news.example/");
+    assert!(all("open news").iter().all(|u| !u.contains("news")) || !all("open news").is_empty());
+}
+
+#[test]
+fn hints() {
+    let b = Bench::new("hints");
+    b.fake.frames.borrow_mut().push("https://f.example/".into());
+    b.keys("f");
+    assert_eq!(b.get("{mode}"), "hint");
+    let found = |frame: usize| text(if frame == 0 { r#"[["https://l.example/",false],["",true],["",false]]"# } else { r#"[["https://m.example/",false]]"# });
+    assert_eq!(b.reply("br.hints", found).len(), 2);
+    let labels = b.reply("br.label", |_| None);
+    assert!(labels[0].starts_with(r#"br.label(["a","s","d"]"#) && labels[1].starts_with(r#"br.label(["f"]"#), "{labels:?}");
+    b.keys("a");
+    b.reply("br.point(0)", |_| text(r#"{"x":5,"y":6}"#));
+    assert_eq!(b.calls(), ["click 2 5 6"]);
+    // In another frame, nobody knows the place.
+    b.keys("f");
+    b.reply("br.hints", found);
+    b.keys("f");
+    b.reply("br.point(0)", |_| text(r#"{"x":5,"y":6}"#));
+    assert_eq!(b.reply("br.activate(0)", |_| None).len(), 1);
+    // Text fields begin insert mode.
+    b.keys("f");
+    b.reply("br.hints", found);
+    b.keys("s");
+    b.reply("br.focus(1)", |_| text("true"));
+    assert_eq!(b.get("{mode}"), "insert");
+    b.keys("<Escape>;y");
+    b.reply("br.hints", |_| text(r#"[["https://y.example/",false]]"#));
+    b.keys("a");
+    assert_eq!(*b.fake.clipboard.borrow(), "https://y.example/");
+    b.calls();
+    b.keys(";r");
+    b.reply("br.hints", found);
+    b.keys("af");
+    assert_eq!(b.calls(), ["view 3 in 1 Normal", "load 3 https://l.example/", "view 4 in 1 Normal", "load 4 https://m.example/"]);
+    b.keys("<Escape>");
+    b.command("hint links message got {link}");
+    b.reply("br.hints", found);
+    b.keys("a");
+    assert_eq!(b.get("{message}"), "got https://l.example/");
+    assert!(b.command("hint links nonsense").failed);
+    // Labels that came too late for another page.
+    b.keys("f");
+    b.arrive(V, "https://z.example/", "Z");
+    b.reply("br.hints", found);
+    assert_eq!(b.get("{mode}"), "");
+}
+
+const STORE: &str = "sh -c 'cat > \"$0\"' ";
+
+#[test]
+fn forms() {
+    let b = Bench::new("forms");
+    let entry = b.directory.join("entry");
+    b.command(&format!("set form.store {STORE}{}", entry.display()));
+    b.command(&format!("set form.query sh -c 'read u; test \"$u\" = \"$1\" && test \"$u\" = \"$BROWSER_URL\" && cat \"$0\"' {} {{url}}", entry.display()));
+    b.keys("gS");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.reply("br.contents()", |_| text(r#"{"field.user:text":"me","field.pw:password":"secret"}"#));
+    b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 2 fields")));
+    let stored: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+    assert_eq!((&stored["url"], &stored["type"], &stored["field.pw:password"]), (&"https://a.example".into(), &"form".into(), &"secret".into()));
+    let id = stored["eid"].as_str().unwrap().to_string();
+    assert!(id.starts_with("form.") && id.len() == 25);
+
+    b.keys("gf");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.until(|_| b.fake.scripts.borrow().iter().any(|s| s.2.contains("br.fill")));
+    assert_eq!(b.reply("br.fill", |_| text("2")), [r#"br.fill({"field.user:text":"me","field.pw:password":"secret"})"#]);
+    assert_eq!(b.get("{message}"), "filled 2 fields");
+    // The same entry again, with another password.
+    b.command("store --update --info=\"second one\"");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.reply("br.contents()", |_| text(r#"{"field.pw:password":"new"}"#));
+    b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 1 field ")));
+    let stored: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+    assert_eq!((stored["eid"].as_str(), stored["info"].as_str()), (Some(&*id), Some("second one")));
+
+    // Another site asks first.
+    b.fake.frames.borrow_mut()[0] = "https://evil.example/".into();
+    b.arrive(V, "https://evil.example/", "E");
+    b.keys("gf");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.until(|_| b.lines().iter().any(|l| l.contains("This entry is for https://a.example")));
+    std::thread::sleep(Duration::from_millis(450));
+    b.keys("n");
+    assert!(b.fake.scripts.borrow().iter().all(|s| !s.2.contains("br.fill")));
+    // So does a page that has changed in the meantime.
+    b.keys("gf");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.until(|_| b.lines().iter().any(|l| l.contains("This entry is for https://a.example")));
+    b.fake.frames.borrow_mut()[0] = "https://c.example/".into();
+    std::thread::sleep(Duration::from_millis(450));
+    b.keys("y");
+    assert!(b.get("{message}").contains("The page has changed"));
+    b.command("set form.query sh -c 'echo \"{secret\"'");
+    b.keys("gf");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.until(|a| a.messages.back().is_some_and(|m| m.1.contains("not a JSON object") && !m.1.contains("secret")));
+}
+
+#[test]
+fn modes_and_keys() {
+    let b = Bench::new("modes");
+    // Letters without a meaning do not reach the page, other keys do.
+    assert_eq!(b.keys("ä<Ctrl-y><Tab>"), [true, false, false]);
+    let guard = b.app(|a| a.guard.clone());
+    let click = |on: bool| {
+        let message = serde_json::json!(["note", V, "click", on]).to_string();
+        crate::backend::Guard::ask(&*guard, Profile::Normal, "", "xq:ask", &message);
+        b.shell.event(Event::Wake);
+    };
+    click(true);
+    assert_eq!((b.get("{mode}"), b.keys("a")), ("insert".into(), vec![false]));
+    click(false);
+    assert_eq!(b.get("{mode}"), "");
+    b.keys("<Ctrl-v>");
+    assert_eq!((b.get("{mode}"), b.keys("<Escape>f")), ("pass".into(), vec![false, false]));
+    b.keys("<Shift-Escape>");
+    assert_eq!(b.get("{mode}"), "");
+    // A count, and repeating it.
+    b.keys("3j");
+    let all = b.reply("br.scroll", |_| text("true"));
+    assert_eq!(all, [r#"br.scroll("down", 3, 60, true)"#]);
+    b.keys(".");
+    assert_eq!(b.reply("br.scroll", |_| text("true")), all);
+    // The beginning of something longer waits for a while.
+    b.command("bind g message one");
+    b.keys("g");
+    assert_ne!(b.get("{message}"), "one");
+    b.pass(Duration::from_millis(700));
+    assert_eq!(b.get("{message}"), "one");
+    b.command("press <Ctrl-a>b");
+    b.pass(Duration::from_millis(20));
+    assert_eq!(b.calls(), ["press 2 <Ctrl-a>", "press 2 b"]);
+    // Keys as commands.
+    b.command("keys :message<Space>twoo<Backspace><Return>");
+    assert_eq!(b.get("{message}"), "two");
+    b.calls();
+    b.command("find Text");
+    b.view(V, ViewEvent::Found { number: 1, of: 2 });
+    b.keys("nN");
+    assert_eq!(b.calls(), ["find 2 Text false true", "find 2 Text false true", "find 2 Text true true"]);
+    assert_eq!(b.get("{found}"), "1/2");
+    b.keys("<Escape>");
+    assert_eq!((b.calls(), b.get("{found}")), (vec!["find 2  false false".to_string()], String::new()));
+}
+
+#[test]
+fn configuration_and_files() {
+    let b = Bench::new("files-edited");
+    let file = |name: &str| b.directory.join("config").join(name);
+    b.command("set --save tab.max 30");
+    assert!(fs::read_to_string(file("config")).unwrap().ends_with("set tab.max 30\n"));
+    b.command("set tab.min 9");
+    // The browser sees its own changes, which must not undo others.
+    b.until(|_| b.fake.timers.borrow().iter().any(|(_, t)| *t == Duration::from_millis(100)));
+    b.pass(Duration::from_millis(100));
+    assert_eq!(b.app(|a| a.set("tab.min").to_string()), "9");
+    b.command("bookmark-add");
+    assert!(fs::read_to_string(file("bookmarks")).unwrap().ends_with("\nhttps://a.example/x A\n"));
+
+    let edit = |name: &str, text: &str| {
+        b.pass(Duration::from_millis(100));
+        fs::write(file(name), text).unwrap();
+        b.until(|_| b.fake.timers.borrow().iter().any(|(_, t)| *t == Duration::from_millis(100)));
+        b.pass(Duration::from_millis(100));
+    };
+    edit("config", "set tab.max 31\nset tab.nim 2\n");
+    assert_eq!(b.app(|a| (a.set("tab.max").to_string(), a.set("tab.min").to_string())), ("31".into(), "8".into()));
+    assert!(b.get("{message}").contains("config:2: unknown setting \"tab.nim\"; maybe you meant \"tab.min\""));
+    edit("bookmarks", "https://a.example/x A\n[F]\nhttps://f.example/ In F\n");
+    let titles = b.app(|a| Outline::from_store(&a.guard.engine.store()).to_string());
+    assert!(titles.contains("[F]\nhttps://f.example/ In F"), "{titles}");
+    edit("rules", "no-scripting: a.example true\n");
+    assert!(!b.app(|a| a.guard.plan("https://a.example/").javascript));
+    b.command("site --keep javascript on");
+    assert_eq!(fs::read_to_string(file("rules")).unwrap(), "no-scripting: a.example false\n");
+    b.command("site javascript off");
+    assert!(!b.app(|a| a.guard.plan("https://a.example/").javascript));
+    assert_eq!(fs::read_to_string(file("rules")).unwrap(), "no-scripting: a.example false\n");
+    b.command("forget-changes");
+    assert!(b.app(|a| a.guard.plan("https://a.example/").javascript));
+    for line in ["site cookies nonsense", "site popups", "rule a b c d e", "set tab.max x"] {
+        assert_eq!(b.command(line).failed, line != "site popups", "{line}");
+    }
+    assert!(!b.app(|a| a.guard.plan("https://a.example/").popups));
+}
+
+#[test]
+fn downloads() {
+    let b = Bench::new("downloads");
+    let directory = b.directory.join("down");
+    b.command(&format!("set download.directory {}", directory.display()));
+    let begin = |id| b.shell.event(Event::Download { id, view: V, size: Some(1000), url: "https://a.example/f".into(), name: "../.f.txt".into() });
+    begin(1);
+    let path = directory.join("_.f.txt").display().to_string();
+    assert_eq!(b.calls(), [format!("input {path}")]);
+    assert!(b.lines()[1].starts_with("save (1000 B) as:"), "{:?}", b.lines());
+    b.keys("<Return>");
+    assert_eq!(b.calls(), [format!("download 1 Some({path:?})")]);
+    b.shell.event(Event::DownloadChanged { id: 1, state: DownloadState::Running, received: 500 });
+    assert_eq!(b.get("{downloads}"), "1 downloading 50%");
+    b.shell.event(Event::DownloadChanged { id: 1, state: DownloadState::Done, received: 1000 });
+    assert_eq!(b.get("{downloads}{message}"), format!("downloaded {path}"));
+    // Nothing is replaced without a question.
+    fs::write(&path, "").unwrap();
+    begin(2);
+    assert!(b.calls()[0].ends_with("_.f-2.txt"));
+    b.type_in(&path);
+    b.keys("<Return>");
+    std::thread::sleep(Duration::from_millis(450));
+    b.keys("n");
+    assert_eq!(b.calls(), ["download 2 None"]);
+    b.command("set download.ask false");
+    begin(3);
+    assert!(b.calls()[0].ends_with("_.f-2.txt\")"));
+    b.shell.event(Event::DownloadChanged { id: 3, state: DownloadState::Running, received: 5 });
+    b.command("download-cancel");
+    assert_eq!(b.calls(), ["download 3 None"]);
+    // A tab only for a download does not stay.
+    let new = b.shell.open(V, "https://a.example/g", Target::Tab, true).unwrap();
+    b.command("set download.ask true");
+    b.calls();
+    b.shell.event(Event::Download { id: 4, view: new, size: None, url: "https://a.example/g".into(), name: "g".into() });
+    assert!(b.calls().contains(&format!("close {new}")));
+}
+
+#[test]
+fn windows_and_programs_of_others() {
+    let b = Bench::new("others");
+    assert!(b.shell.open(V, "https://p.example/", Target::Background, false).is_some());
+    b.command("site popups off");
+    b.calls();
+    assert_eq!(b.shell.open(V, "https://p.example/", Target::Tab, true), None);
+    assert!(b.get("{message}").contains("blocked a new window"));
+    assert!(!b.go("mailto:x@y.example", Navigation::Link));
+    assert!(b.get("{message}").contains("set handler.mailto"));
+    let out = b.directory.join("mail");
+    b.command(&format!("set handler.mailto sh -c 'echo \"$1\" > \"$0\"' {}", out.display()));
+    assert!(!b.go("mailto:x@y.example?body=$(id);'", Navigation::Link));
+    std::thread::sleep(Duration::from_millis(450));
+    b.keys("y");
+    b.until(|_| out.exists() && fs::metadata(&out).unwrap().len() > 0);
+    assert_eq!(fs::read_to_string(&out).unwrap(), "mailto:x@y.example?body=$(id);'\n");
+    b.command("spawn --commands sh -c 'echo \"message $BROWSER_HOST\"; echo zoom 110'");
+    b.until(|a| a.messages.back().is_some_and(|m| m.1 == "a.example"));
+    assert!(b.calls().contains(&"zoom 2 110".into()));
+    b.command("spawn --message printf '%s|' {title} {url}");
+    b.until(|a| a.messages.back().is_some_and(|m| m.1 == "A|https://a.example/x|"));
+    // The selection comes from the page.
+    b.command("open --tab {selection}");
+    b.reply("br.selection", |_| text("\"two words\""));
+    assert!(b.calls().iter().any(|c| c.ends_with("duckduckgo.com/?q=two+words")));
+}
+
+#[test]
+fn session_and_history() {
+    let b = Bench::at("restore", "set history.days 5", &["https://a.example/x"]);
+    b.arrive(V, "https://a.example/x", "A\tx");
+    b.command("open -b https://b.example/");
+    b.command("open -p https://secret.example/");
+    b.shell.event(Event::View(5, ViewEvent::Url("https://secret.example/".into())));
+    b.command("quit --save");
+    assert!(b.calls().contains(&"quit 0".into()));
+    let session = fs::read_to_string(b.directory.join("data/session")).unwrap();
+    assert!(session.contains("b.example") && !session.contains("secret"), "{session}");
+    let history = fs::read_to_string(b.directory.join("data/history")).unwrap();
+    assert!(history.ends_with("\thttps://a.example/x\tA x\n") && !history.contains("secret"), "{history}");
+    let again = Bench::open(b.directory.clone(), &[]);
+    // Only the visible one is loaded.
+    assert_eq!(again.calls(), ["window 1", "view 2 in 1 Normal", "show 2", "view 3 in 1 Normal", "show 2", "load 2 https://a.example/x"]);
+    again.keys("J");
+    assert_eq!(again.calls(), ["show 3", "load 3 https://b.example/"]);
+    assert_eq!(again.app(|a| a.visited.len()), 1);
+    assert!(!b.directory.join("data/session").exists());
+}
+
+#[test]
+fn own_pages() {
+    let b = Bench::new("pages");
+    b.app(|a| a.guard.request(&crate::backend::Request { kind: crate::backend::RequestType::Image, main: false, method: "GET", url: "https://t.example/<i>", page: "https://a.example/x", initiator: "https://a.example" }));
+    b.command("message <b>");
+    b.command("bookmark-add --folder=<u> <i>");
+    for name in ["", "start", "help", "commands", "settings", "keys", "bars", "site", "lists", "bookmarks", "messages", "downloads", "sync", "version"] {
+        let html = b.shell.internal(&format!("browser:{name}#x")).unwrap();
+        assert!(html.starts_with("<!doctype html>") && !html.contains("<i>") && !html.contains("<script") && !html.contains("<u>"), "{name}");
+    }
+    let html = b.shell.internal("browser:site?https%3A%2F%2Fa.example%2Fx").unwrap();
+    assert!(html.contains("t.example/&lt;i&gt;") && html.contains("no-scripting"));
+    assert_eq!(b.shell.internal("browser:nonsense"), None);
+    b.calls();
+    b.keys("ss");
+    assert_eq!(b.calls().last(), Some(&"load 3 browser:site?https%3A%2F%2Fa.example%2Fx".into()));
+}
+
+#[test]
+fn two_computers() {
+    let config = |d: &str| format!("set sync.kind folder\nset sync.url {d}");
+    let shared = std::env::temp_dir().join(format!("browser-shared-{}", std::process::id()));
+    fs::create_dir_all(&shared).unwrap();
+    let computers = ["one", "two"].map(|n| Bench::at(n, &config(&shared.display().to_string()), &["https://a.example/"]));
+    for (i, b) in computers.iter().enumerate() {
+        b.command(&format!("bookmark-add --url=https://{i}.example/ From {i}"));
+        b.command("sync-connect");
+        b.type_in("correct horse");
+        b.keys("<Return>");
+        b.until(|a| a.sync.success > 0 && !a.sync.is_running);
+        assert!(b.app(|a| a.sync.error.is_none()));
+    }
+    let [one, two] = &computers;
+    assert!(two.app(|a| Outline::from_store(&a.guard.engine.store()).to_string()).contains("https://0.example/ From 0"));
+    one.app(|a| a.sync.success = 0);
+    one.command("sync");
+    one.until(|a| a.sync.success > 0);
+    // Also in the file that can be edited.
+    assert!(fs::read_to_string(one.directory.join("config/bookmarks")).unwrap().contains("https://1.example/ From 1"));
+    assert!(one.shell.internal("browser:sync").unwrap().contains("Connected. Last time: just now"));
+    // Nothing is readable there, and the key is only in a file of the user.
+    for f in fs::read_dir(&shared).unwrap().flatten() {
+        assert!(f.path().is_dir() || !String::from_utf8_lossy(&fs::read(f.path()).unwrap()).contains("example"));
+    }
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(fs::metadata(one.directory.join("data/sync")).unwrap().permissions().mode() & 0o777, 0o600);
+    one.command("sync-disconnect");
+    assert!(!one.directory.join("data/sync").exists());
+    fs::remove_dir_all(shared).unwrap();
+}

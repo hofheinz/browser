@@ -150,9 +150,9 @@ protected:
             if (i.background.alpha()) p.fillRect(r, i.background);
             p.setFont(i.bold ? bold : barFont);
             p.setPen(i.foreground);
-            static const Qt::TextElideMode modes[] = {Qt::ElideNone, Qt::ElideRight, Qt::ElideMiddle, Qt::ElideLeft};
+            static const Qt::TextElideMode modes[] = {Qt::ElideRight, Qt::ElideLeft};
             static const Qt::Alignment sides[] = {Qt::AlignLeft, Qt::AlignHCenter, Qt::AlignRight};
-            const QString shown = p.fontMetrics().elidedText(i.text, modes[i.elide & 3], i.width);
+            const QString shown = p.fontMetrics().elidedText(i.text, modes[i.elide & 1], i.width);
             p.drawText(r, int(sides[qMin(i.align, 2)] | Qt::AlignVCenter) | Qt::TextSingleLine, shown);
         }
     }
@@ -198,14 +198,14 @@ struct View;
 class Window : public QWidget {
 public:
     explicit Window(uint32_t id) : id(id) {
-        for (uint8_t a = 0; a < 4; a++) bars[a] = new Bar(this, id, a);
-        input = new Input(bars[AreaOverBottom]);
+        for (uint8_t a = 0; a < 3; a++) bars[a] = new Bar(this, id, a);
+        input = new Input(bars[AreaOver]);
         QObject::connect(input, &QLineEdit::textEdited, this, [this](const QString &t) { emitEvent(EventInput, this->id, 0, 0, t.toUtf8()); });
         resize(1100, 800);
         setAutoFillBackground(true);
     }
     uint32_t id;
-    Bar *bars[4];
+    Bar *bars[3];
     Input *input;
     QWidget *current = nullptr;
     bool closing = false;
@@ -220,11 +220,9 @@ public:
         const QRect r = content();
         bars[AreaTop]->move(0, 0);
         bars[AreaBottom]->move(0, r.bottom() + 1);
-        bars[AreaOverBottom]->move(0, r.bottom() + 1 - bars[AreaOverBottom]->height());
-        bars[AreaOverTop]->move(0, r.top());
+        bars[AreaOver]->move(0, r.bottom() + 1 - bars[AreaOver]->height());
         if (current) current->setGeometry(r);
-        bars[AreaOverBottom]->raise();
-        bars[AreaOverTop]->raise();
+        bars[AreaOver]->raise();
     }
 
 protected:
@@ -249,18 +247,15 @@ std::unordered_map<uint32_t, Window *> windows;
 
 class Interceptor : public QWebEngineUrlRequestInterceptor {
 public:
-    Interceptor(QObject *parent, uint32_t profile) : QWebEngineUrlRequestInterceptor(parent), profile(profile) {}
+    explicit Interceptor(QObject *parent) : QWebEngineUrlRequestInterceptor(parent) {}
     void interceptRequest(QWebEngineUrlRequestInfo &info) override {
         const QByteArray method = info.requestMethod(), target = utf8(info.requestUrl()), page = utf8(info.firstPartyUrl()), from = utf8(info.initiator());
-        const Request r{profile, info.resourceType(), info.navigationType(), text(method), text(target), text(page), text(from)};
+        const Request r{info.resourceType(), info.navigationType(), text(method), text(target), text(page), text(from)};
         int32_t answer = 0;
         const QByteArray other = collected([&](void *to, Sink sink) { answer = call.request(&r, to, sink); });
         if (answer == 1) info.block(true);
         if (answer == 2) info.redirect(QUrl::fromEncoded(other));
     }
-
-private:
-    uint32_t profile;
 };
 
 class Answers : public QWebEngineUrlSchemeHandler {
@@ -378,7 +373,7 @@ Profile &profile(uint32_t id) {
     // Links to other programs arrive as navigations. What happens with them is not for the engine.
     s->setUnknownUrlSchemePolicy(QWebEngineSettings::AllowAllUnknownUrlSchemes);
     applySettings(e);
-    e->setUrlRequestInterceptor(new Interceptor(e, id));
+    e->setUrlRequestInterceptor(new Interceptor(e));
     auto *answers = new Answers(e, id);
     e->installUrlSchemeHandler(askScheme, answers);
     e->installUrlSchemeHandler("browser", answers);
@@ -600,9 +595,9 @@ Keys *keys = nullptr;
 // The widget of the engine inside of a view.
 QWidget *target(const View *v) { return v->widget->focusProxy() ? v->widget->focusProxy() : v->widget; }
 
-void sendMouse(const View *v, QEvent::Type type, QPointF at, Qt::MouseButton b, Qt::KeyboardModifiers m) {
+void sendMouse(const View *v, QEvent::Type type, QPointF at, Qt::MouseButton b) {
     QWidget *w = target(v);
-    QMouseEvent e(type, at, w->mapToGlobal(at), b, type == QEvent::MouseButtonPress ? Qt::MouseButtons(b) : Qt::NoButton, m);
+    QMouseEvent e(type, at, w->mapToGlobal(at), b, type == QEvent::MouseButtonPress ? Qt::MouseButtons(b) : Qt::NoButton, Qt::NoModifier);
     QApplication::sendEvent(w, &e);
 }
 
@@ -622,6 +617,8 @@ public:
             if (!host?.sendMessageToBackend || !api?.dispatchMessage) return 'wait';
             const original = api.dispatchMessage;
             window.cleared = 0;
+            // Everything but cookies, which are deleted one by one, as some may stay.
+            const types = 'file_systems,indexeddb,local_storage,shader_cache,websql,service_workers,cache_storage,interest_groups,shared_storage,storage_buckets';
             api.dispatchMessage = function (message, ...rest) {
                 let answer;
                 try { answer = JSON.parse(message); } catch { }
@@ -629,7 +626,7 @@ public:
                 window.cleared = answer.error ? NaN : window.cleared + 1;
             };
             origins.forEach((origin, i) => host.sendMessageToBackend(JSON.stringify({
-                id: 900000000 + i, method: 'Storage.clearDataForOrigin', params: { origin, storageTypes: 'all' } })));
+                id: 900000000 + i, method: 'Storage.clearDataForOrigin', params: { origin, storageTypes: types } })));
             return 'sent';
         })(%1))").arg(list);
         subject->setHtml(QStringLiteral("<!doctype html>"));
@@ -812,7 +809,7 @@ int32_t br_window_width(uint32_t id) {
 
 void br_draw(uint32_t id, uint8_t area, int32_t lines, int32_t height, uint32_t background, const Item *items, size_t count) {
     Window *w = window(id);
-    if (!w || area > 3) return;
+    if (!w || area > 2) return;
     Bar *b = w->bars[area];
     const bool moved = b->lines != lines || b->lineHeight != height;
     b->lines = lines;
@@ -830,7 +827,7 @@ void br_draw(uint32_t id, uint8_t area, int32_t lines, int32_t height, uint32_t 
 
 void br_input_show(uint32_t id, uint8_t area, int32_t line, int32_t x, int32_t width, bool secret, uint32_t foreground, uint32_t background) {
     Window *w = window(id);
-    if (!w || area > 3) return;
+    if (!w || area > 2) return;
     Bar *b = w->bars[area];
     Input *i = w->input;
     if (i->parentWidget() != b) i->setParent(b);
@@ -1010,19 +1007,18 @@ void br_find(uint32_t id, Text t, bool backward, bool exact) {
     if (exact) flags |= QWebEnginePage::FindCaseSensitively;
     v->page->findText(string(t), flags, [id](const QWebEngineFindTextResult &r) { emitEvent(EventFound, id, r.activeMatch(), r.numberOfMatches()); });
 }
-void br_click(uint32_t id, double x, double y, int32_t button, uint32_t m) {
+void br_click(uint32_t id, double x, double y) {
     View *v = find(id);
     if (!v) return;
     const QPointF at = QPointF(x, y) * v->page->zoomFactor();
-    const Qt::MouseButton b = button == 2 ? Qt::MiddleButton : button == 3 ? Qt::RightButton : Qt::LeftButton;
     keys->quiet = true;
-    sendMouse(v, QEvent::MouseMove, at, Qt::NoButton, modifiers(m));
-    sendMouse(v, QEvent::MouseButtonPress, at, b, modifiers(m));
-    sendMouse(v, QEvent::MouseButtonRelease, at, b, modifiers(m));
+    sendMouse(v, QEvent::MouseMove, at, Qt::NoButton);
+    sendMouse(v, QEvent::MouseButtonPress, at, Qt::LeftButton);
+    sendMouse(v, QEvent::MouseButtonRelease, at, Qt::LeftButton);
     keys->quiet = false;
 }
 void br_hover(uint32_t id, double x, double y) {
-    if (View *v = find(id)) sendMouse(v, QEvent::MouseMove, QPointF(x, y) * v->page->zoomFactor(), Qt::NoButton, {});
+    if (View *v = find(id)) sendMouse(v, QEvent::MouseMove, QPointF(x, y) * v->page->zoomFactor(), Qt::NoButton);
 }
 void br_press(uint32_t id, int32_t key, uint32_t m, Text t) {
     View *v = find(id);
@@ -1048,9 +1044,6 @@ void br_print(uint32_t id, Text path) {
 }
 void br_fetch(uint32_t id, Text t, Text name) {
     if (View *v = find(id)) v->page->download(url(t), string(name));
-}
-void br_source(uint32_t id) {
-    if (View *v = find(id)) v->page->triggerAction(QWebEnginePage::ViewSource);
 }
 void br_inspect(uint32_t id, uint32_t tools) {
     View *v = find(id), *t = find(tools);

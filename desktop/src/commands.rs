@@ -14,7 +14,7 @@ pub enum Hint {
     Mode,
     Bookmark,
     Switch,
-    HintGroup,
+    Group,
     File,
 }
 
@@ -170,11 +170,12 @@ pub const ALL: &[Definition] = &[
     command("fullscreen", &[], &[], Rest::None, "Shows only the page, on the whole screen, or ends this."),
     command("quit", &[flag("save", ' ')], &[], Rest::None, "Ends the browser. With --save, the next start opens the same tabs, without those of private windows."),
     // Without a mouse.
-    command("hint", &[flag("rapid", 'r')], &[maybe("group", HintGroup)], Rest::Line { name: "action", optional: true }, "Shows labels to choose something on the page. Groups are the settings hint.<group>. Actions are follow, tab, background, window, private, yank, hover, focus, download, prompt, or a command that contains {link}. With --rapid, goes on after each choice."),
+    command("hint", &[flag("rapid", 'r')], &[maybe("group", Group)], Rest::Line { name: "action", optional: true }, "Shows labels to choose something on the page. Groups are the settings hint.<group>. Actions are follow, tab, background, window, private, yank, hover, focus, download, prompt, or a command that contains {link}. With --rapid, goes on after each choice."),
     command("insert", &[], &[], Rest::None, "Changes to the mode in which keys go to the page."),
     command("mode", &[], &[needed("mode", Mode)], Rest::None, "Changes to a mode: normal, insert, pass."),
     command("prompt", &[], &[], maybe_text("command", Nothing), "Opens the line for commands with this text in it. Ends the text with a space to go on typing."),
     command("press", &[], &[needed("keys", Nothing)], Rest::None, "Sends keys to the page."),
+    command("keys", &[], &[needed("keys", Nothing)], Rest::None, "Does what these keys would do if they were typed."),
     command("focus-input", &[], &[], Rest::None, "Puts the cursor into the first text field of the page. With a count, into that one."),
     command("edit-text", &[], &[], Rest::None, "Opens the text field with the cursor in the editor."),
     command("escape", &[], &[], Rest::None, "Ends whatever is going on: typing, hints, marks of a search, full screen."),

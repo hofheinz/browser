@@ -60,7 +60,8 @@ pub const ELEMENTS: &[(&str, &str)] = &[
     ("audio", "Whether the page plays sound"),
     ("private", "\"private\" in private windows"),
     ("index", "Number of the tab"),
-    ("count", "Number of tabs"),
+    ("total", "Number of tabs"),
+    ("message", "The last message"),
     ("downloads", "Progress of downloads"),
     ("sync", "\"syncing\" while it happens, or that it failed"),
     ("version", "Version of the engine"),
@@ -210,7 +211,6 @@ pub struct Content<'a> {
     pub values: language::Variables<'a>,
     pub tabs: &'a [Tab],
     pub mode: Mode,
-    pub private: bool,
     pub url: &'a str,
 }
 
@@ -426,7 +426,7 @@ mod tests {
         let settings = Settings::default();
         let draw = Draw { settings: &settings, measure: &measure, width };
         let bar = parse("top", None, text).unwrap();
-        let (items, hits) = draw.bar(&bar, 0, &Content { values: &values, tabs, mode: Mode::Normal, private: false, url });
+        let (items, hits) = draw.bar(&bar, 0, &Content { values: &values, tabs, mode: Mode::Normal, url });
         (items.iter().filter(|i| !i.text.is_empty()).map(|i| format!("{}+{} {}", i.x, i.width, i.text)).collect(), hits)
     }
 

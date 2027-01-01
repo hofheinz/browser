@@ -25,6 +25,13 @@ pub fn run(setup: Setup, guard: Arc<dyn Guard>, start: impl FnOnce(Rc<dyn Backen
     qt::run(setup, guard, Box::new(start))
 }
 
+/// Without an engine, only the tests can run.
+#[cfg(not(feature = "qt"))]
+pub fn run(_: Setup, _: Arc<dyn Guard>, _: impl FnOnce(Rc<dyn Backend>) -> Rc<dyn Handler> + 'static) -> i32 {
+    eprintln!("this program was built without an engine");
+    1
+}
+
 /// What has to be known before the engine starts.
 #[derive(Clone, Debug, Default)]
 pub struct Setup {
@@ -55,9 +62,7 @@ pub enum Area {
     Top,
     Bottom,
     /// Above the bars at the bottom, over the page.
-    OverBottom,
-    /// Below the bars at the top, over the page.
-    OverTop,
+    Over,
 }
 
 /// Opaque if the first byte is 0xff.
@@ -65,10 +70,8 @@ pub type Colour = u32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Elide {
-    None,
     #[default]
     End,
-    Middle,
     Start,
 }
 
@@ -153,13 +156,6 @@ pub struct Cookie {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Button {
-    Left,
-    Middle,
-    Right,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveFormat {
     Html,
     Complete,
@@ -236,7 +232,7 @@ pub trait Backend {
     fn script(&self, view: ViewId, frame: usize, world: World, code: &str, reply: u64);
     fn find(&self, view: ViewId, text: &str, backward: bool, exact: bool);
     /// Like the user, at a position in CSS pixels.
-    fn click(&self, view: ViewId, x: f64, y: f64, button: Button, control: bool);
+    fn click(&self, view: ViewId, x: f64, y: f64);
     fn hover(&self, view: ViewId, x: f64, y: f64);
     fn press(&self, view: ViewId, key: &Key);
     /// `copy`, `cut`, `paste`, `undo`, `redo`, `select-all` or `unselect`.
@@ -244,7 +240,6 @@ pub trait Backend {
     fn save(&self, view: ViewId, path: &str, format: SaveFormat);
     fn print(&self, view: ViewId, path: &str);
     fn fetch(&self, view: ViewId, url: &str, name: &str);
-    fn source(&self, view: ViewId);
     fn inspect(&self, view: ViewId, tools: ViewId);
 
     /// Answers a [`Event::Question`].
@@ -352,7 +347,6 @@ pub use browser_core::rules::RequestType;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Request<'a> {
-    pub profile: Profile,
     pub kind: RequestType,
     /// Whether it is the page of a tab itself.
     pub main: bool,
