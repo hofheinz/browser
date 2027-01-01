@@ -173,6 +173,8 @@ pub struct App {
     gathers: HashMap<u64, Gather>,
     timers: HashMap<u64, Then>,
     clearing: HashMap<u64, (BTreeSet<String>, bool)>,
+    /// As long as cookies from earlier sessions are loaded.
+    old_cookies: Option<u64>,
     work: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
     downloads: Vec<Download>,
     closed: Vec<(String, String)>,
@@ -232,6 +234,7 @@ impl App {
             gathers: HashMap::new(),
             timers: HashMap::new(),
             clearing: HashMap::new(),
+            old_cookies: None,
             work: mpsc::channel(),
             downloads: Vec::new(),
             closed: Vec::new(),
@@ -265,12 +268,13 @@ impl App {
         }
         // What a crash has left behind, as nothing is open yet.
         self.forget_closed_sites();
+        self.load_old_cookies();
         self.when_ready(move |app| {
             let commands = request.arguments.iter().all(|a| a.starts_with(':'));
             if !app.restore_session() && commands {
                 app.open_start_page();
             }
-            app.serve(&request);
+            app.serve(request, |_, _| {});
             app.report(&mistakes);
             app.mistakes = mistakes;
             for notice in app.guard.engine.take_notices() {
@@ -293,7 +297,7 @@ impl App {
     }
 
     fn begin(&mut self) {
-        if self.clearing.is_empty() && !self.is_compiling {
+        if self.clearing.is_empty() && self.old_cookies.is_none() && !self.is_compiling {
             self.begin_now();
         }
     }
@@ -305,11 +309,28 @@ impl App {
     }
 
     /// Does what was given on a command line.
-    pub fn serve(&mut self, request: &Request) -> Answer {
+    pub fn serve(&mut self, request: Request, then: impl FnOnce(&mut App, Answer) + 'static) {
+        // The selection is fetched before, as the answer contains what is known at once.
+        if request.arguments.iter().any(|a| a.starts_with(':') && run::needs_selection(a, &self.config.aliases, 0)) {
+            self.with_selection(self.active, move |app, text| {
+                let answer = app.served(&request, &[("selection", text)]);
+                then(app, answer);
+            });
+        } else {
+            let answer = self.served(&request, &[]);
+            then(self, answer);
+        }
+    }
+
+    fn served(&mut self, request: &Request, values: &[(&str, String)]) -> Answer {
         self.output = Some(Answer::default());
         for argument in &request.arguments {
             match argument.strip_prefix(':') {
-                Some(command) => self.run(self.active, command, None),
+                Some(command) => {
+                    if let Err(e) = self.run_with(self.active, command, None, values) {
+                        self.error(e);
+                    }
+                }
                 None => {
                     let url = self.address(argument);
                     self.open_from_outside(&url);

@@ -172,7 +172,7 @@ fn run() -> Result<ExitCode, String> {
     let guard = Arc::new(guard.map_err(|e| format!("{}: {e}", paths.data.display()))?);
     guard.engine.set_kind("desktop")?;
     let (sites, stored) = (paths.data.join("sites"), guard.clone());
-    let tidy = || app::data::tidy(&sites, !stored.stored_sites(true).is_empty()).map_err(|e| format!("{}: {e}", sites.display()));
+    let tidy = || app::data::tidy(&sites, !stored.stored_sites(true).is_empty(), stored.may_keep_cookies()).map_err(|e| format!("{}: {e}", sites.display()));
     // Also now, as the last time may have ended with a crash.
     tidy()?;
     app::data::refuse_visited_links(&sites).map_err(|e| format!("{}: {e}", sites.display()))?;

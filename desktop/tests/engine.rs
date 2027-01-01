@@ -51,6 +51,8 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
             open.onsuccess = () => { const s = open.result.transaction('s', 'readwrite').objectStore('s'), old = s.get('k');
                 old.onsuccess = () => { s.put(1, 'k'); document.title = `cookie=${document.cookie} local=${localStorage.x} indexed=${old.result}`;
                     document.cookie = 'c=1; max-age=9999'; localStorage.x = 1; }; };</script>".into(),
+        "/set" => "<script>document.cookie = 'x=1; max-age=9999'; document.cookie = 'y=2; max-age=9999; path=/'; document.title = 'Set'</script>".into(),
+        "/cookies" => "<script>document.title = 'cookies ' + (document.cookie || 'none')</script>".into(),
         "/third" => format!("<title>Third</title><iframe src=http://b.localhost:{port}/store></iframe><script>addEventListener('message', e => document.title = e.data)</script>"),
         "/ask" => "<title>Ask</title><script>setTimeout(() => { const n = prompt('Name?', 'x'); document.title = n + confirm('Sure?') })</script>".into(),
         "/where" => "<title>Where</title><script>navigator.geolocation.getCurrentPosition(() => document.title = 'yes', e => document.title = 'error ' + e.code)</script>".into(),
@@ -609,6 +611,62 @@ fn password_manager() {
     b.js_is("document.forms[0].pw.value", json!(""));
     b.answer("y");
     b.js_is("document.forms[0].pw.value", json!("p\"ä"));
+}
+
+/// The engine takes half a minute to write cookies. So this is not in the test below.
+#[test]
+#[ignore = "needs the engine"]
+fn cookies_after_a_crash() {
+    let mut b = Browser::start("");
+    b.ok("open -t about:blank");
+    b.open("a", "/store", "cookie= local=undefined indexed=undefined");
+    let file = b.directory.join("data/sites/Cookies");
+    let start = Instant::now();
+    while !fs::read(&file).is_ok_and(|t| String::from_utf8_lossy(&t).contains("a.localhost")) {
+        assert!(start.elapsed() < Duration::from_secs(50), "the cookie is not written");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    b.again(|b| b.child.kill().unwrap());
+    b.open("a", "/store", "cookie= local=undefined indexed=undefined");
+}
+
+/// Of these, the engine does not tell that they are there.
+#[test]
+#[ignore = "needs the engine"]
+fn cookies_of_earlier_sessions() {
+    let mut b = Browser::start("");
+    let set = |b: &Browser, host: &str| {
+        b.ok(&format!("open {}", b.server.url(host, "/set")));
+        b.wait("{title}{progress}", "Set");
+    };
+    for host in ["a", "b", "c"] {
+        set(&b, host);
+        b.ok("site --keep cookies allow");
+    }
+    let end = |b: &mut Browser| assert!(Command::new("kill").arg(b.child.id().to_string()).status().unwrap().success());
+    b.again(end);
+    for host in ["a", "b", "c"] {
+        b.open(host, "/cookies", "cookies x=1; y=2");
+    }
+    // The rules were changed while the browser was not running.
+    let rules = b.directory.join("config/rules");
+    b.again(|b| {
+        end(b);
+        b.child.wait().unwrap();
+        let text = fs::read_to_string(&rules).unwrap();
+        assert!(text.contains("cookies: b.localhost allow\n"), "{text}");
+        fs::write(&rules, text.replace("cookies: b.localhost allow\n", "")).unwrap();
+    });
+    b.open("b", "/cookies", "cookies none");
+    b.open("a", "/cookies", "cookies x=1; y=2");
+    b.again(end);
+    b.open("a", "/cookies", "cookies x=1; y=2");
+    b.ok("clear-data site");
+    b.open("a", "/cookies", "cookies none");
+    b.open("c", "/cookies", "cookies x=1; y=2");
+    b.again(end);
+    b.ok("clear-data all");
+    b.open("c", "/cookies", "cookies none");
 }
 
 #[test]

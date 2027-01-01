@@ -491,7 +491,7 @@ impl App {
 
     /// The selected text of the page, which is not known at once.
     pub fn with_selection(&mut self, window: WindowId, then: impl FnOnce(&mut App, String) + 'static) {
-        let Some(view) = self.current(window) else { return };
+        let Some(view) = self.current(window) else { return then(self, String::new()) };
         let n = self.backend.frames(view).len();
         self.ask_frames(view, n, "br.selection()", move |app, found| {
             let found = found.into_iter().map(|r| text(&read(r))).find(|t| !t.is_empty());

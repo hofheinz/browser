@@ -139,6 +139,7 @@ unsafe extern "C" {
     fn br_cookies(profile: u32, to: *mut c_void, sink: Sink);
     fn br_cookie_delete(profile: u32, domain: Text, path: Text, name: Text);
     fn br_clear(profile: u32, origins: Text, id: u64);
+    safe fn br_cookies_load(profile: u32, id: u64);
     safe fn br_clear_cache(profile: u32);
     safe fn br_clear_visited(profile: u32);
 }
@@ -684,6 +685,9 @@ impl Backend for Qt {
             Some(Cookie { domain: parts.next()?, path: parts.next()?, name: parts.next()? })
         };
         all.lines().filter_map(cookie).collect()
+    }
+    fn load_cookies(&self, p: Profile, id: u64) {
+        br_cookies_load(profile(p), id);
     }
     fn delete_cookie(&self, p: Profile, c: &Cookie) {
         unsafe { br_cookie_delete(profile(p), Text::new(&c.domain), Text::new(&c.path), Text::new(&c.name)) }

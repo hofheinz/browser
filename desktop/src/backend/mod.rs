@@ -164,6 +164,12 @@ pub struct Cookie {
     pub name: String,
 }
 
+impl Cookie {
+    pub fn site(&self) -> String {
+        crate::guard::site(&format!("https://{}/", self.domain.trim_start_matches('.')))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SaveFormat {
     Html,
@@ -267,7 +273,10 @@ pub trait Backend {
     /// Starts a download, or cancels it.
     fn download(&self, download: u64, path: Option<&str>);
 
+    /// Without those from earlier sessions, unless they were loaded.
     fn cookies(&self, profile: Profile) -> Vec<Cookie>;
+    /// Loads them, and then causes [`Event::Cleared`].
+    fn load_cookies(&self, profile: Profile, id: u64);
     fn delete_cookie(&self, profile: Profile, cookie: &Cookie);
     /// Deletes everything the origins have stored, and then causes [`Event::Cleared`].
     fn clear(&self, profile: Profile, origins: &[String], id: u64);

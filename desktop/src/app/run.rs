@@ -10,6 +10,7 @@ use crate::language::{self, Ready};
 use crate::programs::Program;
 use browser_core::store::Change;
 use browser_core::{bookmarks, host, switches};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -37,6 +38,17 @@ fn place(call: &Ready, usual: Place) -> Place {
         .map_or(usual, |(_, p)| p)
 }
 
+/// Whether a line uses what is selected, itself or through an alias. Programs find it in their
+/// environment.
+pub fn needs_selection(line: &str, aliases: &BTreeMap<String, String>, depth: usize) -> bool {
+    let mut words = line.trim_start_matches(':').split_whitespace().peekable();
+    // What those contain is for later.
+    if matches!(words.peek(), Some(&("alias" | "bind"))) {
+        return false;
+    }
+    line.contains("{selection}") || line.contains("BROWSER_SELECTION") || (depth < 9 && words.filter_map(|w| aliases.get(w)).any(|text| needs_selection(text, aliases, depth + 1)))
+}
+
 impl App {
     /// Runs a line of commands and reports what is wrong.
     pub fn run(&mut self, window: WindowId, line: &str, count: Option<u32>) {
@@ -48,7 +60,7 @@ impl App {
     /// The same with further values for `{…}`.
     pub fn run_with(&mut self, window: WindowId, line: &str, count: Option<u32>, values: &[(&str, String)]) -> Result {
         // The selection has to be fetched from the page first.
-        if line.contains("{selection}") && !values.iter().any(|(n, _)| *n == "selection") {
+        if !values.iter().any(|(n, _)| *n == "selection") && needs_selection(line, &self.config.aliases, 0) {
             let line = line.to_string();
             let mut values: Vec<(String, String)> = values.iter().map(|(n, v)| (n.to_string(), v.clone())).collect();
             self.with_selection(window, move |app, text| {
@@ -886,13 +898,24 @@ impl App {
         }
         self.config.apply(call).unwrap_or(Ok(()))?;
         self.configured(Some(&old));
+        let changed = matches!(call.name, "toggle" | "cycle").then(|| {
+            let name = call.argument(0).unwrap_or("");
+            (name.to_string(), self.config.settings.get(name).to_string())
+        });
         if call.is("save") {
-            config::save(&self.paths.config, call)?;
+            match &changed {
+                // At the next start, it would be a change of something else.
+                Some((name, value)) => {
+                    for call in language::parse(&format!("set {name} {}", language::quote(value)), &Default::default())? {
+                        config::save(&self.paths.config, &call.expand(&|_| None, None, &Default::default()))?;
+                    }
+                }
+                None => config::save(&self.paths.config, call)?,
+            }
             self.config_seen();
         }
-        if call.name == "toggle" || call.name == "cycle" {
-            let name = call.argument(0).unwrap_or("").to_string();
-            self.message(format!("{name} = {}", self.config.settings.get(&name)));
+        if let Some((name, value)) = changed {
+            self.message(format!("{name} = {value}"));
         }
         Ok(())
     }

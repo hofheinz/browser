@@ -50,7 +50,7 @@ enum EventKind : int32_t {
     EventLogin,         // id: question, a: view, b: whether for a proxy, s: URL or proxy, t: realm
     EventDownload,      // id: download, a: view, b: size or -1, s: URL, t: suggested name
     EventDownloadChanged, // id: download, a: state, b: bytes received, s: reason
-    EventCleared,       // id: as given to br_clear, a: success
+    EventCleared,       // id: as given to br_clear or br_cookies_load, a: success
     EventPrinted,       // id: view, a: success, s: path
 };
 
@@ -171,6 +171,7 @@ void br_download(uint64_t download, Text path); // empty path: cancel
 void br_cookies(uint32_t profile, void *to, Sink); // domain, tab, path, tab, name; one per line
 void br_cookie_delete(uint32_t profile, Text domain, Text path, Text name);
 void br_clear(uint32_t profile, Text origins, uint64_t id); // one per line
+void br_cookies_load(uint32_t profile, uint64_t id);
 void br_clear_cache(uint32_t profile);
 void br_clear_visited(uint32_t profile);
 }

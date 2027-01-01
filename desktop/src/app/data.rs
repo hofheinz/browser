@@ -36,13 +36,37 @@ impl App {
         }
     }
 
+    /// At the beginning, cookies can be there that may not stay: after a crash, or if the rules were
+    /// changed in the meantime.
+    pub fn load_old_cookies(&mut self) {
+        if self.paths.data.join("sites/Cookies").exists() {
+            let id = self.number();
+            self.old_cookies = Some(id);
+            self.backend.load_cookies(Profile::Normal, id);
+        }
+    }
+
+    fn old_cookies_loaded(&mut self, done: bool) {
+        self.old_cookies = None;
+        if !done {
+            self.error("Cookies from earlier sessions could not be checked. This is tried again at the next start.");
+        }
+        for cookie in self.backend.cookies(Profile::Normal) {
+            let site = cookie.site();
+            let is_open = self.tabs.values().any(|t| !t.private && t.sites.contains(&site));
+            if !is_open && !self.guard.keeps_cookies(&cookie.domain) {
+                self.backend.delete_cookie(Profile::Normal, &cookie);
+            }
+        }
+        self.begin();
+    }
+
     /// `all`: also what may stay.
     fn clear_sites(&mut self, sites: BTreeSet<String>, all: bool) {
         let origins = self.guard.origins_to_clear(&sites, all);
         let domains: BTreeSet<String> = sites.iter().cloned().chain(self.guard.origins(&sites).iter().map(|o| guard::site(o))).collect();
         for cookie in self.backend.cookies(Profile::Normal) {
-            let site = guard::site(&format!("https://{}/", cookie.domain.trim_start_matches('.')));
-            if domains.contains(&site) && (all || !self.guard.keeps_cookies(&cookie.domain)) {
+            if domains.contains(&cookie.site()) && (all || !self.guard.keeps_cookies(&cookie.domain)) {
                 self.backend.delete_cookie(Profile::Normal, &cookie);
             }
         }
@@ -55,6 +79,9 @@ impl App {
     }
 
     pub fn cleared(&mut self, id: u64, done: bool) {
+        if self.old_cookies == Some(id) {
+            return self.old_cookies_loaded(done);
+        }
         let Some((mut sites, all)) = self.clearing.remove(&id) else { return };
         if done {
             // A site that was opened again in the meantime can have stored something new.
@@ -95,7 +122,7 @@ impl App {
                 let mut sites: BTreeSet<String> = self.guard.stored_sites(true).into_iter().collect();
                 // Cookies that may stay are not in that list.
                 for c in self.backend.cookies(Profile::Normal) {
-                    sites.insert(guard::site(&format!("https://{}/", c.domain.trim_start_matches('.'))));
+                    sites.insert(c.site());
                     self.backend.delete_cookie(Profile::Normal, &c);
                 }
                 self.clear_sites(sites, true);
@@ -501,7 +528,8 @@ impl App {
 
 /// Deletes what the engine writes down apart from what sites have stored: links that were visited,
 /// servers and how to reach them, and remains in databases. Only while the engine is not running.
-pub fn tidy(directory: &Path, keeps_storage: bool) -> std::io::Result<()> {
+/// Cookies are otherwise deleted one by one, and nothing remains of them.
+pub fn tidy(directory: &Path, keeps_storage: bool, keeps_cookies: bool) -> std::io::Result<()> {
     const STORAGE: [&str; 6] = ["Local Storage", "IndexedDB", "WebStorage", "Service Worker", "File System", "databases"];
     let entries = match fs::read_dir(directory) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
@@ -510,8 +538,7 @@ pub fn tidy(directory: &Path, keeps_storage: bool) -> std::io::Result<()> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        // Cookies are deleted one by one, and nothing remains of them.
-        if name.to_str().is_some_and(|n| n.starts_with("Cookies") || (keeps_storage && STORAGE.contains(&n))) {
+        if name.to_str().is_some_and(|n| (keeps_cookies && n.starts_with("Cookies")) || (keeps_storage && STORAGE.contains(&n))) {
             continue;
         }
         if entry.file_type()?.is_dir() { fs::remove_dir_all(entry.path())? } else { fs::remove_file(entry.path())? }
@@ -750,7 +777,7 @@ mod tests {
     #[test]
     fn engine_leaves_no_traces() {
         let directory = std::env::temp_dir().join(format!("browser-tidy-{}", std::process::id()));
-        tidy(&directory, false).unwrap();
+        tidy(&directory, false, false).unwrap();
         refuse_visited_links(&directory).unwrap();
         let fill = || {
             for d in ["Local Storage", "IndexedDB", "blob_storage"] {
@@ -768,11 +795,13 @@ mod tests {
             all
         };
         fill();
-        tidy(&directory, true).unwrap();
+        tidy(&directory, true, true).unwrap();
         assert_eq!(left(), ["Cookies", "Cookies-journal", "IndexedDB", "Local Storage"]);
         fill();
-        tidy(&directory, false).unwrap();
+        tidy(&directory, false, true).unwrap();
         assert_eq!(left(), ["Cookies", "Cookies-journal"]);
+        tidy(&directory, false, false).unwrap();
+        assert!(left().is_empty());
         fs::remove_dir_all(directory).unwrap();
     }
 

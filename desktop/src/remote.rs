@@ -85,8 +85,9 @@ fn serve(mut stream: UnixStream, remote: &Remote) -> Option<()> {
                 app.open_start_page();
             }
             // Written here, as the program may end after this.
-            let answer = serde_json::to_string(&app.serve(&request)).unwrap_or_default();
-            let _ = writeln!(stream, "{answer}");
+            app.serve(request, move |_, answer| {
+                let _ = writeln!(stream, "{}", serde_json::to_string(&answer).unwrap_or_default());
+            });
         });
     });
     Some(())

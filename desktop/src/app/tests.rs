@@ -163,6 +163,10 @@ impl Backend for Fake {
     fn cookies(&self, _: Profile) -> Vec<Cookie> {
         self.cookies.borrow().clone()
     }
+    fn load_cookies(&self, _: Profile, id: u64) {
+        self.cleared.set(id);
+        self.note("load-cookies".into());
+    }
     fn delete_cookie(&self, _: Profile, c: &Cookie) {
         self.cookies.borrow_mut().retain(|o| o != c);
         self.note(format!("delete-cookie {}", c.domain));
@@ -287,10 +291,14 @@ impl Bench {
     }
 
     fn command(&self, line: &str) -> Answer {
+        self.serve(line).take()
+    }
+
+    fn serve(&self, line: &str) -> Rc<RefCell<Answer>> {
         let result = Rc::new(RefCell::new(Answer::default()));
         let (to, line) = (result.clone(), format!(":{line}"));
-        self.shell.act(move |app| *to.borrow_mut() = app.serve(&Request { arguments: vec![line] }));
-        result.take()
+        self.shell.act(move |app| app.serve(Request { arguments: vec![line] }, move |_, answer| *to.borrow_mut() = answer));
+        result
     }
 
     fn get(&self, text: &str) -> String {
@@ -366,7 +374,7 @@ fn start_and_open() {
     b.command("open -p c.example");
     assert_eq!(b.calls(), ["window 4", "view 5 in 4 Private", "show 5", "load 5 https://c.example"]);
     // From outside, never into a private window.
-    b.shell.act(|app| drop(app.serve(&Request { arguments: vec!["d.example".into()] })));
+    b.shell.act(|app| app.serve(Request { arguments: vec!["d.example".into()] }, |_, _| {}));
     assert_eq!(b.calls(), ["view 6 in 1 Normal", "show 6", "load 6 https://d.example"]);
     let a = b.command("nonsense");
     assert!(a.failed && a.lines[0].contains("unknown command"), "{a:?}");
@@ -523,11 +531,20 @@ fn closed_sites_leave_nothing() {
     let guard = Arc::new(Guard::open(&paths.data.join("rules"), &paths.data, &[], "xq").unwrap());
     let config = Config::load(&paths.config).0;
     let shell = Shell::new(App::new(fake.clone(), guard, paths, config));
+    fs::create_dir_all(directory.join("data/sites")).unwrap();
+    fs::write(directory.join("data/sites/Cookies"), "").unwrap();
     shell.act(|app| app.start(Request::default(), Vec::new()));
-    assert_eq!(fake.calls.take(), ["clear https://a.example"]);
+    assert_eq!(fake.calls.take(), ["clear https://a.example", "load-cookies"]);
+    shell.event(Event::Cleared { id: fake.cleared.get() - 1, done: true });
+    shell.event(Event::Wake);
+    assert!(fake.calls.take().is_empty());
+    // The engine only knows cookies of earlier sessions after they were loaded.
+    *fake.cookies.borrow_mut() = [".a.example", "www.keep.example", "other.example"].map(cookie).to_vec();
     shell.event(Event::Cleared { id: fake.cleared.get(), done: true });
     shell.event(Event::Wake);
-    assert!(fake.calls.take().contains(&"window 1".into()));
+    let calls = fake.calls.take();
+    assert_eq!(calls[..2], ["delete-cookie .a.example", "delete-cookie other.example"]);
+    assert!(calls.contains(&"window 1".into()));
 }
 
 #[test]
@@ -1118,6 +1135,13 @@ fn configuration_and_files() {
     assert!(fs::read_to_string(file("config")).unwrap().ends_with("set tab.max 30\n"));
     b.command("set tab.min 9");
     assert_eq!(b.get("{message}"), "");
+    // What is saved is the new value, and not that it changes.
+    b.command("toggle --save web.smooth-scrolling");
+    b.command("cycle --save font 'a {b} 9' 'c 9'");
+    assert!(fs::read_to_string(file("config")).unwrap().ends_with("set tab.max 30\nset web.smooth-scrolling true\nset font 'a {b} 9'\n"), "{}", fs::read_to_string(file("config")).unwrap());
+    b.command("cycle --save font 'a {b} 9' 'c 9'");
+    assert!(fs::read_to_string(file("config")).unwrap().ends_with("\nset web.smooth-scrolling true\nset font 'c 9'\n"));
+    b.command("reset font");
     b.command("set pointer.size 48");
     assert_eq!(b.get("{message}"), "At the next start: pointer.size");
     b.command("reset pointer.size");
@@ -1224,6 +1248,19 @@ fn windows_and_programs_of_others() {
     b.command("open --tab {selection}");
     b.reply("br.selection", |_| text("\"two words\""));
     assert!(b.calls().iter().any(|c| c.ends_with("duckduckgo.com/?q=two+words")));
+    b.command("alias again message");
+    b.command("alias selected again {selection}");
+    for command in ["selected", "spawn --message --shell echo $BROWSER_SELECTION"] {
+        b.command(command);
+        b.reply("br.selection", |_| text("\"some text\""));
+        b.until(|a| a.messages.back().is_some_and(|m| m.1 == "some text"));
+        b.command("message -");
+    }
+    // A shell gets it too.
+    let answer = b.serve("get selected: {selection}");
+    assert!(answer.borrow().lines.is_empty());
+    b.reply("br.selection", |_| text("\"some text\""));
+    assert_eq!(answer.borrow().lines, ["selected: some text"]);
 }
 
 #[test]

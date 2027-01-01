@@ -203,7 +203,7 @@ pub fn save(path: &Path, call: &Ready) -> Result<(), String> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
-    let text = edited(&text, call);
+    let text = edited(&text, &path, call);
     write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -213,6 +213,9 @@ fn subject(call: &Ready) -> Option<(&'static str, String)> {
     match call.name {
         "set" | "toggle" | "cycle" | "reset" => Some(("set", first)),
         "bind" | "unbind" => {
+            if call.is("all") {
+                return Some(("unbind --all", call.option("mode").unwrap_or("").into()));
+            }
             let keys = keys::parse(&first).ok()?;
             Some(("bind", format!("{} {}", mode(call).ok()?.name(), keys::show(&keys))))
         }
@@ -221,26 +224,45 @@ fn subject(call: &Ready) -> Option<(&'static str, String)> {
     }
 }
 
-fn edited(text: &str, call: &Ready) -> String {
+fn edited(text: &str, path: &Path, call: &Ready) -> String {
     let wanted = subject(call);
     let first = call.argument(0).unwrap_or("");
+    let mode_option = call.option("mode").filter(|m| *m != "normal").map_or(String::new(), |m| format!("--mode={m} "));
+    let about = |l: &str| {
+        // Only lines with a single command can be replaced.
+        let calls = language::parse(l, &BTreeMap::new()).ok().filter(|_| !l.trim_start().starts_with('#'))?;
+        let [one] = calls.as_slice() else { return None };
+        subject(&one.expand(&|_| None, None, &BTreeMap::new()))
+    };
+    let same = |l: &str| wanted.is_some() && about(l) == wanted;
+    let mut lines: Vec<&str> = text.lines().collect();
     let line = match call.name {
         "reset" => None,
-        "bind" | "unbind" => {
-            let mode = call.option("mode").filter(|m| *m != "normal").map_or(String::new(), |m| format!("--mode={m} "));
-            Some(format!("{} {mode}{} {}", call.name, quote(first), call.rest).trim_end().to_string())
+        "unbind" if call.is("all") => {
+            // Only at the end, it concerns everything above.
+            lines.retain(|l| !same(l));
+            Some(call.option("mode").map_or("unbind --all".into(), |m| format!("unbind --all --mode={m}")))
         }
+        "unbind" => {
+            let rest: Vec<&str> = lines.iter().copied().filter(|l| !same(l)).collect();
+            let mut config = Config::new();
+            config.run(&rest.join("\n"), path, 0, &mut Vec::new());
+            let is_bound = mode(call).ok().zip(keys::parse(first).ok()).is_some_and(|(m, k)| config.bindings.get(m, &k).is_some());
+            // To remove what is not there would be a mistake at the next start.
+            is_bound.then(|| format!("unbind {mode_option}{}", quote(first)))
+        }
+        "bind" => Some(format!("bind {mode_option}{} {}", quote(first), call.rest).trim_end().to_string()),
         name => Some(format!("{name} {} {}", quote(first), call.rest).trim_end().to_string()),
     };
-    let same = |l: &str| {
-        // Only lines with a single command can be replaced.
-        let Ok(calls) = language::parse(l, &BTreeMap::new()) else { return false };
-        let [one] = calls.as_slice() else { return false };
-        !l.trim_start().starts_with('#') && subject(&one.expand(&|_| None, None, &BTreeMap::new())) == wanted
+    let from = match &wanted {
+        Some(("bind", _)) => {
+            let name = mode(call).map_or("", Mode::name);
+            lines.iter().rposition(|l| about(l).is_some_and(|(what, mode)| what == "unbind --all" && (mode.is_empty() || mode == name))).map_or(0, |i| i + 1)
+        }
+        _ => 0,
     };
-    let mut lines: Vec<&str> = text.lines().collect();
     // The last one counts. Earlier ones stay, as comments may refer to them.
-    let at = lines.iter().rposition(|l| same(l));
+    let at = lines.iter().rposition(|l| same(l)).filter(|i| *i >= from || line.is_none());
     match (at, line.as_deref()) {
         (Some(i), Some(new)) => lines[i] = new,
         (Some(_), None) => lines.retain(|l| !same(l)),
@@ -256,6 +278,10 @@ mod tests {
 
     fn ready(line: &str) -> Ready {
         language::parse(line, &BTreeMap::new()).unwrap().remove(0).expand(&|_| None, None, &BTreeMap::new())
+    }
+
+    fn edited(text: &str, call: &Ready) -> String {
+        super::edited(text, Path::new("c"), call)
     }
 
     fn with(text: &str) -> (Config, Vec<String>) {
@@ -330,6 +356,18 @@ mod tests {
         assert_eq!(edited(text, &ready("reset font")), text.replace("set font monospace 9\n", ""));
         assert_eq!(edited(text, &ready("unbind x")), text.replace("bind x stop", "unbind x"));
         assert_eq!(edited("a", &ready("set images no")), "a\nset images no\n");
+        // Without a default, there would be nothing to remove.
+        let own = "bind ,x stop\nalias n open\nset images no\n";
+        assert_eq!(edited(own, &ready("unbind ,x")), "alias n open\nset images no\n");
+        assert_eq!(edited(own, &ready("unbind ,y")), own);
+        // This is about no keys in particular, and about everything above.
+        let none = format!("{own}unbind --all\n");
+        assert_eq!(edited(own, &ready("unbind --all")), none);
+        assert_eq!(edited(&format!("unbind --all\nbar top {{url}}\n{own}"), &ready("unbind --all")), format!("bar top {{url}}\n{none}"));
+        assert_eq!(edited(&none, &ready("unbind --all --mode=hint")), format!("{none}unbind --all --mode=hint\n"));
+        assert_eq!(edited(&none, &ready("bind ,x back")), format!("{none}bind ,x back\n"));
+        assert_eq!(edited(&format!("{none}bind ,x back\n"), &ready("unbind ,x")), none.replace("bind ,x stop\n", ""));
+        assert_eq!(edited(&format!("{own}unbind --all --mode=hint\n"), &ready("bind ,x back")), format!("{}unbind --all --mode=hint\n", own.replace("stop", "back")));
     }
 
     #[test]

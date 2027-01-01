@@ -357,6 +357,11 @@ impl Guard {
         stored.save();
     }
 
+    /// Whether there are sites whose cookies stay.
+    pub fn may_keep_cookies(&self) -> bool {
+        self.engine.store().records().list("switch").any(|(k, v)| k.starts_with("cookies:") && v == "allow")
+    }
+
     /// Whether a cookie of this domain stays after its site was closed.
     pub fn keeps_cookies(&self, domain: &str) -> bool {
         self.plan(&format!("https://{}/", domain.trim_start_matches('.'))).cookies == "allow"
@@ -631,7 +636,9 @@ mod tests {
         assert_eq!(g.stored_sites(true), ["keep.example"]);
         g.forget(&BTreeSet::from(["keep.example".to_string()]), true);
         assert!(g.stored_sites(true).is_empty() && !d.join("stored").exists());
-        assert!(!g.keeps_cookies(".a.example"));
+        assert!(!g.keeps_cookies(".a.example") && g.keeps_cookies("x.keep.example") && g.may_keep_cookies());
+        g.engine.set_rules_text("cookies: keep.example session").unwrap();
+        assert!(!g.may_keep_cookies());
         std::fs::remove_dir_all(d).unwrap();
     }
 

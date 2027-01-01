@@ -10,6 +10,7 @@
 #include <QFontInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QJsonValue>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -61,6 +62,7 @@ QByteArray bytes(Text t) { return QByteArray(t.at, qsizetype(t.size)); }
 QUrl url(Text t) { return QUrl(string(t)); }
 Text text(const QByteArray &b) { return {b.constData(), size_t(b.size())}; }
 QByteArray utf8(const QUrl &u) { return u.toEncoded(); }
+QByteArray utf8(const QString &s) { return s.toUtf8(); } // would otherwise become a QUrl
 
 Callbacks call;
 QByteArray askScheme;
@@ -422,7 +424,6 @@ Profile &profile(uint32_t id) {
     QObject::connect(store, &QWebEngineCookieStore::cookieRemoved, e, [id](const QNetworkCookie &c) {
         profiles[id].cookies.removeIf([&](const QNetworkCookie &o) { return o.hasSameIdentifier(c); });
     });
-    store->loadAllCookies();
     QObject::connect(e, &QWebEngineProfile::downloadRequested, e, [](QWebEngineDownloadRequest *d) { watchDownload(d); });
     return p;
 }
@@ -650,45 +651,45 @@ void sendMouse(const View *v, QEvent::Type type, QPointF at, Qt::MouseButton b) 
 
 // ---- Deleting data ----
 
-// Qt cannot delete what a single site has stored. The developer tools of the engine can, so this
-// opens them, invisibly, for an empty page.
-class Cleaner : public QObject {
+// Qt cannot delete what a single site has stored, nor does it tell which cookies there are from the
+// last time. The developer tools of the engine can, so this opens them, invisibly, for an empty page.
+class Tools : public QObject {
 public:
-    static inline std::set<Cleaner *> all;
-    Cleaner(QWebEngineProfile *p, const QStringList &origins, uint64_t id) : QObject(qApp), id(id), total(int(origins.size())) {
+    static inline std::set<Tools *> all;
+    // What `done` gets is whether everything worked, and the results in the order of the messages.
+    using Done = std::function<void(bool, const QJsonArray &)>;
+    Tools(QWebEngineProfile *p, const QJsonArray &messages, Done done) : QObject(qApp), done(std::move(done)), total(int(messages.size())) {
         all.insert(this);
         // Not a `Page`: nothing here belongs to a tab.
         subject = new QWebEnginePage(p, this);
         tools = new QWebEnginePage(p, this);
-        QString list = QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(origins)).toJson(QJsonDocument::Compact));
-        code = QStringLiteral(R"((origins => {
+        code = QStringLiteral(R"((messages => {
             const host = window.InspectorFrontendHost, api = window.DevToolsAPI ?? window.InspectorFrontendAPI;
             if (!host?.sendMessageToBackend || !api?.dispatchMessage) return 'wait';
-            const original = api.dispatchMessage;
-            window.cleared = 0;
-            // Everything but cookies, which are deleted one by one, as some may stay.
-            const types = 'file_systems,indexeddb,local_storage,shader_cache,websql,service_workers,cache_storage,interest_groups,shared_storage,storage_buckets';
+            const original = api.dispatchMessage, first = 900000000;
+            window.results = [];
+            window.answers = 0;
             api.dispatchMessage = function (message, ...rest) {
                 let answer;
                 try { answer = JSON.parse(message); } catch { }
-                if (!(answer?.id >= 900000000)) return original.call(this, message, ...rest);
-                window.cleared = answer.error ? NaN : window.cleared + 1;
+                if (!(answer?.id >= first)) return original.call(this, message, ...rest);
+                window.results[answer.id - first] = answer.error ? null : answer.result;
+                window.answers++;
             };
-            origins.forEach((origin, i) => host.sendMessageToBackend(JSON.stringify({
-                id: 900000000 + i, method: 'Storage.clearDataForOrigin', params: { origin, storageTypes: types } })));
+            messages.forEach((m, i) => host.sendMessageToBackend(JSON.stringify({ id: first + i, ...m })));
             return 'sent';
-        })(%1))").arg(list);
+        })(%1))").arg(QString::fromUtf8(QJsonDocument(messages).toJson(QJsonDocument::Compact)));
         subject->setHtml(QStringLiteral("<!doctype html>"));
         subject->setDevToolsPage(tools);
         poll.setInterval(40);
-        connect(&poll, &QTimer::timeout, this, &Cleaner::look);
+        connect(&poll, &QTimer::timeout, this, &Tools::look);
         poll.start();
     }
-    ~Cleaner() override { all.erase(this); }
+    ~Tools() override { all.erase(this); }
 
 private:
     void look() {
-        if (++rounds > 250) return finish(false);
+        if (++rounds > 250) return finish(false, {});
         if (waiting) return;
         waiting = true;
         if (!sent) {
@@ -697,20 +698,22 @@ private:
                 sent = v.toString() == QLatin1String("sent");
             });
         } else {
-            tools->runJavaScript(QStringLiteral("String(window.cleared)"), [this](const QVariant &v) {
+            tools->runJavaScript(QStringLiteral("window.answers >= %1 ? JSON.stringify(window.results) : ''").arg(total), [this](const QVariant &v) {
                 waiting = false;
-                if (v.toString() == QLatin1String("NaN")) finish(false);
-                else if (v.toString().toInt() >= total) finish(true);
+                const QByteArray results = utf8(v.toString());
+                if (results.isEmpty()) return;
+                const QJsonArray all = QJsonDocument::fromJson(results).array();
+                finish(std::all_of(all.begin(), all.end(), [](const QJsonValue &r) { return r.isObject(); }), all);
             });
         }
     }
-    void finish(bool ok) {
+    void finish(bool ok, const QJsonArray &results) {
         if (!poll.isActive()) return;
         poll.stop();
-        emitEvent(EventCleared, id, ok);
+        done(ok, results);
         deleteLater();
     }
-    uint64_t id;
+    Done done;
     int total, rounds = 0;
     bool sent = false, waiting = false;
     QWebEnginePage *subject, *tools;
@@ -761,7 +764,7 @@ int32_t br_run(Text name, const Setup *setup, const Callbacks *callbacks) {
     const int result = app.exec();
     app.removeEventFilter(keys);
     // In this order: pages need their profile, and profiles the application.
-    while (!Cleaner::all.empty()) delete *Cleaner::all.begin();
+    while (!Tools::all.empty()) delete *Tools::all.begin();
     for (auto &[id, v] : views) delete v.widget; // with its page
     views.clear();
     for (auto &[id, w] : windows) delete w;
@@ -1174,7 +1177,27 @@ void br_cookie_delete(uint32_t id, Text domain, Text path, Text name) {
     }
 }
 void br_clear(uint32_t id, Text origins, uint64_t request) {
-    new Cleaner(profile(id).engine, string(origins).split(QLatin1Char('\n'), Qt::SkipEmptyParts), request);
+    // Everything but cookies, which are deleted one by one, as some may stay.
+    const QString types = QStringLiteral("file_systems,indexeddb,local_storage,shader_cache,websql,service_workers,cache_storage,interest_groups,shared_storage,storage_buckets");
+    QJsonArray messages;
+    for (const QString &o : string(origins).split(QLatin1Char('\n'), Qt::SkipEmptyParts))
+        messages.append(QJsonObject{{"method", "Storage.clearDataForOrigin"}, {"params", QJsonObject{{"origin", o}, {"storageTypes", types}}}});
+    new Tools(profile(id).engine, messages, [request](bool ok, const QJsonArray &) { emitEvent(EventCleared, request, ok); });
+}
+void br_cookies_load(uint32_t id, uint64_t request) {
+    profile(id);
+    new Tools(profiles[id].engine, {QJsonObject{{"method", "Network.getAllCookies"}}}, [id, request](bool ok, const QJsonArray &results) {
+        Profile &p = profiles[id];
+        const QJsonArray all = results.at(0)[QLatin1String("cookies")].toArray();
+        for (const QJsonValue &v : all) {
+            QNetworkCookie c(utf8(v[QLatin1String("name")].toString()));
+            c.setDomain(v[QLatin1String("domain")].toString());
+            c.setPath(v[QLatin1String("path")].toString());
+            c.setSecure(v[QLatin1String("secure")].toBool());
+            if (std::none_of(p.cookies.begin(), p.cookies.end(), [&](const QNetworkCookie &o) { return o.hasSameIdentifier(c); })) p.cookies.append(c);
+        }
+        emitEvent(EventCleared, request, ok);
+    });
 }
 void br_clear_cache(uint32_t id) { profile(id).engine->clearHttpCache(); }
 void br_clear_visited(uint32_t id) { profile(id).engine->clearAllVisitedLinks(); }
