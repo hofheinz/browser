@@ -152,6 +152,16 @@ impl Store {
         &self.records
     }
 
+    /// The time of the latest change, no matter where it was made.
+    pub fn clock(&self) -> Stamp {
+        self.clock
+    }
+
+    /// Whether something that other devices should get was changed after a certain time.
+    pub fn has_shared_since(&self, since: Stamp) -> bool {
+        Sharing::of(&self.records).has_shared_since(&self.records, since)
+    }
+
     pub fn save(&self) -> String {
         self.records.to_snapshot()
     }

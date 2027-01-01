@@ -252,40 +252,41 @@ impl Engine {
 
     // ---- Changes ----
 
-    fn changed(&self) {
-        lock(&self.sync).changed();
+    /// Lets the user change something. It only has to be uploaded if it is shared with others.
+    fn edit<T, E>(&self, change: impl FnOnce(&mut Store) -> Result<T, E>) -> Result<T, E> {
+        let mut store = self.store_mut();
+        let before = store.clock();
+        let result = change(&mut store)?;
+        let shared = store.has_shared_since(before);
+        drop(store);
+        if shared {
+            lock(&self.sync).changed();
+        }
         self.unsaved.store(true, Ordering::Release);
+        Ok(result)
     }
 
     pub fn apply(&self, changes: &[Change]) -> Result<(), String> {
-        self.store_mut().apply(changes, now_ms())?;
-        self.changed();
-        Ok(())
+        self.edit(|store| store.apply(changes, now_ms()))
     }
 
     /// Returns the ID of what was added.
     pub fn edit_bookmarks(&self, edit: &bookmarks::Edit) -> Result<Option<String>, String> {
-        let now = now_ms();
-        let mut store = self.store_mut();
-        let (changes, id) = bookmarks::edit(&store, edit, now)?;
-        store.apply(&changes, now)?;
-        drop(store);
-        if !changes.is_empty() {
-            self.changed();
-        }
-        Ok(id)
+        self.edit(|store| {
+            let now = now_ms();
+            let (changes, id) = bookmarks::edit(store, edit, now)?;
+            store.apply(&changes, now)?;
+            Ok(id)
+        })
     }
 
     /// Adds the bookmarks of a file that another browser has exported.
     pub fn import_bookmarks(&self, html: &str) -> Result<bookmarks::Imported, String> {
-        let mut store = self.store_mut();
-        let (changes, result) = bookmarks::import(&store, html)?;
-        store.apply(&changes, now_ms())?;
-        drop(store);
-        if !changes.is_empty() {
-            self.changed();
-        }
-        Ok(result)
+        self.edit(|store| {
+            let (changes, result) = bookmarks::import(store, html)?;
+            store.apply(&changes, now_ms())?;
+            Ok(result)
+        })
     }
 
     /// Valid until the browser is closed.
@@ -298,27 +299,25 @@ impl Engine {
     }
 
     pub fn keep_temporary(&self) {
-        self.store_mut().keep_temporary(now_ms());
-        self.changed();
+        let _ = self.edit(|store| {
+            store.keep_temporary(now_ms());
+            Ok::<_, ()>(())
+        });
     }
 
     pub fn set_rules_text(&self, text: &str) -> Result<(), Vec<LineError>> {
-        self.store_mut().set_rules_text(text, now_ms())?;
-        self.changed();
-        Ok(())
+        self.edit(|store| store.set_rules_text(text, now_ms()))
     }
 
     pub fn set_user_filters(&self, text: &str) {
-        self.store_mut().set_user_filters(text, now_ms());
-        self.changed();
+        let _ = self.edit(|store| {
+            store.set_user_filters(text, now_ms());
+            Ok::<_, ()>(())
+        });
     }
 
     pub fn import(&self, snapshot: &str, replace: bool, dry_run: bool) -> Result<ImportSummary, FormatError> {
-        let summary = self.store_mut().import(snapshot, replace, dry_run, now_ms())?;
-        if !dry_run {
-            self.changed();
-        }
-        Ok(summary)
+        self.edit(|store| store.import(snapshot, replace, dry_run, now_ms()))
     }
 
     /// Writes changes to disk. To be called soon after changes, but not on the main thread.
@@ -769,8 +768,7 @@ impl Engine {
         // Changes the user makes during the upload belong to the next one.
         let (outgoing, before) = {
             let sync = lock(&self.sync);
-            let store = self.store();
-            (sync.outgoing(&vault, &store, &self.device, &files, now), store.save())
+            (sync.outgoing(&vault, &self.store(), &self.device, &files, now), sync.changes())
         };
         if let Some((name, content)) = outgoing {
             // Our changes have to be on disk before others see them, or a crash could make this
@@ -781,7 +779,7 @@ impl Engine {
             std::thread::sleep(Duration::from_millis(pause));
             storage.put(&name, &content)?;
             let mut sync = lock(&self.sync);
-            sync.uploaded(now_ms(), self.store().save() != before);
+            sync.uploaded(now_ms(), before);
             report.uploaded = true;
         }
         let obsolete = lock(&self.sync).obsolete(&files, now);
@@ -828,7 +826,9 @@ impl Engine {
         let new = Sharing::of(store.records()).with(group, share).ok_or("unknown group")?;
         let changed = store.share(&new, group, share, now_ms(), uploaded);
         drop(store);
-        self.changed();
+        // What others get from this device is different now.
+        lock(&self.sync).changed();
+        self.unsaved.store(true, Ordering::Release);
         Ok(changed)
     }
 
@@ -1241,6 +1241,40 @@ mod tests {
         // What is only kept for others does not belong into an export.
         b.share("sites", Share::Off).unwrap();
         assert!(!b.store().export().contains("local/") && b.store().save().contains("local/others/"));
+    }
+
+    /// Each upload costs requests, so there has to be a reason for it.
+    #[test]
+    fn only_what_is_shared_waits_for_an_upload() {
+        let (d, server) = (Directory::new(), Server::default());
+        let a = d.open();
+        a.set_kind("android-phone").unwrap();
+        a.share("sites", Share::Off).unwrap();
+        let key = a.sync_connect(&server, &webdav(), PASSWORD).unwrap().key;
+        let uploaded = || a.sync(&server, &webdav(), &key).unwrap().uploaded;
+        assert!(a.sync_pending() && uploaded() && !a.sync_pending());
+
+        a.apply(&switch("cookies: x.example", "allow")).unwrap();
+        a.apply(&[Change::new("local/x", "y", 1)]).unwrap();
+        a.apply_temporarily(&switch("zoom: x.example", "120")).unwrap();
+        a.set_user_filters("");
+        assert!(!a.sync_pending() && !uploaded());
+        // They are saved nevertheless.
+        assert_eq!(a.store().rules_text(), "cookies: x.example allow\n");
+
+        a.keep_temporary();
+        assert!(a.sync_pending() && uploaded() && !a.sync_pending());
+        a.apply(&[Change::new("setting", "home", "h")]).unwrap();
+        assert!(a.sync_pending() && uploaded());
+        // The same value again is no change.
+        a.apply(&[Change::new("setting", "home", "h")]).unwrap();
+        a.import("{\"format\":\"browser-records\",\"major\":1}\n", false, true).unwrap();
+        assert!(!a.sync_pending());
+        a.apply(&[Change::new("setting", "home", Value::Null)]).unwrap();
+        assert!(a.sync_pending() && uploaded());
+        // Now others should get what they did not get before.
+        a.share("sites", Share::All).unwrap();
+        assert!(a.sync_pending() && uploaded() && !a.sync_pending());
     }
 
     #[test]

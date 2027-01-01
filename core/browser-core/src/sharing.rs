@@ -5,7 +5,7 @@
 //! in the files. What a device does not use itself, it keeps aside and passes on, so that nothing
 //! is lost if the device it came from disappears, and so that the choice can be changed any time.
 
-use crate::records::Records;
+use crate::records::{Records, Stamp};
 use crate::store::{BOOKMARK, LIST, RULE, SWITCH, TRUSTED, URL_RULE, USER_FILTER};
 use crate::sync::LOCAL_PREFIX;
 use serde::{Deserialize, Serialize};
@@ -121,6 +121,11 @@ impl Sharing {
             Some(shared) => Some(shared.into()),
             None => self.shared_as(c, k),
         })
+    }
+
+    /// Whether [`Self::outgoing`] has anything newer.
+    pub fn has_shared_since(&self, records: &Records, since: Stamp) -> bool {
+        records.changed_since(since).any(|(c, k)| self.shared_as(c, k).is_some())
     }
 
     /// What to merge into the store.

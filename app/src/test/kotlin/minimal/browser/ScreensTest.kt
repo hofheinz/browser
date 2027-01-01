@@ -105,6 +105,10 @@ class ScreensTest {
             picture("$name$suffix")
             activity.close(it)
         }
+        KeyStoreForTests.install()
+        app.sync.setUp(minimal.browser.core.Account("https://cloud.example/files/browser/", "user", "secret"), "correct horse")
+        activity.open(SyncScreen(activity))
+        picture("sync-on$suffix")
     }
 
     @Test fun phone() = screens("")

@@ -338,9 +338,17 @@ vault.json          format version, KDF parameters, wrapped master key
 dev-<id>.bin        encrypted records of one device
 ```
 
-A change is uploaded about 30 seconds after it is made, or when the app goes to the background.
-Checking for changes happens when the app is opened, but at most every 15 minutes, a few times per
-day in the background, and on demand. Starting and quitting often therefore costs nothing extra.
+Each synchronisation both fetches and uploads, and takes one request if there is nothing new. It
+happens
+
+- after changes: when the app is left, or two minutes after the last one. Changes of what is not
+  synchronised do not count. Can be turned off.
+- if the last time is more than a day ago: when the app is opened, or a few hours later in the
+  background. The time can be changed, or this can be turned off.
+- with a button or an entry of the menu.
+
+After an error, nothing happens by itself for 15 minutes, because servers may lock accounts after too
+many attempts with a wrong password.
 
 Synchronisation is tested with several simulated devices against real servers: WsgiDAV for WebDAV,
 Radicale (and by hand SabreDAV) for CalDAV and CardDAV.

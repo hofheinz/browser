@@ -88,6 +88,9 @@ pub struct Sync {
     uploaded_ms: u64,
     /// There are changes of this device that are not uploaded yet.
     pending: bool,
+    /// How many there were since the program was started.
+    #[serde(skip)]
+    changes: u64,
     /// A file with a newer, incompatible format was found: read, but do not write any more.
     read_only: bool,
     vault_tag: String,
@@ -128,9 +131,15 @@ impl Sync {
         !old.vault.is_empty() && old.vault != self.vault
     }
 
-    /// To be called after every change made on this device.
+    /// To be called after every change made on this device that others should get.
     pub fn changed(&mut self) {
         self.pending = true;
+        self.changes += 1;
+    }
+
+    /// Counts the calls of [`Self::changed`].
+    pub fn changes(&self) -> u64 {
+        self.changes
     }
 
     pub fn has_pending(&self) -> bool {
@@ -237,12 +246,12 @@ impl Sync {
         now_ms.checked_sub(self.uploaded_ms).map_or(PAUSE_MS, |passed| PAUSE_MS.saturating_sub(passed))
     }
 
-    /// To be called when the file from [`Self::outgoing`] was written, provided that the store did
-    /// not change in the meantime (otherwise `changed_since`).
-    pub fn uploaded(&mut self, now_ms: u64, changed_since: bool) {
+    /// To be called when the file from [`Self::outgoing`] was written. `changes` is what
+    /// [`Self::changes`] said when it was made; later ones have to wait for the next file.
+    pub fn uploaded(&mut self, now_ms: u64, changes: u64) {
         self.counter += 1;
         self.uploaded_ms = now_ms;
-        self.pending = changed_since;
+        self.pending = self.changes != changes;
     }
 
     fn abandoned(&self, files: &[RemoteFile], now_ms: u64) -> Vec<String> {
@@ -331,7 +340,7 @@ mod tests {
             }
             if let Some((name, data)) = self.sync.outgoing(&self.vault, &self.store, &self.id, &files, now) {
                 server.put(&name, data);
-                self.sync.uploaded(now, false);
+                self.sync.uploaded(now, self.sync.changes());
             }
             for name in self.sync.obsolete(&files, now) {
                 server.files.remove(&name);
@@ -434,8 +443,19 @@ mod tests {
     fn versions_are_seconds_apart() {
         let mut sync = Sync::new();
         assert_eq!(sync.pause_ms(T), 0);
-        sync.uploaded(T, false);
+        sync.uploaded(T, sync.changes());
         assert_eq!((sync.pause_ms(T), sync.pause_ms(T + 1000), sync.pause_ms(T + 5000), sync.pause_ms(T - 1)), (3000, 2000, 0, 3000));
+    }
+
+    #[test]
+    fn changes_during_an_upload_belong_to_the_next_one() {
+        let mut sync = Sync::new();
+        let before = sync.changes();
+        sync.changed();
+        sync.uploaded(T, before);
+        assert!(sync.has_pending());
+        sync.uploaded(T, sync.changes());
+        assert!(!sync.has_pending());
     }
 
     #[test]

@@ -31,6 +31,8 @@ class Sync(private val app: App) {
     val isOn get() = state.getBoolean("on", false)
     /** It has worked at least once, so the key for encryption is known. Version 0.1.0 had no other accounts. */
     val isConnected get() = isOn && state.getBoolean("connected", true)
+    /** Nothing has to be sent through a network. */
+    val isFolder get() = state.getBoolean("folder", false)
     val lastSuccess get() = state.getLong("success", 0)
     val lastError: String? get() = state.getString("error", null)
 
@@ -63,7 +65,7 @@ class Sync(private val app: App) {
         secrets["sync-user"] = account.user
         secrets["sync-password"] = account.password
         state.edit().apply {
-            putBoolean("on", true).remove("error")
+            putBoolean("on", true).putBoolean("folder", account.kind == Account.Kind.FOLDER).remove("error")
             if (encryption != null || !isSameStorage(old, account)) {
                 secrets["sync-encryption"] = encryption
                 for (name in listOf("sync-key", "sync-place")) secrets[name] = null
@@ -71,7 +73,7 @@ class Sync(private val app: App) {
             }
         }.apply()
         generation++
-        Background.schedule(app, anew = true)
+        Background.schedule(app)
         if (deviceName(app.core.device) == null) name(Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL)
     }
 
@@ -87,7 +89,7 @@ class Sync(private val app: App) {
         for (name in listOf("sync-kind", "sync-url", "sync-user", "sync-password", "sync-encryption", "sync-place", "sync-key")) secrets[name] = null
         state.edit().clear().apply()
         generation++
-        Background.schedule(app, anew = true)
+        Background.schedule(app)
     }
 
     private fun release(account: Account) {
@@ -105,25 +107,44 @@ class Sync(private val app: App) {
 
     private fun lost(): Nothing = throw CoreException(app.getString(R.string.sync_secrets_lost))
 
-    private val soon = Runnable { run() }
+    // When it happens, if the user does not ask for it.
 
-    /** Some setting has changed, possibly by synchronising. */
+    /** Whether changes made here are uploaded by themselves. */
+    val isUploading get() = app.core.setting(UPLOAD) != false
+    /** After how many hours without it to synchronise, or 0. */
+    val hours get() = ((app.core.setting(HOURS) as? Number)?.toInt() ?: 24).coerceIn(0, 10_000)
+
+    /** How often to look whether there is something to do, which costs nothing, or 0. */
+    val checkHours get() = when {
+        !isOn || hours == 0 && !isUploading -> 0
+        hours == 0 -> 6
+        else -> (hours / 4).coerceIn(1, 6)
+    }
+
+    private val soon = Runnable { if (running) changed() else runIfPending() }
+
+    /** Something has changed, possibly by synchronising. */
     fun changed() {
-        if (!isConnected || running) return
+        Background.schedule(app)
         main.removeCallbacks(soon)
         // Several changes in a row are uploaded together.
-        main.postDelayed({ app.background({ app.core.syncPending() }) { if (it.getOrDefault(false)) main.postDelayed(soon, 20_000) } }, 1000)
+        if (isConnected) main.postDelayed(soon, PAUSE)
     }
 
-    /** Looks for changes of other devices, but not each time the app is opened. */
-    fun runIfDue() {
-        // Servers may lock accounts after too many attempts with a wrong password.
-        if (isConnected && System.currentTimeMillis() - lastSuccess !in 0..INTERVAL) run()
+    private fun isOver(since: Long, time: Long) = System.currentTimeMillis() - since !in 0..<time
+
+    /** After a failure, neither the server nor the user should be bothered with every change. */
+    private val mayTry get() = isConnected && !running && (lastError == null || isOver(state.getLong("tried", 0), RETRY))
+
+    /** Synchronises if the last time was too long ago, or if something is waiting to be uploaded. */
+    fun runIfDue(then: () -> Unit = {}) {
+        if (mayTry && hours > 0 && isOver(lastSuccess, hours * HOUR)) run { then() } else runIfPending(then)
     }
 
-    /** The app disappears, and may not get another chance soon. */
-    fun runIfPending() {
-        if (isConnected && !running) app.background({ app.core.syncPending() }) { if (it.getOrDefault(false)) run() }
+    /** Uploads what was changed here, if the user wants that to happen by itself. */
+    fun runIfPending(then: () -> Unit = {}) {
+        if (!mayTry || !isUploading) return then()
+        app.background({ app.core.syncPending() }) { if (it.getOrDefault(false) && !running) run { then() } else then() }
     }
 
     /** [created] tells whether new storage was made, if the account was not connected before. */
@@ -163,6 +184,7 @@ class Sync(private val app: App) {
             val error = report.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: problems.joinToString("\n").ifEmpty { null }
             state.edit().apply {
                 if (report.isSuccess) putLong("success", System.currentTimeMillis())
+                putLong("tried", System.currentTimeMillis())
                 putString("error", error)
             }.apply()
             app.changed()
@@ -171,7 +193,12 @@ class Sync(private val app: App) {
     }
 
     companion object {
-        private const val INTERVAL = 15 * 60_000L
+        const val UPLOAD = "sync-upload"
+        const val HOURS = "sync-hours"
+        private const val HOUR = 3_600_000L
+        /** When the app is left, nothing waits any longer. */
+        private const val PAUSE = 2 * 60_000L
+        private const val RETRY = 15 * 60_000L
         private const val PERMISSION = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
         fun isSameStorage(a: Account?, b: Account) = a != null && a.kind == b.kind && a.url == b.url && a.user == b.user

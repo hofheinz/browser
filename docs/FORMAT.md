@@ -173,6 +173,8 @@ client are listed here.
 | `theme` | `light` or `dark`; without a record, as the system |
 | `scope` | `host` if buttons change settings for the host alone; without a record, for the registrable domain |
 | `safe-browsing` | `false` if addresses must not be compared with Google's lists |
+| `sync-upload` | `false` if changes are not uploaded by themselves |
+| `sync-hours` | Number of hours after which clients synchronise by themselves, or 0 for never; without a record, 24 |
 
 ### 3.8 `bookmark`
 

@@ -633,6 +633,18 @@ class UiTest {
         assertEquals("cookies: x.example allow", other.rulesText().trim())
         assertEquals(1, other.get("device").size)
 
+        // When it happens.
+        tap("After changes on this device")
+        wait("the switch") { true.takeIf { onMain { !app.sync.isUploading } } }
+        see("Once a day")
+        tap("To get changes of other devices")
+        tap("Other …")
+        write("36")
+        tap("OK")
+        see("Every 36 hours")
+        assertEquals(36, onMain { app.sync.hours })
+        screenshot("sync-times")
+
         tap("Rules and permissions of websites")
         tap("Not synchronised")
         wait("the choice") { true.takeIf { "\"group\":\"sites\",\"share\":\"off\"" in core.sharing().toString() } }

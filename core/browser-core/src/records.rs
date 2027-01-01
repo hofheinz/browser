@@ -296,6 +296,11 @@ impl Records {
         result
     }
 
+    /// Collections and keys of what was changed or deleted after a certain time.
+    pub fn changed_since(&self, since: Stamp) -> impl Iterator<Item = (&str, &str)> {
+        self.map.iter().filter(move |(_, e)| e.stamp > since).map(|((c, k), _)| (c.as_str(), k.as_str()))
+    }
+
     /// Forgets deletions older than [`TOMBSTONE_LIFETIME_MS`].
     pub fn expire_tombstones(&mut self, now_ms: u64) {
         self.map

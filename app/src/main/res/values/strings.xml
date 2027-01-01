@@ -379,6 +379,14 @@
     <string name="sync_password_missing">Necessary, as this storage is not known yet</string>
     <string name="show_password">Show password</string>
     <string name="hide_password">Hide password</string>
+    <string name="sync_when">When to synchronise</string>
+    <string name="sync_upload">After changes on this device</string>
+    <string name="sync_upload_note">When you leave the app or after two minutes, if something was changed that is synchronised. At the same time, changes of other devices are fetched.</string>
+    <string name="sync_regularly">To get changes of other devices</string>
+    <string name="sync_no">Never</string>
+    <string name="sync_daily">Once a day</string>
+    <string name="sync_weekly">Once a week</string>
+    <string name="sync_hours">Hours (0: never)</string>
     <string name="sync_what">What is synchronised</string>
     <string name="sync_all">On all devices</string>
     <string name="sync_phones">Only on phones</string>
@@ -452,6 +460,10 @@
     <plurals name="cookies_count">
         <item quantity="one">%1$d cookie</item>
         <item quantity="other">%1$d cookies</item>
+    </plurals>
+    <plurals name="sync_every">
+        <item quantity="one">Every hour</item>
+        <item quantity="other">Every %1$d hours</item>
     </plurals>
     <plurals name="settings_count">
         <item quantity="one">%1$d setting</item>

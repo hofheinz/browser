@@ -30,7 +30,7 @@ class SyncScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
     private var working = false
 
     override fun signature() = listOf(
-        sync.isOn, sync.isConnected, sync.running, sync.lastSuccess, sync.lastError, working, core.get("device").toString(), core.sharing().toString(),
+        sync.isOn, sync.isConnected, sync.running, sync.lastSuccess, sync.lastError, working, core.get("device").toString(), core.sharing().toString(), sync.isUploading, sync.hours,
     )
 
     override fun LinearLayout.fill() {
@@ -51,6 +51,7 @@ class SyncScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
             val where = if (it.kind == Account.Kind.FOLDER) Folder.name(it.url) else "${it.url}\n${it.user}"
             row(text(it.kind.label), where, context.tinted(if (it.kind == Account.Kind.FOLDER) R.drawable.ic_folder else R.drawable.ic_link)) { edit() }
         }
+        times()
         choices()
         heading(R.string.sync_devices)
         val name = sync.deviceName(core.device) ?: core.device
@@ -62,6 +63,27 @@ class SyncScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
     }
 
     private fun time(time: Long) = text(R.string.sync_last, DateFormat.getDateTimeInstance().format(Date(time)))
+
+    private fun LinearLayout.times() {
+        heading(R.string.sync_when)
+        toggle(R.string.sync_upload, R.string.sync_upload_note, sync.isUploading) { on -> activity.attempt { core.set("setting", Sync.UPLOAD, if (on) null else false) } }
+        row(text(R.string.sync_regularly), interval(sync.hours)) {
+            val options = (listOf(1, 6, 24, 168, 0) + sync.hours).distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+            context.choose(text(R.string.sync_regularly), options.map(::interval) + text(R.string.other), options.indexOf(sync.hours)) { i ->
+                if (i < options.size) return@choose setHours(options[i])
+                context.askText(text(R.string.sync_hours), sync.hours.toString(), InputType.TYPE_CLASS_NUMBER) { text -> text.trim().toIntOrNull()?.let(::setHours) }
+            }
+        }
+    }
+
+    private fun setHours(hours: Int) = activity.attempt { core.set("setting", Sync.HOURS, hours.takeUnless { it == 24 }) }
+
+    private fun interval(hours: Int) = when (hours) {
+        0 -> text(R.string.sync_no)
+        24 -> text(R.string.sync_daily)
+        168 -> text(R.string.sync_weekly)
+        else -> activity.resources.getQuantityString(R.plurals.sync_every, hours, hours)
+    }
 
     /** What is shared with which devices. */
     private fun LinearLayout.choices() {
