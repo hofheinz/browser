@@ -384,7 +384,7 @@ Profile &profile(uint32_t id) {
     e->setPersistentPermissionsPolicy(QWebEngineProfile::PersistentPermissionsPolicy::AskEveryTime);
     e->setPushServiceEnabled(false);
     QString agent = QString::fromUtf8(userAgent);
-    if (agent.isEmpty()) agent = e->httpUserAgent().remove(QRegularExpression(QStringLiteral("(QtWebEngine|browser)/\\S* ?")));
+    if (agent.isEmpty()) agent = e->httpUserAgent().remove(QRegularExpression(QStringLiteral("\\b(QtWebEngine|%1)/\\S* ?").arg(QRegularExpression::escape(QCoreApplication::applicationName()))));
     e->setHttpUserAgent(agent);
     if (!languages.isEmpty()) e->setHttpAcceptLanguage(QString::fromUtf8(languages));
     QWebEngineSettings *s = e->settings();
@@ -813,11 +813,13 @@ void br_spelling(Text t) {
     for (auto &[id, p] : profiles) if (p.engine) applySettings(p.engine);
 }
 
-int32_t br_font(Text family, double points) {
+int32_t br_font(Text families, double points, int32_t pixels) {
     QFont f = QApplication::font();
-    if (family.size) f.setFamilies(string(family).split(QLatin1Char(',')));
-    f.setPointSizeF(points);
-    f.setStyleHint(QFont::Monospace);
+    QStringList names = string(families).split(QLatin1Char(','));
+    for (QString &n : names) n = n.trimmed();
+    // Without a style hint, which would count more than most aliases of fontconfig.
+    f.setFamilies(names);
+    pixels ? f.setPixelSize(pixels) : f.setPointSizeF(points);
     barFont = f;
     for (auto &[id, w] : windows) w->input->setFont(f);
     return QFontMetrics(f).height();

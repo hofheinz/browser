@@ -11,6 +11,9 @@ mod guard;
 mod http;
 mod keys;
 mod language;
+#[cfg(test)]
+mod manual;
+mod pointer;
 mod programs;
 mod remote;
 mod settings;
@@ -18,14 +21,17 @@ mod system;
 
 use app::{App, Paths, Shell};
 use backend::Setup;
-use config::Config;
+use browser_manual::PROGRAM;
+use config::{Config, Mistake};
 use remote::{Request, Role};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
 
-const USAGE: &str = "Usage: browser [options] [address | words to search for | ':command'] …
+fn usage() -> String {
+    format!(
+        "Usage: {PROGRAM} [options] [address | words to search for | ':command'] …
 
   --config <file>  Configuration file. Bookmarks, rules and filters are in the same directory.
   --data <folder>  Everything else that is stored. Another folder is another browser.
@@ -33,8 +39,11 @@ const USAGE: &str = "Usage: browser [options] [address | words to search for | '
   --version
 
 If the browser is running, it opens the addresses in new tabs and runs the commands there.
-':get {url}' prints the address of the current page, for example. browser:help explains more.
-";
+':get {{url}}' prints the address of the current page, for example.
+The manual is in {PROGRAM}(1), {PROGRAM}(5) and others, and in the browser: browser:help.
+"
+    )
+}
 
 /// 32 characters that nobody can guess.
 pub fn random_hex() -> String {
@@ -45,7 +54,7 @@ pub fn random_hex() -> String {
 
 fn directory(variable: &str, usual: &str) -> PathBuf {
     let home = || PathBuf::from(std::env::var_os("HOME").unwrap_or("/".into())).join(usual);
-    std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(home).join("browser")
+    std::env::var_os(variable).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(home).join(PROGRAM)
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -75,8 +84,8 @@ fn options(arguments: impl Iterator<Item = String>) -> Result<Options, String> {
             "--" => only_arguments = true,
             "--config" => options.config = Some(path()?),
             "--data" => options.data = Some(path()?),
-            "--help" => options.print = Some(USAGE.into()),
-            "--version" => options.print = Some(format!("browser {}\n", env!("CARGO_PKG_VERSION"))),
+            "--help" => options.print = Some(usage()),
+            "--version" => options.print = Some(format!("{PROGRAM} {}\n", env!("CARGO_PKG_VERSION"))),
             _ => return Err(format!("unknown option {name}")),
         }
     }
@@ -102,8 +111,8 @@ fn paths(options: &Options) -> Result<Paths, String> {
     let usual = directory("XDG_DATA_HOME", ".local/share");
     let data = options.data.as_ref().map_or(Ok(usual.clone()), absolute)?;
     let runtime = match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()) {
-        Some(d) => d.join("browser"),
-        None => std::env::temp_dir().join(format!("browser-{}", system::user())),
+        Some(d) => d.join(PROGRAM),
+        None => std::env::temp_dir().join(format!("{PROGRAM}-{}", system::user())),
     };
     // Another browser needs another socket.
     let runtime = if data == usual {
@@ -156,7 +165,7 @@ fn run() -> Result<ExitCode, String> {
             return Ok(if answer.failed { ExitCode::FAILURE } else { ExitCode::SUCCESS });
         }
     };
-    let (config, mistakes) = Config::load(&paths.config);
+    let (config, mut mistakes) = Config::load(&paths.config);
     let s = &config.settings;
     let scheme = format!("x{}", random_hex());
     let guard = guard::Guard::open(&paths.data.join("rules"), &paths.data, &languages(s.get("languages")), &scheme);
@@ -168,8 +177,12 @@ fn run() -> Result<ExitCode, String> {
     tidy()?;
     app::data::refuse_visited_links(&sites).map_err(|e| format!("{}: {e}", sites.display()))?;
     let flags = language::words(s.get("engine.flags"))?.iter().map(|w| w.expand(&|_| None)).collect();
+    let size = s.get("pointer.size").parse().unwrap_or(0.0) as u32;
+    if let Err(text) = pointer::prepare(s.get("pointer.theme"), size, &paths.runtime) {
+        mistakes.push(Mistake { file: "pointer.theme".into(), line: 0, text });
+    }
     let setup = Setup {
-        name: "browser".into(),
+        name: PROGRAM.into(),
         storage: sites.clone(),
         cache: paths.runtime.join("cache"),
         user_agent: s.get("user-agent").into(),
@@ -201,7 +214,7 @@ fn run() -> Result<ExitCode, String> {
 
 fn main() -> ExitCode {
     run().unwrap_or_else(|e| {
-        eprintln!("browser: {e}");
+        eprintln!("{PROGRAM}: {e}");
         ExitCode::FAILURE
     })
 }
@@ -220,7 +233,7 @@ mod tests {
         assert_eq!((o.data, o.config), (Some("/x".into()), Some("/y".into())));
         assert_eq!(o.arguments, ["a", ":open b", "--c"]);
         assert!(parse(&["--data"]).is_err() && parse(&["--dat"]).is_err() && parse(&["--config="]).is_err());
-        assert!(parse(&["--version"]).unwrap().print.unwrap().starts_with("browser 0."));
+        assert!(parse(&["--version"]).unwrap().print.unwrap().starts_with(&format!("{PROGRAM} 0.")));
         assert_eq!(argument("/".into()), "/");
         assert_eq!(argument(":/".into()), ":/");
         assert!(argument("src".into()).starts_with('/') || !PathBuf::from("src").exists());

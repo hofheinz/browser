@@ -122,9 +122,10 @@ dependencies = [
 
 [[package]]
 name = "browser"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "browser-core",
+ "browser-manual",
  "cc",
  "curl",
  "getrandom",
@@ -135,9 +136,10 @@ dependencies = [
 
 [[package]]
 name = "browser-bookmarks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "browser-core",
+ "browser-manual",
  "serde_json",
 ]
 
@@ -162,6 +164,10 @@ dependencies = [
  "unicode-normalization",
  "zeroize",
 ]
+
+[[package]]
+name = "browser-manual"
+version = "0.1.1"
 
 [[package]]
 name = "cc"

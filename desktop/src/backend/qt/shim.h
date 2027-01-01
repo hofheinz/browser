@@ -114,7 +114,7 @@ struct Item {
     uint32_t foreground, background; // ARGB; a transparent background is not painted
     uint8_t bold, elide, align;      // elide: end, start; align: left, centre, right
 };
-int32_t br_font(Text family, double points); // height of a line
+int32_t br_font(Text families, double points, int32_t pixels); // one size is 0; height of a line
 int32_t br_measure(Text, bool bold);
 void br_window_open(uint32_t window);
 void br_window_close(uint32_t window);

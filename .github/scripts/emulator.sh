@@ -38,10 +38,11 @@ done
 "$adb" logcat -c
 status=0
 apk=app/build/outputs/apk
+name=$(sed -n 's/^ *applicationId = "\(.*\)"$/\1/p' app/build.gradle.kts)
 "$adb" install -g -r "$apk/debug/app-debug.apk"
 "$adb" install -g -r "$apk/androidTest/debug/app-debug-androidTest.apk"
 timeout 1200 "$adb" shell am instrument -w ${TEST_ARGS:-} \
-  minimal.browser.test/androidx.test.runner.AndroidJUnitRunner | tee "$out/tests.txt" || status=$?
+  "$name.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/tests.txt" || status=$?
 "$adb" logcat -d >"$out/logcat-full.txt" || true
 grep -E ' BENCH ' "$out/logcat-full.txt" | sed -E 's/^.* BENCH *: //' >"$out/bench.txt" || true
 grep -E 'AndroidRuntime|chromium|DEBUG  |TestRunner|minimal.browser| E browser|FATAL|Fatal signal|cr_|lowmemorykiller' "$out/logcat-full.txt" | tail -3000 >"$out/logcat.txt" || true
@@ -50,7 +51,7 @@ echo "::group::Report"; cat "$out/bench.txt"; echo "::endgroup::"
 echo "::group::Crashes"
 grep -E 'AndroidRuntime|DEBUG   ?:|F chromium|FATAL|Fatal signal|cr_.*(crash|gone)|lowmemorykiller' "$out/logcat.txt" | cut -c20- | head -200 || true
 echo "::endgroup::"
-"$adb" pull /sdcard/Android/data/minimal.browser/files/screenshots "$out/" 2>/dev/null || true
+"$adb" pull "/sdcard/Android/data/$name/files/screenshots" "$out/" 2>/dev/null || true
 # Also in the log, for tools that can read logs, but no artifacts.
 echo "::group::Screenshots"
 for f in "$out"/screenshots/*.jpg; do [ -f "$f" ] && echo "SCREENSHOT $(basename "$f" .jpg) $(base64 -w0 "$f")"; done

@@ -13,7 +13,23 @@ A web browser controlled by commands, keys and a text file, like qutebrowser. Th
 
 **Status: new.** It is tested automatically on Alpine edge, but has hardly been used by people yet.
 
-[docs/DESKTOP.md](../docs/DESKTOP.md) explains how it works, and its limits.
+## Manual
+
+Every setting and command is explained in the manual, which is installed as manpages and also part of the browser:
+`F1` or `:help` leads to all pages, and `:help tab.max` to a single setting or command.
+
+| | |
+|---|---|
+| [browser(1)](manual/browser.1.md) | Starting it, first steps, its own pages, files, environment |
+| [browser(5)](manual/browser.5.md) | The configuration file, keys and bars, all defaults |
+| [browser-settings(5)](manual/browser-settings.5.md) | Every setting |
+| [browser-commands(5)](manual/browser-commands.5.md) | Every command |
+| [browser-sites(5)](manual/browser-sites.5.md) | What sites may do, rules, filter lists |
+| [browser-forms(5)](manual/browser-forms.5.md) | Password managers, with an example for `pass` |
+| [browser-sync(7)](manual/browser-sync.7.md) | Synchronisation |
+| [browser-bookmarks(1)](manual/browser-bookmarks.1.md) | The program for bookmarks |
+
+[docs/DESKTOP.md](../docs/DESKTOP.md) explains how the browser works inside, and its limits.
 
 ## Installing
 
@@ -25,12 +41,12 @@ doas addgroup $USER abuild        # then log in again
 abuild-keygen --append --install
 git clone https://github.com/hofheinz/browser && cd browser
 desktop/packaging/build.sh
-doas apk add desktop/target/package/browser-0*.apk
+doas apk add desktop/target/package/browser-*.apk mandoc
 ```
 
-Or take the one from a [release](https://github.com/hofheinz/browser/releases) whose name begins with
-`desktop-`. It is not signed with a key that `apk` knows, so compare its checksum and use
-`apk add --allow-untrusted`.
+Or take it from a [release](https://github.com/hofheinz/browser/releases) whose name begins with `desktop-`. It is
+not signed with a key that `apk` knows, so compare the checksums and use `apk add --allow-untrusted`. The manpages and
+licences are in a package of their own, `browser-doc`, and `mandoc` shows them.
 
 Elsewhere, `cargo build --release --workspace` in this directory needs Rust, a C++ compiler, and the
 development files of QtWebEngine 6 and libcurl.
@@ -53,8 +69,8 @@ do not play; other videos do.
 | `y`, `n`, … | Answer a question at the bottom, after Escape if you were typing into the page |
 | `:` | Type a command. The Tab key completes it, `:help` explains it |
 
-The pages `browser:help`, `browser:commands`, `browser:keys`, `browser:settings` and `browser:bars` list
-everything there is, with the current values.
+The pages `browser:commands`, `browser:keys`, `browser:settings` and `browser:bars` list everything there is, with the
+current values.
 
 ## Configuration
 
@@ -80,12 +96,6 @@ bar --tabs=2 top tabs*
 bar bottom mode keys button(text="[fill]",click="fill") url* blocked javascript scroll
 ```
 
-Values like `{title}` and `{selection}` are always one argument. Titles can begin with `-`, which programs take for
-an option. Therefore the browser refuses this, unless `--` is in front of it: `spawn notify-send -- {title}`.
-
-Text that is pasted into the prompt is a value, too. Commands cannot be pasted, because pages can change what is copied.
-Whoever wants it nevertheless can `set prompt.paste-commands true`.
-
 In the same directory are `bookmarks`, `rules` and `filters`, which can be edited in the same way, and are
 synchronised. The setting for the size of all pages is among the rules, for example: `zoom: * 120`.
 
@@ -96,28 +106,9 @@ set form.query my-password-menu
 set form.store my-password-store
 ```
 
-`fill` runs the first one. It finds the address of the page on standard input, in `$BROWSER_URL`, or as an
-argument if `{url}` is written here, and prints a JSON object such as
-
-```
-{"eid": "form.52077216350916480271", "type": "form", "url": "https://www.example.org",
- "field.user:text": "name", "field.pass:password": "secret"}
-```
-
-`store` gives such an object to the second one, on standard input. The
-[details](../docs/DESKTOP.md#8-password-manager) also explain what happens in unusual cases.
-
-A store that keeps one file per entry, encrypted with `age`, could be as short as this:
-
-```
-#!/bin/sh
-# my-password-store
-umask 077
-entry=$(cat)
-number=$(printf %s "$entry" | jq -r '.eid | ltrimstr("form.")')
-case $number in '' | *[!0-9]*) exit 1 ;; esac
-printf %s "$entry" | age -R ~/.passwords/key.pub -o ~/.passwords/form."$number".age
-```
+`fill` runs the first one, which gets the address of the page and prints a JSON object with the fields. `store` gives
+such an object to the second one. [browser-forms(5)](manual/browser-forms.5.md) explains both, and has an example with
+two short scripts for `pass`.
 
 ## Bookmarks
 

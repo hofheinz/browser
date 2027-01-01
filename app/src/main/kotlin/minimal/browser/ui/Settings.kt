@@ -75,7 +75,7 @@ class SettingsScreen(activity: MainActivity) : ListScreen(activity, activity.get
     }
 
     private fun export() {
-        activity.start(createDocument("browser-settings.jsonl", "application/octet-stream")) { result, data ->
+        activity.start(createDocument("${text(R.string.app_name).lowercase().replace(' ', '-')}-settings.jsonl", "application/octet-stream")) { result, data ->
             val uri = data?.data
             if (result != RESULT_OK || uri == null) return@start
             activity.app.background({ activity.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(core.export().toByteArray()) } }) {

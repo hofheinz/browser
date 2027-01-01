@@ -5,15 +5,15 @@ use browser_core::bookmark_text::{Entry, Outline, keep_comments, parse_path, wri
 use browser_core::bookmarks;
 use browser_core::files;
 use browser_core::store::Store;
+use browser_manual::PROGRAM;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{ErrorKind, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const HELP: &str = "\
-browser-bookmarks [--file=FILE] COMMAND
-
+/// Below the line that says how to call it.
+const HELP: &str = "
   list [--json] [FOLDER]                   show bookmarks, one per line: address, title
   find [--json] WORD…                      only those that contain all of the words
   folders                                  show the folders
@@ -41,7 +41,7 @@ fn main() -> ExitCode {
             _ => ExitCode::SUCCESS,
         },
         Err(e) => {
-            eprintln!("browser-bookmarks: {e}");
+            eprintln!("{PROGRAM}-bookmarks: {e}");
             ExitCode::FAILURE
         }
     }
@@ -53,7 +53,7 @@ fn standard_file() -> Result<PathBuf, String> {
         return Ok(file);
     }
     let directory = set("XDG_CONFIG_HOME").or_else(|| set("HOME").map(|h| h.join(".config"))).ok_or("$HOME is not set")?;
-    Ok(directory.join("browser/bookmarks"))
+    Ok(directory.join(PROGRAM).join("bookmarks"))
 }
 
 /// Options in the form `--name=value` or `--name`, and everything else.
@@ -94,7 +94,7 @@ impl<'a> Arguments<'a> {
 fn run(arguments: &[String]) -> Result<String, String> {
     let mut a = Arguments::new(arguments);
     if a.flag("help")? || a.rest.first().is_none_or(|c| *c == "help") {
-        return Ok(format!("{HELP}\n"));
+        return Ok(format!("{PROGRAM}-bookmarks [--file=FILE] COMMAND\n{HELP}\n"));
     }
     let file = a.value("file")?.map_or_else(standard_file, |f| Ok(f.into()))?;
     let command = a.rest.remove(0);
@@ -119,7 +119,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
     }
     let rest = &a.rest;
     let need = |from: usize, to: usize| match rest.len() {
-        n if n < from => Err(format!("{command}: something is missing. See browser-bookmarks help")),
+        n if n < from => Err(format!("{command}: something is missing. See {PROGRAM}-bookmarks help")),
         n if n > to => Err(format!("{command}: too many arguments")),
         _ => Ok(()),
     };
@@ -322,7 +322,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
             }
         }
         "path" => Ok(format!("{}\n", file.display())),
-        _ => Err(format!("unknown command {command}. See browser-bookmarks help")),
+        _ => Err(format!("unknown command {command}. See {PROGRAM}-bookmarks help")),
     }
 }
 
@@ -434,6 +434,30 @@ fn understand(text: &str) -> Result<Outline, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use browser_manual::{Block, Entry};
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn manual() {
+        let page = browser_manual::find("bookmarks").unwrap();
+        let commands = page.section("Commands");
+        let entries: Vec<Entry> = page.entries().filter(|e| commands.contains(&Block::Entry(e.name.into(), (e.usage != e.name).then(|| e.usage.into())))).collect();
+        // The short help has the same commands, in the same order, with the same options.
+        let lines: Vec<&str> = HELP.lines().filter_map(|l| l.strip_prefix("  ")).collect();
+        let names: Vec<&str> = lines.iter().map(|l| l.split(' ').next().unwrap()).chain(["help"]).collect();
+        assert_eq!(names, entries.iter().map(|e| e.name).collect::<Vec<_>>());
+        let options = |text: &str| text.split(['[', ' ', ']', '=']).filter(|w| w.starts_with("--")).map(str::to_string).collect::<BTreeSet<_>>();
+        for (line, e) in lines.iter().zip(&entries) {
+            let usage = line.split("   ").next().unwrap();
+            assert_eq!(options(usage), options(e.usage), "{}", e.name);
+        }
+        // The example of the file is right.
+        for b in page.section("The file") {
+            if let Block::Code(_, text) = b {
+                assert_eq!(Outline::parse(text).unwrap().folders.len(), 3);
+            }
+        }
+    }
 
     struct Trial(PathBuf);
 

@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OWN = {"browser-core", "browser-jni", "browser", "browser-bookmarks"}
+OWN = {"browser-core", "browser-jni", "browser", "browser-bookmarks", "browser-manual"}
 # Where a library offers a choice, the first of these. All are compatible with the GPL 3.
 PREFERRED = ["MIT", "Apache-2.0", "BSD-3-Clause", "Zlib", "Unicode-3.0", "MPL-2.0"]
 FILES = {

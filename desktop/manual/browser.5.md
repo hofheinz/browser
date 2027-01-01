@@ -1,0 +1,452 @@
+# browser(5): configuration file of the browser
+
+The file `~/.config/browser/config` contains commands, one per line. They are the same that can be typed
+after `:`, bound to keys, put on buttons, or sent from a shell with `browser ':…'`. So whatever works in one
+of these places also works in the others.
+
+```conf
+# Lines that begin with # are comments.
+set font Iosevka 11
+set start-page https://example.org/
+set search.w https://en.wikipedia.org/w/index.php?search={}
+set editor foot vi {file}
+
+bind gw open --tab https://en.wikipedia.org/
+bind <Ctrl-m> spawn mpv {url}
+bind zz zoom 150 ;; scroll top
+unbind ZZ
+
+alias n open --tab
+bar --tabs=2 top tabs*
+bar bottom mode keys url* blocked javascript scroll
+source colours
+```
+
+These commands are allowed in the file: `set`, `reset`, `toggle`, `cycle`, `bind`, `unbind`, `alias`, `bar`
+and `source`. What sites may do, and the size of their text, is in another file, see *Files* below. The
+commands are explained in [browser-commands(5)](browser-commands.5.md), and all settings in
+[browser-settings(5)](browser-settings.5.md).
+
+The file does not have to exist. It only needs to contain what should be different from the defaults, which
+are at the end of this page. The browser notices when it is changed, and reads it again at once. Changes
+that were made with `set` or `bind` after `:` are forgotten then, unless they were made with `--save`, which
+writes them into the file.
+
+A line with a mistake is reported with its number, and all others still apply. `browser:messages` lists the
+reports.
+
+## Syntax
+
+- Spaces separate the words of a command.
+- In `'…'`, everything stays as it is. In `"…"`, a backslash makes an ordinary character of the next one.
+  Outside of quotes, it does so, too.
+- ` ;; ` with spaces around it separates commands. For `bind`, `alias`, `hint`, `repeat` and `later`, all
+  commands until the end of the line belong to it. For `spawn` and `js`, the line until its end is the
+  program or script.
+- Where a text goes until the end of the command, as for `set` or `open`, quotes are not needed and are a
+  part of it. Only `set` removes them if they are around the whole value.
+- Options are written as `--name`, `--name=value` or `--name value`, and come first. After `--`, there are
+  no more options.
+
+## Values
+
+When a command runs, these names in braces are replaced. This also works in the texts of bars, in
+`window.title`, and with those of pages in `tab.text`. `browser ':get {scroll}'` shows one of them. Other
+names stay as they are. In the configuration file itself, nothing is replaced: in `bind gs spawn mpv {url}`,
+it only happens when the keys are typed.
+
+| Value | |
+|---|---|
+| `{url}` | Address of the page |
+| `{title}` | Title of the page |
+| `{host}` | Host of the page, such as `www.example.org` |
+| `{origin}` | Scheme, host and port, such as `https://www.example.org` |
+| `{site}` | The site, which is the part of the host that somebody has registered, such as `example.org` |
+| `{hover}` | Address of the link under the mouse |
+| `{scroll}` | Position in the page: `top`, a percentage, `end`, or `all` if everything is visible |
+| `{zoom}` | Size of the page, if it is not that of all sites |
+| `{progress}` | How much of the page is loaded, while it is |
+| `{found}` | Number of the current place and of all places that `find` has found |
+| `{blocked}` | How many requests of this page were blocked |
+| `{javascript}` | `-js` if scripts are off |
+| `{cookies}` | `keep` if the cookies of this site stay, `-cookies` if it cannot store any |
+| `{trusted}` | `unfiltered` if filtering is off |
+| `{audio}` | `[sound]` if the page plays some, `[muted]` if it cannot |
+| `{private}` | `private` in private windows |
+| `{index}` | Number of the tab |
+| `{total}` | Number of tabs in the window |
+| `{count}` | Number that was typed before the keys |
+| `{mode}` | Mode of the keyboard, if it is not `normal`; `question` while one waits for an answer |
+| `{keys}` | Keys typed so far |
+| `{message}` | The last message |
+| `{selection}` | Selected text |
+| `{clipboard}` | What was copied |
+| `{primary}` | What was selected last in any program, and is pasted by the middle mouse button |
+| `{downloads}` | How many downloads are running, and how far they are |
+| `{sync}` | `syncing` while it happens, or `sync failed` |
+| `{version}` | Versions of Qt and its engine |
+| `{config}` | Path of the configuration file |
+| `{link}` | In `hint`: address of the link that was chosen |
+
+A value is always only a value: whatever a page has for its title, it cannot become a second argument, an
+option or another command.
+
+## Programs
+
+`spawn`, and settings such as `editor`, start programs. The line is split into words as above, and then the
+values are put in, so that each is a single argument at most. No shell is involved, and so `~`, `$HOME` and
+`|` mean nothing. With `spawn --shell`, the line is run by `sh`. Values in braces are not replaced there, as
+pages could then run programs. Instead, there are environment variables, which `spawn` sets in both cases:
+
+| Variable | |
+|---|---|
+| `BROWSER_URL` | Address of the page |
+| `BROWSER_TITLE` | Its title |
+| `BROWSER_HOST` | Its host |
+| `BROWSER_SELECTION` | Selected text |
+| `BROWSER_LINK` | Address of the link that was chosen with `hint` |
+| `BROWSER_HOVER` | Address of the link under the mouse |
+| `BROWSER_COUNT` | Number that was typed before the keys |
+
+```conf
+bind yp spawn --shell printf %s "$BROWSER_TITLE" | wl-copy
+bind gn spawn notify-send -- {title}
+```
+
+Many programs take an argument that begins with `-` for an option. Therefore, `spawn` refuses to start the program
+if a value would make an argument begin like this, unless there is `--` somewhere before it.
+
+A program can also control the browser: with `browser ':…'`, or by printing commands if it was started with
+`spawn --commands`.
+
+## Keys
+
+`bind` takes keys and a command: `bind gd download`. Most characters stand for themselves, and several of
+them are typed one after the other. Everything else is written between `<` and `>`:
+
+- `<Ctrl-x>`, `<Alt-x>`, `<Meta-x>` (the key with a logo), and together `<Ctrl-Alt-x>`. Letters are small
+  here, and `<Ctrl-Shift-x>` is for the capital one.
+- `<Escape>`, `<Tab>`, `<Backspace>`, `<Return>`, `<Insert>`, `<Delete>`, `<Home>`, `<End>`, `<PageUp>`,
+  `<PageDown>`, `<Left>`, `<Up>`, `<Right>`, `<Down>`, `<Menu>`, `<Back>`, `<Forward>`, and `<F1>` to
+  `<F24>`.
+- `<Space>`, `<Less>`, `<Greater>` and `<Minus>`, for characters that mean something here. With Shift, other
+  characters are simply written as what appears: `?`, `G`.
+- `<MouseMiddle>` and `<MouseRight>` on a page, and `<Ctrl-WheelUp>` and `<Ctrl-WheelDown>`, also with other
+  modifiers.
+
+Digits before the keys are a count for the command, unless a binding begins with them.
+
+Each binding belongs to a mode:
+
+- `normal`: all keys are commands.
+- `insert`: keys go to the page, except for those that are bound. Begins with `insert`, with a click into a
+  text field, or with a hint for one.
+- `pass`: like `insert`, but by default only Shift-Escape is bound, which ends it. For pages with many keys
+  of their own.
+- `prompt`: typing in the line for commands and questions.
+- `hint`: choosing a label.
+
+```conf
+bind --mode=insert <Ctrl-g> mode normal
+bind --mode=insert <Alt-p> fill
+bind --mode=prompt <Ctrl-j> complete next
+unbind <Ctrl-q>
+```
+
+`unbind --all` removes all bindings, for those who want to begin from nothing. Then at least `:` in `normal`
+and `<Return>` in `prompt` should be bound. `browser:keys` shows all that there are.
+
+## Bars
+
+A window has any number of bars at the top and bottom. Each is a line of elements:
+
+```conf
+bar --tabs=2 top tabs*
+bar bottom mode keys url*2 title* button(text="[fill]",click="fill")
+```
+
+The first `bar` in the file replaces the default bars, and the others add to it. `bar --none` removes all of
+them. With `--tabs=2`, the bar is only there if the window has at least two tabs. Bars at the same edge are
+in the order of the file, from top to bottom.
+
+An element is a name. After it, there can be:
+
+- `*` or `*2`: it gets a share of the space that others do not need, in this case twice the one of an
+  element with `*`. Without it, an element is as wide as its text.
+- Settings in brackets, separated by commas: `title*(max=40,align=centre)`.
+
+Elements without a text take no space.
+
+| Element | |
+|---|---|
+| `tabs` | The tabs. A click selects one, the middle button closes it |
+| `url` | The address, with the host in another colour. A click makes it editable |
+| `space` | Nothing. `space*` moves everything after it to the other side |
+| `text` | What the setting `text` says |
+| `button` | The same |
+
+All values above are elements as well, such as `title` or `scroll`, except for `origin`, `site`, `count`,
+`selection`, `clipboard`, `primary`, `config` and `link`.
+
+| Setting | |
+|---|---|
+| `text` | What to show, with values in braces: `text="{host}: {title}"` |
+| `width` | Width in characters |
+| `min` | Smallest width |
+| `max` | Largest width |
+| `align` | `left`, `centre` or `right` |
+| `bold` | Bold letters, with or without `=true` |
+| `foreground` | Colour of the text |
+| `background` | Colour behind it |
+| `click` | Command for the left mouse button |
+| `middle` | Command for the middle one |
+| `right` | Command for the right one |
+| `wheel-up` | Command for the wheel |
+| `wheel-down` | The same in the other direction |
+
+A value needs quotes if it contains a space, a comma or a bracket. In a command, `{url}` and the others are
+replaced when it runs:
+
+```conf
+bar top url*(right="yank") button(text="[js]",click="site javascript")
+```
+
+## Examples
+
+A light look:
+
+```conf
+set color.bar.foreground #3c3836
+set color.bar.background #ebdbb2
+set color.url.secure #427b58
+set color.url.insecure #9d0006
+set color.tab.foreground #7c6f64
+set color.tab.background #d5c4a1
+set color.tab.current.foreground #fbf1c7
+set color.tab.current.background #504945
+set color.prompt.foreground #282828
+set color.prompt.background #fbf1c7
+set color.completion.foreground #3c3836
+set color.completion.background #f2e5bc
+```
+
+Without bars, but with the address in the title of the window and a key that shows a bar:
+
+```conf
+bar --none
+set window.title {host} - {title}
+bind gb bar bottom mode url* scroll
+```
+
+Buttons for the mouse:
+
+```conf
+bar top button(text=" < ",click="back") button(text=" > ",click="forward") url*
+bar top tabs*(wheel-up="tab-previous",wheel-down="tab-next")
+```
+
+Videos, and a page read later:
+
+```conf
+alias play hint links spawn mpv {link}
+bind ;m play
+bind gl bookmark-add --folder=Later ;; tab-close
+```
+
+## Files
+
+### `config`
+
+The configuration. It may be a link to another file, for example one under version control.
+
+### `bookmarks`
+
+One per line: an address, and then a title. The format is explained in
+[browser-bookmarks(1)](browser-bookmarks.1.md).
+
+### `rules`
+
+What sites may do: JavaScript, cookies, or how large their text is. For example, `zoom: * 120` makes all
+pages larger. The format is explained in [browser-sites(5)](browser-sites.5.md).
+
+### `filters`
+
+Filters of your own. The same page explains them.
+
+All four are in `~/.config/browser`, or in `$XDG_CONFIG_HOME/browser`, or in the directory of the file after
+`--config`. The last three can be synchronised. The browser changes them itself, for example with
+`bookmark-add`. They can also be changed with any editor or program, and while the browser is running.
+Comments stay. If there is a mistake in one of them, nothing in it counts until it is corrected, and the
+last correct state still applies.
+
+## Defaults
+
+What applies before the configuration file is read:
+
+```conf
+# What applies before the configuration file is read. It has the same
+# commands.
+
+bar --tabs=2 top tabs*
+bar bottom mode keys url* hover audio blocked javascript found progress zoom scroll
+
+# Pages
+bind o prompt open
+bind O prompt open --tab
+bind go prompt open {url}
+bind gO prompt open --tab {url}
+bind w prompt open --window
+bind gp prompt open --private
+bind t open --tab
+bind T tab-clone
+bind gh home
+bind H back
+bind L forward
+bind <Back> back
+bind <Forward> forward
+bind r reload
+bind R reload --force
+bind <F5> reload
+bind x stop
+bind gu up
+bind <Ctrl-a> increment
+bind <Ctrl-x> decrement
+bind pp open {clipboard}
+bind Pp open --tab {clipboard}
+bind pP open {primary}
+bind PP open --tab {primary}
+bind gs view-source
+bind gi inspect
+bind gd download
+
+# Scrolling and searching
+bind j scroll down
+bind k scroll up
+bind h scroll left
+bind l scroll right
+bind <Down> scroll down
+bind <Up> scroll up
+bind <Left> scroll left
+bind <Right> scroll right
+bind <Space> scroll page-down
+bind <Shift-Space> scroll page-up
+bind <PageDown> scroll page-down
+bind <PageUp> scroll page-up
+bind <Ctrl-f> scroll page-down
+bind <Ctrl-b> scroll page-up
+bind <Ctrl-d> scroll half-down
+bind <Ctrl-u> scroll half-up
+bind gg scroll top
+bind G scroll bottom
+bind <Home> scroll top
+bind <End> scroll bottom
+bind / prompt find
+bind ? prompt find --backward
+bind n find-next
+bind N find-previous
+bind + zoom in
+bind - zoom out
+bind = zoom reset
+bind <Ctrl-WheelUp> zoom in
+bind <Ctrl-WheelDown> zoom out
+
+# Tabs
+bind d tab-close
+bind u tab-reopen
+bind J tab-next
+bind K tab-previous
+bind <Ctrl-Tab> tab-next
+bind <Ctrl-Shift-Tab> tab-previous
+bind <Ctrl-PageDown> tab-next
+bind <Ctrl-PageUp> tab-previous
+bind gt prompt tab-select
+bind ga tab-select last
+bind g0 tab-select 1
+bind g$ tab-select -1
+bind gJ tab-move +1
+bind gK tab-move -1
+bind gm tab-mute
+bind <Alt-1> tab-select 1
+bind <Alt-2> tab-select 2
+bind <Alt-3> tab-select 3
+bind <Alt-4> tab-select 4
+bind <Alt-5> tab-select 5
+bind <Alt-6> tab-select 6
+bind <Alt-7> tab-select 7
+bind <Alt-8> tab-select 8
+bind <Alt-9> tab-select -1
+
+# Hints
+bind f hint
+bind F hint links background
+bind ;t hint links tab
+bind ;b hint links background
+bind ;r hint --rapid links background
+bind ;w hint links window
+bind ;y hint links yank
+bind ;h hint all hover
+bind ;i hint inputs focus
+bind ;d hint links download
+bind ;o hint links prompt open {link}
+bind ;O hint links prompt open --tab {link}
+bind ;I hint images download
+
+# Forms
+bind gf fill
+bind gS store
+
+# Text
+bind yy yank
+bind yt yank title
+bind ys yank selection
+bind ym yank markdown
+bind <Ctrl-c> text copy
+bind <Ctrl-Insert> text copy
+
+# Sites
+bind sj site no-scripting toggle
+bind sJ site --keep no-scripting toggle
+bind sc site cookies toggle
+bind sC site --keep cookies toggle
+bind st trust
+bind sT trust --keep
+bind ss open --tab browser:site
+bind M bookmark-add
+
+# Modes
+bind : prompt
+bind i insert
+bind gI focus-input
+bind <Ctrl-v> mode pass
+bind <Escape> escape
+bind . again
+bind <F1> help
+bind <F11> fullscreen
+bind ZQ quit
+bind ZZ quit --save
+bind <Ctrl-q> quit
+
+bind --mode=insert <Escape> mode normal
+bind --mode=insert <Ctrl-e> edit-text
+bind --mode=insert <Ctrl-Tab> tab-next
+bind --mode=insert <Ctrl-Shift-Tab> tab-previous
+bind --mode=insert <Shift-Insert> text paste
+bind --mode=pass <Shift-Escape> mode normal
+bind --mode=hint <Escape> escape
+
+bind --mode=prompt <Return> accept
+bind --mode=prompt <Escape> escape
+bind --mode=prompt <Tab> complete next
+bind --mode=prompt <Shift-Tab> complete previous
+bind --mode=prompt <Down> complete next
+bind --mode=prompt <Up> complete previous
+bind --mode=prompt <PageDown> complete page-down
+bind --mode=prompt <PageUp> complete page-up
+bind --mode=prompt <Ctrl-p> recall older
+bind --mode=prompt <Ctrl-n> recall newer
+```
+
+## See also
+
+[browser(1)](browser.1.md), [browser-settings(5)](browser-settings.5.md),
+[browser-commands(5)](browser-commands.5.md), [browser-sites(5)](browser-sites.5.md)

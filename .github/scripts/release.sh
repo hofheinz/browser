@@ -6,7 +6,7 @@ set -euo pipefail
 out=$1
 sdk=${ANDROID_HOME:?}
 adb=$sdk/platform-tools/adb
-name=minimal.browser
+name=$(sed -n 's/^ *applicationId = "\(.*\)"$/\1/p' app/build.gradle.kts)
 port=8123
 
 key=$RUNNER_TEMP/test.keystore
@@ -27,7 +27,7 @@ trap 'kill "$server"' EXIT
 "$adb" install "$out/release.apk"
 "$adb" reverse "tcp:$port" "tcp:$port"
 "$adb" logcat -c
-"$adb" shell am start -W -a android.intent.action.VIEW -d "http://localhost:$port/page.html" "$name/.ui.MainActivity"
+"$adb" shell am start -W -a android.intent.action.VIEW -d "http://localhost:$port/page.html" "$name/minimal.browser.ui.MainActivity"
 
 # Waits until the screen shows a text.
 see() {

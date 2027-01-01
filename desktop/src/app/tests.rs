@@ -1,7 +1,7 @@
 //! The browser with an engine that only records what it is told.
 
 use super::*;
-use crate::backend::{Area, Cookie, Frame, Guard as _, History, Input, Navigation, PageSettings, SaveFormat, Versions};
+use crate::backend::{Area, Cookie, Frame, Guard as _, History, Input, Navigation, PageSettings, SaveFormat, TextSize, Versions};
 use crate::keys;
 use crate::remote::Request;
 use browser_core::bookmark_text::Outline;
@@ -52,7 +52,7 @@ impl Backend for Fake {
         *self.clipboard.borrow_mut() = text.into();
     }
     fn set(&self, _: EngineSetting) {}
-    fn font(&self, _: &str, _: f64) -> i32 {
+    fn font(&self, _: &str, _: TextSize) -> i32 {
         14
     }
     fn measure(&self, text: &str, _: bool) -> i32 {
@@ -1117,6 +1117,10 @@ fn configuration_and_files() {
     b.command("set --save tab.max 30");
     assert!(fs::read_to_string(file("config")).unwrap().ends_with("set tab.max 30\n"));
     b.command("set tab.min 9");
+    assert_eq!(b.get("{message}"), "");
+    b.command("set pointer.size 48");
+    assert_eq!(b.get("{message}"), "At the next start: pointer.size");
+    b.command("reset pointer.size");
     // The browser sees its own changes, which must not undo others.
     b.until(|_| b.fake.timers.borrow().iter().any(|(_, t)| *t == Duration::from_millis(100)));
     b.pass(Duration::from_millis(100));
@@ -1250,13 +1254,32 @@ fn own_pages() {
     b.app(|a| a.guard.request(&crate::backend::Request { kind: crate::backend::RequestType::Image, main: false, method: "GET", url: "https://t.example/<i>", page: "https://a.example/x", initiator: "https://a.example" }));
     b.command("message <b>");
     b.command("bookmark-add --folder=<u> <i>");
-    for name in ["", "start", "help", "commands", "settings", "keys", "bars", "site", "lists", "bookmarks", "messages", "downloads", "sync", "version"] {
+    let manual = browser_manual::find("browser").unwrap().section("Pages of the browser").iter().filter_map(|b| if let browser_manual::Block::Entry(n, _) = b { n.strip_prefix("browser:") } else { None });
+    let all: Vec<String> = manual.map(str::to_string).chain(["".into()]).chain(browser_manual::pages().iter().map(|p| format!("manual/{}", p.id()))).collect();
+    assert_eq!(all.len(), 13 + 1 + 8);
+    for name in &all {
         let html = b.shell.internal(&format!("browser:{name}#x")).unwrap();
         assert!(html.starts_with("<!doctype html>") && !html.contains("<i>") && !html.contains("<script") && !html.contains("<u>"), "{name}");
     }
     let html = b.shell.internal("browser:site?https%3A%2F%2Fa.example%2Fx").unwrap();
     assert!(html.contains("t.example/&lt;i&gt;") && html.contains("no-scripting"));
-    assert_eq!(b.shell.internal("browser:nonsense"), None);
+    assert!(html.contains("<td>has no effect on a computer") && html.contains("manual/sites#zoom"));
+    assert!(b.shell.internal("browser:nonsense").is_none() && b.shell.internal("browser:manual/x").is_none());
+    // Everything that `help` leads to is there.
+    for page in browser_manual::pages().iter().filter(|p| matches!(p.id(), "commands" | "settings" | "sites")) {
+        for e in page.entries() {
+            let url = super::show::help(e.name).unwrap().replace("%3C", "<").replace("%3E", ">");
+            let html = b.shell.internal(&url).unwrap();
+            assert!(html.contains(&format!("id=\"{}\"", browser_manual::escape(url.split_once('#').unwrap().1))), "{url}");
+        }
+    }
+    b.command("set scroll.step 70");
+    let html = b.shell.internal("browser:settings").unwrap();
+    assert!(html.contains("<tr><td><a href=\"#scroll.step\">scroll.step</a><td><b>70</b><td>Pixels for each scroll up"));
+    assert!(html.contains("<a href=\"#search.&lt;name&gt;\">search.duckduckgo</a>"));
+    for (group, _) in browser_core::sharing::GROUPS {
+        assert!(!browser_manual::find("sync").unwrap().entry(group).unwrap().summary(0).is_empty());
+    }
     b.calls();
     b.keys("ss");
     assert_eq!(b.calls().last(), Some(&"load 3 browser:site?https%3A%2F%2Fa.example%2Fx".into()));
@@ -1324,7 +1347,7 @@ fn lists_wait_for_an_update_that_is_running() {
     b.app(|a| a.files.updating = true);
     b.command("lists-update --force");
     b.command("lists-update");
-    assert_eq!(b.app(|a| a.files.update_again), Some(true));
+    assert_eq!(b.app(|a| a.files.update_again), Some(super::data::Update { force: true, by_user: true }));
 }
 
 /// What the documentation shows has to work.

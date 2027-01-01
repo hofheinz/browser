@@ -76,9 +76,14 @@ fun version(): Pair<String, Int> {
     return "$major.$minor.${patch + 1}-dev.$commits" to code(major, minor, patch) + commits.coerceAtMost(999)
 }
 
+/** The name that people see, from the file NAME, which the desktop browser uses as well. */
+val appName = providers.environmentVariable("BROWSER_NAME").filter { it.isNotEmpty() }
+    .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("NAME")).asText).get().trim()
+require(Regex("[A-Za-z][A-Za-z0-9 ]*").matches(appName)) { "the name must consist of letters, digits and spaces: \"$appName\"" }
+
 android {
     // WebView sends the application ID to every site (X-Requested-With), so it must not identify
-    // anyone.
+    // anyone. Android knows the app by it: if it changes, this is another app without the data of the old one.
     namespace = "minimal.browser"
     compileSdk = 37
     ndkVersion = "29.0.14206865"
@@ -91,6 +96,7 @@ android {
             versionName = name
             versionCode = code
         }
+        resValue("string", "app_name", appName)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -109,6 +115,7 @@ android {
     }
 
     buildFeatures.buildConfig = true
+    buildFeatures.resValues = true
 
     testOptions.unitTests.isIncludeAndroidResources = true
 

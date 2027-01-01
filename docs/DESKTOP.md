@@ -247,7 +247,7 @@ set form.store passstore
 `form.query` gets the address of the page as `{url}` (or `{origin}`, without the path) in its arguments,
 in the environment variable `BROWSER_URL`, and as a line on its standard input, whichever suits it. It may
 take its time, for example to show a menu. Then it prints **one JSON object** (UTF-8) and ends with status
-0. Any other status, or no output, means that the user has cancelled.
+0. No output means that nothing was chosen; any other status is shown as an error.
 
 ```json
 { "eid": "form.52077216350916480271", "type": "form", "url": "https://www.example.org",
@@ -296,9 +296,17 @@ The browser accepts the original format. These additions only matter in cases th
 
 ## 9. Distribution
 
-`desktop/packaging/build.sh` builds the package for Alpine. The workflow `desktop.yml` does the same in a
+`desktop/packaging/build.sh` builds the packages for Alpine: the browser, and its manpages and licences. The workflow `desktop.yml` does the same in a
 container with Alpine edge, installs the result, and tests it with Alpine's QtWebEngine and its sandbox: when
 `desktop/` or `core/` have changed, and every week, as Alpine changes as well. Versions are tags of the form
 `desktop-v0.1.0`, independent of those of the Android app. See [RELEASING.md](RELEASING.md).
+
+The pages in `desktop/manual` are the only explanation of settings, commands and so on: the program
+`browser-manual` makes manpages of them when the package is built, and the browser shows the same text on its own pages
+and in the completion. Tests compare them with the code, so that nothing is missing or outdated.
+
+The mouse pointer is a special case. Under X11, Qt ignores `XCURSOR_THEME`, and without a theme it uses the small
+pointers of the X server. So the browser collects the files of the theme in a directory of its own, and tells only Qt
+about it, before it starts (`desktop/src/pointer.rs`).
 
 A change of QtWebEngine needs no new version of the browser, as Qt 6 keeps its binary interface.

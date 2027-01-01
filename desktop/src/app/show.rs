@@ -10,6 +10,7 @@ use crate::language;
 use crate::settings;
 use browser_core::bookmark_text::Outline;
 use browser_core::host;
+use browser_manual::{Block, PROGRAM, Page, TITLE, escape};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -330,7 +331,7 @@ impl App {
                 Some(100) => "end".into(),
                 Some(n) => format!("{n}%"),
             },
-            "zoom" => if tab.zoom == 100 { String::new() } else { format!("{}%", tab.zoom) },
+            "zoom" => when(tab.zoom != self.guard.plan("").zoom, &format!("{}%", tab.zoom)),
             "progress" => if tab.loading { format!("{}%", tab.progress) } else { String::new() },
             "found" => match tab.found {
                 Some((_, 0)) => "not found".into(),
@@ -393,7 +394,7 @@ impl App {
             "version" => self.version(),
             "config" => self.paths.config.display().to_string(),
             // Known, but there is no tab.
-            _ if ELEMENTS.iter().any(|(n, _)| *n == name) || matches!(name, "origin" | "site") => String::new(),
+            _ if ELEMENTS.contains(&name) || matches!(name, "origin" | "site") => String::new(),
             _ => return None,
         })
     }
@@ -417,8 +418,8 @@ impl App {
         let (name, after) = name.split_once('?').unwrap_or((name, ""));
         Some(match name {
             "" | "start" => self.start_html(),
-            "help" => page("Help", HELP),
-            "commands" => commands_html(),
+            "help" => help_html(),
+            "commands" => manual_html(browser_manual::find("commands")?),
             "settings" => self.settings_html(),
             "keys" => self.keys_html(),
             "bars" => bars_html(),
@@ -431,9 +432,10 @@ impl App {
             }
             "downloads" => self.downloads_html(),
             "sync" => self.sync_html(),
+            _ if name.starts_with("manual/") => manual_html(browser_manual::find(&name[7..])?),
             "version" => {
                 let v = self.backend.versions();
-                let rows = [("Browser", env!("CARGO_PKG_VERSION").to_string()), ("QtWebEngine", v.engine), ("Qt", v.toolkit), ("Based on Chromium", v.chromium), ("With security fixes of Chromium", v.security)];
+                let rows = [(TITLE, env!("CARGO_PKG_VERSION").to_string()), ("QtWebEngine", v.engine), ("Qt", v.toolkit), ("Based on Chromium", v.chromium), ("With security fixes of Chromium", v.security)];
                 let rows: String = rows.iter().map(|(n, v)| format!("<tr><td>{n}<td>{}", escape(v))).collect();
                 page("Version", &format!("<table>{rows}</table><p>This program is free software under the GNU General Public License, version 3.</p>"))
             }
@@ -472,24 +474,19 @@ impl App {
     }
 
     fn settings_html(&self) -> String {
+        let Some(manual) = browser_manual::find("settings") else { return String::new() };
         let s = &self.config.settings;
         let mut rows = String::new();
         for name in s.names() {
             let Some(d) = settings::find(&name) else { continue };
             let value = escape(s.get(&name));
             let value = if s.is_default(&name) { value } else { format!("<b>{value}</b>") };
-            let values = match d.kind {
-                settings::Kind::OneOf(all) => format!(" One of: {}.", all.join(", ")),
-                settings::Kind::Bool => " true or false.".into(),
-                _ => String::new(),
-            };
-            rows += &format!("<tr id=\"{0}\"><td>{0}<td>{value}<td>{1}{values}", escape(&name), escape(d.help));
+            let (link, about) = d.help().map_or(("", String::new()), |e| (e.name, e.summary(1)));
+            rows += &format!("<tr><td><a href=\"#{}\">{}</a><td>{value}<td>{}", escape(link), escape(&name), escape(&about));
         }
-        let families: String = settings::FAMILIES.iter().map(|d| format!("<dt>{}…<dd>{}", d.name, escape(d.help))).collect();
-        page(
-            "Settings",
-            &format!("<p>Changed with <code>set</code>, in {} or after <kbd>:</kbd>. Bold values differ from the default.</p><table>{rows}</table><h2>Names of your own</h2><dl>{families}</dl>", escape(&self.paths.config.display().to_string())),
-        )
+        let path = escape(&self.paths.config.display().to_string());
+        let start = format!("<p>Changed with <code>set</code>, in <code>{path}</code> or after <kbd>:</kbd>. Bold values differ from the default.</p><table>{rows}</table>");
+        page("Settings", &format!("{start}{}", browser_manual::html(&manual.blocks)))
     }
 
     fn keys_html(&self) -> String {
@@ -517,9 +514,14 @@ impl App {
             body += &format!("<p>Nothing is filtered here, because of the entry {} (<code>trust</code> removes it).</p>", escape(t));
         }
         body += "<h2>Switches</h2><p>Changed with <code>site</code>, for example <code>site cookies allow</code>, or for good with <code>site --keep …</code>.</p><table>";
+        let manual = browser_manual::find("sites");
         for (name, v) in view["switches"].as_object().into_iter().flatten() {
             let from = v["from"].as_str().map_or(String::new(), |f| format!("because of {f}"));
-            body += &format!("<tr><td>{}<td>{}<td>{}", escape(name), escape(&text(&v["value"])), escape(&from));
+            let about = match manual.and_then(|p| p.entry(name)) {
+                Some(e) => format!("<a href=\"browser:manual/sites#{}\">{}</a>", escape(name), escape(&e.summary(1))),
+                None => "has no effect on a computer".into(),
+            };
+            body += &format!("<tr><td>{}<td>{}<td>{}<td>{about}", escape(name), escape(&text(&v["value"])), escape(&from));
         }
         body += "</table>";
         let all = self.guard.requests(url);
@@ -575,6 +577,8 @@ impl App {
             _ => format!("Connected. Last time: {}.", ago(self.sync.success)),
         };
         let error = self.sync.error.as_ref().map_or(String::new(), |e| format!("<p><b>{}</b></p>", escape(e)));
+        let manual = browser_manual::find("sync");
+        let how = if self.is_sync_connected() { String::new() } else { manual.map_or(String::new(), |p| format!("<h2>Setting it up</h2>{}", browser_manual::html(p.section("Setting it up")))) };
         let sharing = self.guard.engine.sharing();
         let groups: String = sharing["groups"]
             .as_array()
@@ -587,14 +591,7 @@ impl App {
                     _ => "nobody",
                 };
                 let name = g["group"].as_str().unwrap_or("");
-                let what = match name {
-                    "sites" => "rules and switches of sites",
-                    "filters" => "filter lists and own filters",
-                    "settings" => "settings of the app on phones",
-                    "view" => "size of pages",
-                    "toolbars" => "toolbars of the app on phones",
-                    _ => "",
-                };
+                let what = manual.and_then(|p| p.entry(name)).map_or(String::new(), |e| escape(&e.summary(0)));
                 format!("<tr><td>{name}<td>{what}<td>{with}")
             })
             .collect();
@@ -605,7 +602,7 @@ impl App {
             .flatten()
             .map(|d| format!("<tr><td>{}<td>{}", escape(d["about"]["name"].as_str().or(d["id"].as_str()).unwrap_or("")), ago(d["written_ms"].as_u64().unwrap_or(0) / 1000)))
             .collect();
-        page("Synchronisation", &format!("<p>{state}</p>{error}{SYNC_HELP}<h2>What is shared with whom</h2><p>Changed with <code>sync-share &lt;group&gt; all</code>, <code>kind</code> or <code>none</code>.</p><table>{groups}</table><h2>Other devices</h2><table>{devices}</table>"))
+        page("Synchronisation", &format!("<p>{state} <a href=browser:manual/sync>More about it</a></p>{error}{how}<h2>What is shared with whom</h2><p>Changed with <code>sync-share &lt;group&gt; all</code>, <code>kind</code> or <code>none</code>.</p><table>{groups}</table><h2>Other devices</h2><table>{devices}</table>"))
     }
 
     /// For tests and scripts: what would be drawn, as text.
@@ -620,23 +617,8 @@ impl App {
     }
 }
 
-fn shorten(text: &str, most: usize) -> String {
+pub fn shorten(text: &str, most: usize) -> String {
     if text.chars().count() <= most { text.into() } else { text.chars().take(most).chain(['…']).collect() }
-}
-
-pub fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out += "&amp;",
-            '<' => out += "&lt;",
-            '>' => out += "&gt;",
-            '"' => out += "&quot;",
-            '\'' => out += "&#39;",
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 fn ago(time: u64) -> String {
@@ -649,40 +631,57 @@ fn ago(time: u64) -> String {
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
-const STYLE: &str = ":root{color-scheme:light dark}body{font:15px/1.5 sans-serif;max-width:70em;margin:2em auto;padding:0 1em}h1{font-size:1.4em}h2{font-size:1.1em;margin-top:1.5em}\
-table{border-collapse:collapse}td,th{padding:.15em 1em .15em 0;vertical-align:top;text-align:left;overflow-wrap:anywhere}td:first-child{white-space:nowrap}small{opacity:.6}pre{margin:0;white-space:pre-wrap}dt{font-family:monospace;margin-top:.6em}\
+const STYLE: &str = ":root{color-scheme:light dark}body{font:15px/1.5 sans-serif;max-width:70em;margin:2em auto;padding:0 1em}h1{font-size:1.4em}h2{font-size:1.1em;margin-top:1.5em}h3{font-size:1em;margin-bottom:0}h3+p{margin-top:0}\
+table{border-collapse:collapse}td,th{padding:.15em 1em .15em 0;vertical-align:top;text-align:left;overflow-wrap:anywhere}td:first-child{white-space:nowrap}small{opacity:.6}td pre{margin:0}pre{white-space:pre-wrap}dt{font-family:monospace;margin-top:.6em}\
 kbd,code{font-family:monospace}kbd{border:1px solid;border-radius:3px;padding:0 .3em}ul{padding-left:1.2em}";
 
 fn page(title: &str, body: &str) -> String {
     format!("<!doctype html><html lang=en><meta charset=utf-8><title>{title}</title><style>{STYLE}</style><h1>{title}</h1>{body}")
 }
 
-fn commands_html() -> String {
-    let all: String = commands::ALL.iter().map(|d| format!("<dt id=\"{}\">{}<dd>{}", d.name, escape(&d.usage()), escape(d.help))).collect();
-    page("Commands", &format!("<p>They can be typed after <kbd>:</kbd>, bound to keys, put on buttons, written into the configuration, or sent from a shell: <code>browser ':open example.org'</code>.</p><dl>{all}</dl>"))
+const HELP: &str = "<p>Keys are commands: <kbd>o</kbd> opens an address, <kbd>f</kbd> shows labels to follow links, <kbd>/</kbd> searches, \
+<kbd>d</kbd> closes a tab, <kbd>J</kbd> and <kbd>K</kbd> change it, <kbd>:</kbd> is for typing any command. In text fields, all keys go to the page until <kbd>&lt;Escape&gt;</kbd>. \
+<code>:help</code> with the name of a command, a setting or a switch explains it.</p>";
+
+/// A page of the manual.
+fn manual_html(page_: &Page) -> String {
+    page(&page_.title(), &format!("<p>{}</p>{}{}", escape(&page_.about), browser_manual::contents(page_), browser_manual::html(&page_.blocks)))
 }
 
 fn bars_html() -> String {
-    let all: String = ELEMENTS.iter().map(|(n, h)| format!("<tr><td>{n}<td>{}", escape(h))).collect();
-    page("Bars", &format!("{BARS_HELP}<h2>Elements</h2><table>{all}</table>"))
+    let section = |name| browser_manual::find("config").map_or(String::new(), |p| browser_manual::html(p.section(name)));
+    page("Bars", &format!("{}<h2>Values</h2>{}", section("Bars"), section("Values")))
 }
 
-const HELP: &str = "<p>Keys are commands: <kbd>o</kbd> opens an address, <kbd>f</kbd> shows labels to follow links, <kbd>/</kbd> searches, \
-<kbd>d</kbd> closes a tab, <kbd>J</kbd> and <kbd>K</kbd> change it, <kbd>:</kbd> is for typing any command. In text fields, all keys go to the page until <kbd>&lt;Escape&gt;</kbd>.</p><ul>\
-<li><a href=browser:commands>Commands</a><li><a href=browser:keys>Keys</a><li><a href=browser:settings>Settings</a><li><a href=browser:bars>Bars</a>\
-<li><a href=browser:bookmarks>Bookmarks</a><li><a href=browser:lists>Filter lists</a><li><a href=browser:downloads>Downloads</a><li><a href=browser:sync>Synchronisation</a>\
-<li><a href=browser:messages>Messages</a><li><a href=browser:version>Version</a></ul>\
-<h2>Files</h2><p>The command <code>edit</code> opens them, and the browser notices when they change.</p>\
-<dl><dt>config<dd>Settings, keys and bars: one command per line.<dt>bookmarks<dd>One per line: an address, then a title. <code>[Folder]</code> begins a folder. The program <code>browser-bookmarks</code> changes them, too.\
-<dt>rules<dd>What sites may do, as in uBlock Origin.<dt>filters<dd>Your own filters.</dl>\
-<h2>Values</h2><p>In commands, <code>{url} {title} {host} {origin} {site} {hover} {selection} {clipboard} {primary} {count} {index} {total}</code> and the other elements of bars are replaced.</p>";
+fn help_html() -> String {
+    let own: String = browser_manual::find("browser")
+        .map_or(&[][..], |p| p.section("Pages of the browser"))
+        .iter()
+        .map(|b| match b {
+            Block::Entry(name, _) if name != "browser:help" => format!("<dt><a href=\"{0}\">{0}</a>", escape(name)),
+            Block::Paragraph(t) => format!("<dd>{}", escape(&browser_manual::plain(t))),
+            _ => String::new(),
+        })
+        .collect();
+    let manual: String = browser_manual::pages().iter().map(|p| format!("<dt><a href=\"browser:manual/{}\">{}</a><dd>{}", p.id(), escape(&p.title()), escape(&p.about))).collect();
+    page("Help", &format!("{HELP}<h2>Manual</h2><p>The same pages are shown by <code>man {PROGRAM}</code>, and so on.</p><dl>{manual}</dl><h2>What there is now</h2><dl>{own}</dl>"))
+}
 
-const BARS_HELP: &str = "<p>Each line <code>bar</code> in the configuration adds a bar. The first one replaces those that are there by default:</p>\
-<pre>bar --tabs=2 top tabs*\nbar bottom mode keys url* button(text=\"[fill]\",click=\"fill\") blocked scroll</pre>\
-<p><code>*</code> lets an element fill what is left, <code>*2</code> twice as much as others. In brackets: <code>text</code> (with {…}), <code>width</code>, <code>min</code>, <code>max</code> in characters, \
-<code>align</code> (left, centre, right), <code>bold</code>, <code>foreground</code>, <code>background</code>, and commands for <code>click</code>, <code>middle</code>, <code>right</code>, <code>wheel-up</code>, <code>wheel-down</code>. \
-With <code>--tabs=2</code>, a bar is only there with at least two tabs.</p>";
-
-const SYNC_HELP: &str = "<p>Rules, filters and bookmarks can be the same on several computers and phones. They are encrypted before they leave this computer. In the configuration:</p>\
-<pre>set sync.kind webdav\nset sync.url https://dav.example.org/browser\nset sync.user name\nset sync.password pass show dav</pre>\
-<p>For <code>caldav</code> and <code>carddav</code>, the address is that of a calendar or an address book made for it, for <code>folder</code> a path. Then <code>sync-connect</code> asks once for the password that encrypts the data.</p>";
+/// The page that explains a command, a setting, a switch of sites, or another subject.
+pub fn help(about: &str) -> Option<String> {
+    let pages = browser_manual::pages();
+    if about.is_empty() {
+        return Some("browser:help".into());
+    }
+    if commands::find(about).is_some() {
+        return Some(format!("browser:commands#{about}"));
+    }
+    if let Some(entry) = settings::find(about).and_then(|d| d.help()) {
+        // The name can have brackets, like `search.<name>`.
+        return Some(format!("browser:settings#{}", entry.name.replace('<', "%3C").replace('>', "%3E")));
+    }
+    if browser_manual::find("sites").is_some_and(|p| p.entry(about).is_some()) {
+        return Some(format!("browser:manual/sites#{about}"));
+    }
+    pages.iter().find(|p| p.topic() == about).or_else(|| pages.iter().find(|p| p.id() == about)).map(|p| format!("browser:manual/{}", p.id()))
+}

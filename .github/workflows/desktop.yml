@@ -5,9 +5,9 @@ name: Desktop
 on:
   push:
     branches: ["main", "claude/**"]
-    paths: ["desktop/**", "core/**", ".github/workflows/desktop.yml", ".github/scripts/alpine.sh", ".github/scripts/release_desktop.sh"]
+    paths: ["desktop/**", "core/**", "NAME", ".github/workflows/desktop.yml", ".github/scripts/alpine.sh", ".github/scripts/release_desktop.sh"]
   pull_request:
-    paths: ["desktop/**", "core/**"]
+    paths: ["desktop/**", "core/**", "NAME"]
   schedule:
     # Alpine edge changes, and with it the engine, even if this repository does not.
     - cron: "43 4 * * 2"

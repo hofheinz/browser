@@ -38,37 +38,37 @@ pub struct Element {
 }
 
 /// Every element, and what its value is. The first ones are not just texts.
-pub const ELEMENTS: &[(&str, &str)] = &[
-    ("tabs", "The tab bar. A click selects a tab, the middle button closes it"),
-    ("url", "Address. A click makes it editable"),
-    ("space", "Nothing"),
-    ("text", "What the setting \"text\" says"),
-    ("button", "The same"),
-    ("title", "Title of the page"),
-    ("host", "Host of the page"),
-    ("mode", "Mode of the keyboard, if it is not normal"),
-    ("keys", "Keys typed so far"),
-    ("hover", "Address of the link under the mouse, after an arrow"),
-    ("scroll", "Position in the page"),
-    ("zoom", "Size of the page, if it is not normal"),
-    ("progress", "How much of the page is loaded"),
-    ("found", "Number of the marked place, and of all places found"),
-    ("blocked", "Number of requests blocked on this page"),
-    ("javascript", "\"-js\" if scripts are off"),
-    ("cookies", "\"keep\" if the data of this site stay, \"-cookies\" if it cannot store any"),
-    ("trusted", "\"unfiltered\" if filtering is off"),
-    ("audio", "Whether the page plays sound"),
-    ("private", "\"private\" in private windows"),
-    ("index", "Number of the tab"),
-    ("total", "Number of tabs"),
-    ("message", "The last message"),
-    ("downloads", "Progress of downloads"),
-    ("sync", "\"syncing\" while it happens, or that it failed"),
-    ("version", "Version of the engine"),
+pub const ELEMENTS: &[&str] = &[
+    "tabs",
+    "url",
+    "space",
+    "text",
+    "button",
+    "title",
+    "host",
+    "mode",
+    "keys",
+    "hover",
+    "scroll",
+    "zoom",
+    "progress",
+    "found",
+    "blocked",
+    "javascript",
+    "cookies",
+    "trusted",
+    "audio",
+    "private",
+    "index",
+    "total",
+    "message",
+    "downloads",
+    "sync",
+    "version",
 ];
 
 fn is_element(name: &str) -> bool {
-    ELEMENTS.iter().any(|(n, _)| *n == name)
+    ELEMENTS.contains(&name)
 }
 
 pub fn parse(edge: &str, tabs: Option<&str>, text: &str) -> Result<Bar, String> {
@@ -102,7 +102,7 @@ fn element(text: &mut &str) -> Result<Element, String> {
     let name = take(text, |c| c.is_ascii_lowercase() || c == '-');
     if !is_element(name) {
         let whole = if name.is_empty() { text.split_whitespace().next().unwrap_or("") } else { name };
-        return Err(match crate::commands::similar_to(whole, ELEMENTS.iter().map(|(n, _)| *n)) {
+        return Err(match crate::commands::similar_to(whole, ELEMENTS.iter().copied()) {
             Some(other) => format!("unknown element \"{whole}\"; maybe you meant \"{other}\""),
             None => format!("unknown element \"{whole}\""),
         });

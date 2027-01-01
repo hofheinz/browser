@@ -1,0 +1,9 @@
+[package]
+name = "browser-manual"
+description = "The name of the browser, its manual, and a program that makes manpages of it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]

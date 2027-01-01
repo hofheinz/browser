@@ -93,7 +93,7 @@ unsafe extern "C" {
     fn br_engine_font(which: Text, family: Text);
     fn br_engine_font_size(which: Text, pixels: i32);
     fn br_spelling(languages: Text);
-    fn br_font(family: Text, points: f64) -> i32;
+    fn br_font(families: Text, points: f64, pixels: i32) -> i32;
     fn br_measure(text: Text, bold: bool) -> i32;
     safe fn br_window_open(window: u32);
     safe fn br_window_close(window: u32);
@@ -459,9 +459,8 @@ pub fn run(setup: Setup, guard: Arc<dyn Guard>, start: Start) -> i32 {
     // Every site in processes of its own. The engine only does this if asked to.
     let mut flags = vec!["--site-per-process".to_string()];
     flags.extend(setup.flags);
-    // SAFETY: no other threads have been started yet that could read the environment.
     let quoted: Vec<String> = flags.iter().map(|f| format!("\"{}\"", f.replace('"', "\"\"\""))).collect();
-    unsafe { std::env::set_var("QTWEBENGINE_CHROMIUM_FLAGS", quoted.join(" ")) };
+    crate::programs::set_only_here("QTWEBENGINE_CHROMIUM_FLAGS", quoted.join(" ").into());
     START.set(Some(start));
     let _ = GUARD.set(guard);
     let (storage, cache) = (setup.storage.to_string_lossy(), setup.cache.to_string_lossy());
@@ -525,8 +524,12 @@ impl Backend for Qt {
         }
     }
 
-    fn font(&self, families: &str, points: f64) -> i32 {
-        unsafe { br_font(Text::new(families), points) }
+    fn font(&self, families: &str, size: TextSize) -> i32 {
+        let (points, pixels) = match size {
+            TextSize::Points(n) => (n, 0),
+            TextSize::Pixels(n) => (0.0, n),
+        };
+        unsafe { br_font(Text::new(families), points, pixels) }
     }
     fn measure(&self, text: &str, bold: bool) -> i32 {
         unsafe { br_measure(Text::new(text), bold) }

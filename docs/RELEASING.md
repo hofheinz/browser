@@ -1,6 +1,6 @@
 # Building and signing
 
-All but the last section is about the app for Android.
+All but the last two sections are about the app for Android.
 
 ## Building
 
@@ -96,10 +96,48 @@ Its versions are independent: tags like `desktop-v0.1.0`. To make a release,
    `desktop/packaging/APKBUILD`,
 2. push to `main` with the line `Release-Desktop: 0.1.0` in the message of the last commit, below its title.
 
-The workflow *Desktop* builds the package on Alpine edge, installs and tests it there, and only then makes the
+The workflow *Desktop* builds the packages on Alpine edge, installs and tests them there, and only then makes the
 release. Every other push to `main` and `claude/**` that changes `desktop/` or `core/` also builds a package,
 under *Actions > Desktop > (the run) > Artifacts*.
 
 These packages are signed with a key that exists only during the build, so they cannot prove where they are
 from. The release contains their checksum. Building the package on the own computer, which takes some minutes,
 avoids having to trust GitHub: see [desktop/README.md](../desktop/README.md#installing).
+
+## Changing the name
+
+The name of both programs is in the file `NAME`: letters, digits and spaces. From `My Browser` follow
+
+| | |
+|---|---|
+| Android | the name below the icon, and the names of packages and exported settings |
+| Linux | `My Browser` in menus; otherwise `my-browser`: the program, `my-browser-bookmarks`, the package, manpages, icon, window class, `~/.config/my-browser`, `~/.local/share/my-browser` |
+
+To try another name without changing the file, set the variable `BROWSER_NAME` for `cargo` or `./gradlew`. Packages for
+Alpine always take the one from the last commit.
+
+After a change:
+
+- On computers, the directories have to be moved before the new version is started, for example:
+  ```
+  mv ~/.config/browser ~/.config/my-browser
+  mv ~/.local/share/browser ~/.local/share/my-browser
+  ```
+  `apk` sees the package as another one, so the old one has to be removed. Scripts, desktop settings and key
+  bindings of window managers that call `browser` need the new name.
+- `README.md` and the texts in `docs/` and `desktop/manual/` can be adapted: `git grep -nw browser -- '*.md'`. For the
+  manual this is not necessary, as the name is replaced in code when pages are made. It must stay `browser` in code
+  there.
+- If the repository is renamed as well, its address is in `desktop/packaging/APKBUILD` (`url`) and the README files.
+  GitHub redirects the old one.
+
+What does not change, on purpose:
+
+- **`applicationId = "minimal.browser"`** in `app/build.gradle.kts`. Android knows the app by it. With another one, a new
+  version would be another app, next to the old one and without its data, which could only get there through
+  synchronisation or an export. Users never see it. If it should change nevertheless, this line is enough.
+- The signing key, for the same reason. Only Android compares it.
+- What synchronised and exported data contain, such as `browser-sync` and `browser-records`
+  ([FORMAT.md](FORMAT.md)). Otherwise, old and new versions could not read each other's data.
+- Words that are not the name but the thing: the addresses `browser:help` and so on, variables like `BROWSER_URL` for
+  programs, and the names of directories and packages in the source code.

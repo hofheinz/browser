@@ -12,18 +12,21 @@ to=${1:-$repository/desktop/target/package}
 mkdir -p "$to"
 to=$(cd "$to" && pwd)
 
+# Like desktop/manual/build.rs.
+name=$(git -C "$repository" show HEAD:NAME | tr 'A-Z ' 'a-z-')
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$here/../Cargo.toml" | head -n 1)
 grep -qx "pkgver=$version" "$here/APKBUILD" || { echo "APKBUILD and Cargo.toml have different versions" >&2; exit 1; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/browser"
-cp "$here/APKBUILD" "$work/browser"
+mkdir "$work/$name"
+sed "s/^pkgname=.*/pkgname=$name/" "$here/APKBUILD" >"$work/$name/APKBUILD"
 export SRCDEST="$work/source" REPODEST="$work/packages"
 mkdir "$SRCDEST"
-git -C "$repository" archive --prefix="browser-desktop-v$version/" -o "$SRCDEST/browser-$version.tar.gz" HEAD
-cd "$work/browser"
+url=$(sed -n 's/^url="\(.*\)"$/\1/p' "$here/APKBUILD")
+git -C "$repository" archive --prefix="${url##*/}-desktop-v$version/" -o "$SRCDEST/$name-$version.tar.gz" HEAD
+cd "$work/$name"
 abuild checksum
 abuild -r
-find "$REPODEST" -name 'browser-*.apk' -exec cp {} "$to" \;
+find "$REPODEST" -name "$name-*.apk" -exec cp {} "$to" \;
 ls "$to"

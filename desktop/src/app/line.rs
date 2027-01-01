@@ -1,5 +1,6 @@
 //! The line above the bars: commands that are typed, questions, and proposals for both.
 
+use super::show::shorten;
 use super::{App, Replied};
 use crate::backend::{Kind, ViewId, WindowId};
 use crate::commands::{self, Hint, Rest};
@@ -518,7 +519,7 @@ impl App {
         let start = start + text[start..].len() - text[start..].trim_start().len();
         let line = &text[start..];
         let Some((name, rest)) = line.split_once(' ') else {
-            let mut all: Vec<Proposal> = commands::ALL.iter().map(|d| Proposal { text: d.name.into(), more: d.summary().into() }).collect();
+            let mut all: Vec<Proposal> = commands::ALL.iter().map(|d| Proposal { text: d.name.into(), more: d.summary() }).collect();
             all.extend(self.config.aliases.iter().map(|(n, c)| Proposal { text: n.clone(), more: c.clone() }));
             return (start, ranked(all, line, |p| (&p.text, "")));
         };
@@ -577,11 +578,21 @@ impl App {
         match hint {
             Hint::Nothing => Vec::new(),
             Hint::OneOf(all) => by_text(plain(all)),
-            Hint::Command => by_text(commands::ALL.iter().map(|d| Proposal { text: d.name.into(), more: d.summary().into() }).collect()),
+            Hint::Topic => {
+                let all = commands::ALL.iter().map(|d| (d.name.to_string(), d.summary()));
+                let settings = browser_manual::find("settings").into_iter().flat_map(|p| p.entries()).map(|e| (e.name.to_string(), e.summary(1)));
+                let switches = browser_manual::find("sites").into_iter().flat_map(|p| p.entries()).map(|e| (e.name.to_string(), e.summary(1)));
+                let pages = browser_manual::pages().iter().map(|p| (p.topic(), p.about.clone()));
+                by_text(all.chain(settings).chain(switches).chain(pages).map(|(name, more)| Proposal { text: name, more }).collect())
+            }
             Hint::Mode => by_text(plain(&["normal", "insert", "pass"])),
             Hint::Setting => {
                 let s = &self.config.settings;
-                by_text(s.names().into_iter().map(|n| Proposal { more: s.get(&n).into(), text: n }).collect())
+                let about = |n: &str| {
+                    let what = settings::find(n).and_then(|d| d.help()).map_or(String::new(), |e| e.summary(1));
+                    format!("{}  {what}", shorten(s.get(n), 20))
+                };
+                by_text(s.names().into_iter().map(|n| Proposal { more: about(&n), text: n }).collect())
             }
             Hint::Group => by_text(self.config.settings.family("hint.").into_keys().map(|n| Proposal { text: n, more: String::new() }).collect()),
             Hint::Switch => {
@@ -605,7 +616,10 @@ impl App {
                 let now = self.config.settings.get(name);
                 match all.iter_mut().find(|p| p.text == now) {
                     Some(p) => p.more = "now".into(),
-                    None if !now.is_empty() => all.insert(0, Proposal { text: now.into(), more: "now".into() }),
+                    None if !now.is_empty() => {
+                        let accepts = d.help().and_then(|e| e.paragraph(0)).unwrap_or_default();
+                        all.insert(0, Proposal { text: now.into(), more: format!("now. {accepts}") });
+                    }
                     None => {}
                 }
                 by_text(all)

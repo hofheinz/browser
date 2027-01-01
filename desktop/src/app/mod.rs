@@ -12,6 +12,9 @@ mod sync;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub use self::{run::VARIABLES, show::help};
+
 use crate::backend::{self, Backend, Colour, DownloadState, Drawing, EngineSetting, Event, Failure, Going, Handler, Kind, Profile, Script, Target, ViewEvent, ViewId, WindowId, World};
 use crate::bars::Hit;
 use crate::config::{Config, Mistake};
@@ -461,6 +464,10 @@ impl App {
             }
         }
         self.guard.configure(s.is("encrypted-first"), s.is("images"));
+        let later: Vec<&str> = changed.iter().filter(|n| settings::find(n).is_some_and(|d| d.is_for_start())).map(|n| n.as_str()).collect();
+        if old.is_some() && !later.is_empty() {
+            self.message(format!("At the next start: {}", later.join(", ")));
+        }
     }
 
     fn colour(&self, name: &str) -> Colour {

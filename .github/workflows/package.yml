@@ -55,7 +55,7 @@ jobs:
           ./gradlew --console=plain :app:assembleRelease ${RELEASE:+"-Prelease=${RELEASE#v}"}
           out=app/build/outputs/apk/release
           mkdir unsigned
-          mv "$out/app-release-unsigned.apk" "unsigned/browser-$(jq -r '.elements[0].versionName' "$out/output-metadata.json").apk"
+          mv "$out/app-release-unsigned.apk" "unsigned/$(tr 'A-Z ' 'a-z-' <NAME)-$(jq -r '.elements[0].versionName' "$out/output-metadata.json").apk"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: unsigned

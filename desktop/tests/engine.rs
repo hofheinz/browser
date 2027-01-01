@@ -6,6 +6,7 @@
 //! ```
 #![cfg(feature = "qt")]
 
+use browser_manual::PROGRAM;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
@@ -207,7 +208,7 @@ impl Browser {
     }
 
     fn socket(&self) -> Option<PathBuf> {
-        fs::read_dir(self.directory.join("run/browser")).ok()?.flatten().map(|e| e.path().join("socket")).find(|p| p.exists())
+        fs::read_dir(self.directory.join("run").join(PROGRAM)).ok()?.flatten().map(|e| e.path().join("socket")).find(|p| p.exists())
     }
 
     fn wait_for_start(&self) {
@@ -351,6 +352,11 @@ fn pages_and_history() {
     b.ok("open browser:commands#zoom");
     b.wait("{url}", "browser:commands#zoom");
     b.js_is("scrollY > 300", json!(true));
+    b.ok("help search.w");
+    b.wait("{title}", "Settings");
+    b.js_is("scrollY > 300 && Math.abs(document.getElementById('search.<name>').getBoundingClientRect().top) < 5", json!(true));
+    b.ok("tab-close ;; open browser:manual/config");
+    b.wait("{title}", &format!("{PROGRAM}(5)"));
     let source = format!("view-source:{}", b.server.url("a", "/second"));
     b.ok(&format!("open {source}"));
     b.wait("{url}", &source);
@@ -362,6 +368,7 @@ fn pages_and_history() {
     assert!(!b.get("{title}").contains("QtWebEngine"), "{}", b.get("{title}"));
     let who = b.server.asked("/who")[0].clone();
     assert!(who.headers["accept-language"].starts_with("en-US") && !who.headers.values().any(|v| v.to_lowercase().contains("qt")), "{who:?}");
+    assert!(!who.headers.values().any(|v| v.to_lowercase().contains(PROGRAM)), "{who:?}");
     // The same from a shell.
     let output = program(&b.directory).arg(":get {host}").output().unwrap();
     assert_eq!((output.status.code(), String::from_utf8_lossy(&output.stdout).trim()), (Some(0), "a.localhost"));
@@ -458,6 +465,9 @@ fn scripts_and_filters() {
     b.open("a", "/to-script", "no script");
     b.open("b", "/to-script", "script");
     assert!(b.run("site nonsense on")["failed"] == true);
+    // Scripts of the user do not need those of the page.
+    b.open("a", "/script", "no script");
+    b.js_is("1 + 1", json!(2));
 
     b.open("a", "/second", "Second");
     b.ok("site javascript on");

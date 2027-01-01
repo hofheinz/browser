@@ -15,6 +15,15 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// How filter lists are updated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Update {
+    /// Also those that are not old enough.
+    pub force: bool,
+    /// Somebody is waiting for it, and wants to know the result.
+    pub by_user: bool,
+}
+
 impl App {
     // ---- Data of sites ----
 
@@ -240,15 +249,16 @@ impl App {
         });
     }
 
-    pub fn update_lists(&mut self, force: bool) {
+    pub fn update_lists(&mut self, wanted: Update) {
         if std::mem::replace(&mut self.files.updating, true) {
             // It may be too late for the one that is running, for example for a new list.
-            self.files.update_again = Some(force || self.files.update_again == Some(true));
+            let other = self.files.update_again.unwrap_or_default();
+            self.files.update_again = Some(Update { force: wanted.force || other.force, by_user: wanted.by_user || other.by_user });
             return;
         }
         let guard = self.guard.clone();
         self.work(move || {
-            let report = guard.engine.update_lists(&Network, force);
+            let report = guard.engine.update_lists(&Network, wanted.force);
             guard.engine.compile_if_needed();
             Box::new(move |app| {
                 app.files.updating = false;
@@ -256,14 +266,17 @@ impl App {
                 for (list, e) in &report.errors {
                     app.messages.push_back((now(), format!("filter list {list}: {e}")));
                 }
-                if !report.errors.is_empty() && (force || app.guard.engine.is_missing_lists()) {
+                if !report.errors.is_empty() && (wanted.by_user || app.guard.engine.is_missing_lists()) {
                     app.error(format!("{} filter lists could not be updated. browser:lists shows why.", report.errors.len()));
-                } else if force {
-                    app.message(format!("updated {n} filter lists"));
+                } else if wanted.by_user {
+                    app.message(match n {
+                        0 => "No filter list is old enough for an update.".into(),
+                        n => format!("updated {n} filter list{}", if n == 1 { "" } else { "s" }),
+                    });
                 }
                 app.save_soon();
-                if let Some(force) = app.files.update_again.take() {
-                    app.update_lists(force);
+                if let Some(next) = app.files.update_again.take() {
+                    app.update_lists(next);
                 }
             })
         });
@@ -272,7 +285,7 @@ impl App {
     /// Looks every hour whether there is something to update.
     pub fn update_regularly(&mut self) {
         if self.config.settings.is("lists.update") {
-            self.update_lists(false);
+            self.update_lists(Update::default());
         }
         self.sync_if_due();
         self.save_history();
@@ -389,7 +402,7 @@ impl App {
         self.write_files();
         self.save_soon();
         if affects_filters(collections) {
-            self.update_lists(false);
+            self.update_lists(Update::default());
         }
     }
 
@@ -699,7 +712,7 @@ pub struct Files {
     saving: bool,
     pub updating: bool,
     /// Whether to update them once more afterwards, and even if they are not old.
-    pub update_again: Option<bool>,
+    pub update_again: Option<Update>,
 }
 
 impl Files {

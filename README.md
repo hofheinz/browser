@@ -26,10 +26,11 @@ package for phones and tablets with Android 13 or later. It needs an up-to-date 
 The [fingerprint](docs/RELEASING.md#the-key) of its signature can be checked.
 
 - [docs/DESIGN.md](docs/DESIGN.md): how it works, and what it cannot do
-- [docs/DESKTOP.md](docs/DESKTOP.md): the same for Linux
+- [docs/DESKTOP.md](docs/DESKTOP.md): the same for Linux, whose manual is in
+  [desktop/manual](desktop/README.md#manual)
 - [docs/FORMAT.md](docs/FORMAT.md): format of settings and synchronised files, for other clients
 - [docs/RELEASING.md](docs/RELEASING.md): building and signing
 - [tools/](tools/README.md): importing settings from uBlock Origin
 
 License: [GPL-3.0](LICENSE). The app shows the licences of the libraries it contains; the
-package for Linux has them in `/usr/share/licenses/browser`.
+package `browser-doc` for Linux has them in `/usr/share/licenses/browser`.

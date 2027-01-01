@@ -192,6 +192,12 @@ pub struct Versions {
     pub toolkit: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TextSize {
+    Points(f64),
+    Pixels(i32),
+}
+
 /// Everything refers to windows and views by numbers that the browser chooses. Calls for numbers
 /// that no longer exist do nothing.
 pub trait Backend {
@@ -205,7 +211,7 @@ pub trait Backend {
     fn set(&self, setting: EngineSetting);
 
     /// Sets the font of all bars and returns the height of a line of text.
-    fn font(&self, families: &str, points: f64) -> i32;
+    fn font(&self, families: &str, size: TextSize) -> i32;
     fn measure(&self, text: &str, bold: bool) -> i32;
     fn open_window(&self, window: WindowId);
     /// Also closes the views that are still in it.

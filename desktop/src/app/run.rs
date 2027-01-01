@@ -1,5 +1,6 @@
 //! What the commands do.
 
+use super::data::Update;
 use super::{App, Window};
 use crate::backend::{SaveFormat, ViewId, WindowId};
 use crate::config::{self, Config};
@@ -16,6 +17,9 @@ use std::time::Duration;
 type Result<T = ()> = std::result::Result<T, String>;
 
 const ZOOM: [u32; 15] = [30, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 300];
+
+/// What programs get in their environment, as `BROWSER_URL` and so on.
+pub const VARIABLES: [&str; 7] = ["url", "title", "host", "selection", "link", "hover", "count"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -270,7 +274,7 @@ impl App {
             }
             "lists-update" => {
                 self.message("updating filter lists");
-                self.update_lists(true);
+                self.update_lists(Update { force: call.is("force"), by_user: true });
             }
             "list" => {
                 let value = match call.argument(1).unwrap_or("") {
@@ -285,7 +289,7 @@ impl App {
                 }
                 self.guard.engine.apply(&[Change::new("list", first, value)])?;
                 self.changed_by_user();
-                self.update_lists(false);
+                self.update_lists(Update::default());
             }
             "clear-data" => {
                 let site = self.tab(w).map(|t| guard::site(&t.url));
@@ -373,10 +377,7 @@ impl App {
                 None => self.message(rest),
             },
             "help" => {
-                let url = if first.is_empty() { "browser:commands".into() } else { format!("browser:commands#{first}") };
-                if !first.is_empty() && crate::commands::find(first).is_none() {
-                    return Err(format!("unknown command \"{first}\""));
-                }
+                let url = super::show::help(first).ok_or_else(|| format!("there is no command, setting or switch \"{first}\". browser:help lists everything"))?;
                 self.open(w, &url, Place::Tab)?;
             }
             "download-cancel" => self.download_cancel(call.argument(0).map(|n| n.parse().map_err(|_| format!("\"{n}\" is not a number"))).transpose()?)?,
@@ -840,7 +841,7 @@ impl App {
         } else {
             self.guard.engine.import(&text, replace, false).map_err(|e| e.to_string())?;
             self.message(format!("imported {}", path.display()));
-            self.update_lists(false);
+            self.update_lists(Update::default());
         }
         self.changed_by_user();
         Ok(())
@@ -963,8 +964,7 @@ impl App {
             }
             words
         };
-        let names = ["url", "title", "host", "selection", "link", "hover", "count"];
-        let environment = names.iter().filter_map(|n| Some((format!("BROWSER_{}", n.to_uppercase()), value(n)?))).collect();
+        let environment = VARIABLES.iter().filter_map(|n| Some((format!("BROWSER_{}", n.to_uppercase()), value(n)?))).collect();
         let (show, commands) = (call.is("message"), call.is("commands"));
         self.run_program(Program { words, environment, input: Vec::new() }, move |app, result| match result {
             Err(e) => app.error(e),

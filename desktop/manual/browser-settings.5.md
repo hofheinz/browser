@@ -1,0 +1,800 @@
+# browser-settings(5): every setting of the browser
+
+Settings are changed with `set`, in the file `~/.config/browser/config` or in the browser after `:`.
+
+```conf
+set scroll.step 80
+set font Iosevka 11
+set search.w https://en.wikipedia.org/w/index.php?search={}
+```
+
+What is typed after `:` lasts until the browser ends or reads its configuration again. With `set --save`, it
+is also written into the file. `set` without a value shows the current one, `toggle` and `cycle` go from one
+value to another, and `reset` returns to the default. The page `browser:settings` shows all current values,
+and `:help` with the name of a setting explains it.
+
+The value is the rest of the line, or what is in front of ` ;; `. It can contain spaces. Quotes are only
+needed around a value that is empty or begins or ends with a space. Each setting accepts one of these:
+
+- *true or false*: also `on`, `yes`, `1`, and `off`, `no`, `0`.
+- *a number*: with a dot for fractions.
+- *one of several words*.
+- *a colour*: `#rrggbb`, or `#rgb` for short.
+- *a text*.
+- *a program*: its name and arguments, separated by spaces, with quotes around those that contain some. It
+  is started directly and not by a shell; `sh -c '…'` gets one. Names in braces such as `{file}` are
+  replaced when it is started. See *Programs* in [browser(5)](browser.5.md).
+
+A value that is not accepted is reported with its line, and the setting keeps the value it had.
+
+## Start
+
+### `start-page`
+
+A text. Default: `browser:start`.
+
+What a new tab shows, the first one and that of the command `home`: anything that can be typed after `open`.
+`browser:start` has the bookmarks and the most important keys, `about:blank` is empty.
+
+### `session.restore`
+
+`true` or `false`. Default: `false`.
+
+Whether the browser opens the tabs of the last time again when it starts. For this, it writes their
+addresses and titles to the disk when it ends, except for those of private windows. Each page is only loaded
+when its tab is shown. To do this only once, end the browser with `quit --save`.
+
+### `search.default`
+
+A text. Default: `duckduckgo`.
+
+Name of the search engine for words that do not begin with the name of one: `w` stands for the address in
+`search.w`. If there is no engine with this name, nothing is ever searched for, and single words are opened
+as names of servers.
+
+### `languages`
+
+A text. Default: `en-US,en;q=0.9`. Takes effect at the next start.
+
+Languages that pages are offered, the best one first, as in the header `Accept-Language`. The fewer others
+have the same, the easier you are to recognise. Filter lists that are made for these languages are on by
+default.
+
+### `user-agent`
+
+A text. Default: empty. Takes effect at the next start.
+
+What pages are told about the browser. Empty: what the engine says, but without the name of QtWebEngine and
+its version, which few others have. Some sites only work with a browser that they know. A rare text makes
+you easier to recognise.
+
+## Bars, tabs and windows
+
+How bars are made is explained in [browser(5)](browser.5.md).
+
+### `font`
+
+A text. Default: `monospace 10`.
+
+Font of all bars: one or more names, separated by commas, and then the size in points (from 1 to 200) or
+pixels. If the first font does not exist or lacks a character, the next one is used.
+
+```conf
+set font DejaVu Sans Mono, monospace 10.5
+set font Inter Medium 15px
+```
+
+Names are those of fontconfig, including aliases in `fonts.conf`; `fc-list : family` shows them. How letters
+are smoothed is taken from there as well, if it is set for the font itself and not for an alias. Size and
+weight are not.
+
+### `bar.padding`
+
+A number from 0 to 40. Default: `3`.
+
+Pixels above and below the text of each bar, and of each line above them.
+
+### `pointer.theme`
+
+A text. Default: empty. Takes effect at the next start.
+
+Theme of the mouse pointer. Themes are directories that contain a directory `cursors`, in `/usr/share/icons`,
+`~/.local/share/icons` or `~/.icons`, or what the environment variable `XCURSOR_PATH` says instead. This shows
+which ones there are:
+
+```sh
+ls -d /usr/share/icons/*/cursors
+ls -d ~/.local/share/icons/*/cursors ~/.icons/*/cursors
+```
+
+If the setting is empty, the theme is that of `XCURSOR_THEME`, or else what the X resource `Xcursor.theme`
+says, or else the theme `default`. Without any theme, the X server only has small pointers in black and
+white. Under Wayland, some compositors choose the pointer themselves.
+
+### `pointer.size`
+
+A number from 0 to 512. Default: `0`. Takes effect at the next start.
+
+Size of the mouse pointer in pixels of the screen, for example 48 on a screen with a high resolution. Themes
+only have certain sizes, and the nearest one is used. `0`: what `XCURSOR_SIZE` or the X resource
+`Xcursor.size` says, or else a size that depends on the resolution.
+
+```conf
+set pointer.theme Adwaita
+set pointer.size 48
+```
+
+Pointers that a page brings along and a few rare ones, such as those for zooming, do not belong to the theme
+and keep their own size.
+
+### `window.title`
+
+A text. Default: `{title}`.
+
+Title of the window, for the window manager. All variables in [browser(5)](browser.5.md) can be in it, for
+example `{title} - {host}`.
+
+### `tab.text`
+
+A text. Default: `{index}: {audio} {title}`.
+
+Text of each tab in the tab bar. Besides `{index}`, it can contain the variables that belong to a page:
+`{title}`, `{url}`, `{host}`, `{audio}`, `{progress}`, `{blocked}` and so on. Those without a value leave no
+gap.
+
+### `tab.min`
+
+A number from 1 to 200. Default: `8`.
+
+Smallest width of a tab, in characters. If there is not enough space for all of them, only the tabs around
+the current one are shown.
+
+### `tab.max`
+
+A number from 1 to 1000. Default: `1000`.
+
+Largest width of a tab, in characters. By default, the tabs fill the whole bar.
+
+### `tab.align`
+
+`left` or `centre`. Default: `left`.
+
+Where the text is in a tab.
+
+### `tab.position`
+
+`next` or `last`. Default: `next`.
+
+Where new tabs appear: to the right of the one they were opened from, behind others that were opened from
+there, or at the end.
+
+### `tab.after-close`
+
+`last-used`, `left` or `right`. Default: `last-used`.
+
+Which tab is shown after the current one was closed: the one used before, or a neighbour.
+
+### `tab.close-last`
+
+`window` or `start-page`. Default: `window`.
+
+What happens if the only tab of a window is closed: the window is closed, which ends the browser if it is
+the last one; or the tab shows the start page.
+
+### `completion.lines`
+
+A number from 0 to 50. Default: `10`.
+
+How many proposals are shown above the prompt. With `0`, the key Tab still goes through them.
+
+### `message.seconds`
+
+A number from 1 to 3600. Default: `5`.
+
+How long messages are shown. Errors stay twice as long. `browser:messages` lists the last ones.
+
+## Keys
+
+What keys do is set with `bind`, which is explained in [browser(5)](browser.5.md).
+
+### `key.timeout`
+
+A number from 0 to 60000. Default: `700`.
+
+Milliseconds to wait for another key, if what was typed is bound but also the beginning of something longer,
+such as `g` if both `g` and `gg` are bound. If it is not bound itself, the browser waits without a limit;
+Escape or any key that does not fit ends this.
+
+### `scroll.step`
+
+A number from 1 to 10000. Default: `60`.
+
+Pixels for each `scroll up`, `down`, `left` and `right`.
+
+### `insert.on-click`
+
+`true` or `false`. Default: `true`.
+
+Whether a click into a text field changes to the mode `insert`, in which all keys go to the page. A click
+elsewhere then ends it.
+
+### `insert.on-focus`
+
+`true` or `false`. Default: `false`.
+
+Whether this mode also begins if the page itself puts the cursor into a text field. Pages can then take the
+keyboard whenever they want.
+
+### `insert.leave-on-load`
+
+`true` or `false`. Default: `true`.
+
+Whether the mode `insert` ends when another page is loaded in the tab.
+
+### `prompt.paste-commands`
+
+`true` or `false`. Default: `false`.
+
+Whether everything can be pasted into the prompt. By default, only values can, such as the address after
+`open`, but no commands, options and scripts: pages can change what is copied, and a command that was pasted
+could start programs.
+
+## Hints
+
+Labels to choose something on the page without a mouse. The command is `hint`.
+
+### `hint.letters`
+
+A text. Default: `asdfghjkl`.
+
+Letters for the labels, at least two, and each only once. The more there are, the shorter the labels. It
+does not matter whether they are typed as small letters or capitals.
+
+### `hint.capitals`
+
+`true` or `false`. Default: `false`.
+
+Whether labels are shown in capitals.
+
+### `hint.style`
+
+A text. Default:
+`background:#fabd2f;color:#1d2021;font:bold 12px monospace;padding:0 2px;border:1px solid #1d2021;border-radius:2px`.
+
+Look of the labels, as declarations of CSS.
+
+### `hint.typed-style`
+
+A text. Default: `color:#9d6b00`.
+
+Look of the letters of a label that were typed already, as declarations of CSS.
+
+### `hint.<group>`
+
+A text. Default: empty.
+
+What gets a label with `hint <group>`, as a CSS selector. Any name can be used for a new group. For example,
+this marks the results of a page that has each of them in an element `article`:
+
+```conf
+set hint.results article a[href]
+bind ;e hint results
+```
+
+These groups exist from the beginning, and can be changed:
+
+- `hint.all`, for `hint` without a group: everything that can be clicked or typed into. Its value is
+  `a[href], area[href], button, select, summary, textarea, input:not([type=hidden]), iframe, label[for], [onclick], [contenteditable]:not([contenteditable=false]), [role=button], [role=link], [role=checkbox], [role=menuitem], [role=option], [role=radio], [role=switch], [role=tab], [tabindex]:not([tabindex^='-'])`.
+- `hint.links`: `a[href], area[href]`.
+- `hint.inputs`, text fields:
+  `textarea, select, [contenteditable]:not([contenteditable=false]), input:not([type=hidden], [type=button], [type=submit], [type=reset], [type=image], [type=checkbox], [type=radio], [type=file])`.
+- `hint.images`: `img, svg, canvas, video`.
+
+## Search engines
+
+### `search.<name>`
+
+A text. Default: empty.
+
+A search engine: an address with `{}` in the place of the words. After this, `open` with the name in front
+searches there:
+
+```conf
+set search.w https://en.wikipedia.org/w/index.php?search={}
+set search.a https://pkgs.alpinelinux.org/packages?name={}
+set search.default w
+```
+
+With these, `open a mandoc` searches for a package, and `open two words` in Wikipedia. There is one from the
+beginning, `search.duckduckgo`, with `https://duckduckgo.com/?q={}`. An empty value removes an engine. The
+name `default` is taken by the setting above.
+
+## Pages
+
+What can differ from site to site is not set here, but with the command `site`, also if it is meant for all
+sites: JavaScript, cookies, or the size of pages. [browser-sites(5)](browser-sites.5.md) lists all of this.
+
+```
+site --keep --everywhere zoom 120
+site --keep --everywhere no-scripting true
+```
+
+### `images`
+
+`true` or `false`. Default: `true`.
+
+Whether images are loaded. Takes effect when a page is loaded the next time.
+
+### `encrypted-first`
+
+`true` or `false`. Default: `true`.
+
+Whether addresses with `http:` are tried with `https:` first. If that fails, a question offers to go on
+without encryption. Before a form is sent without encryption, there is also a question. It does not apply to
+this computer itself (`localhost`), and to sites with the switch `allow-http`. Addresses that are typed
+without `http:` or `https:` are always opened with encryption.
+
+### `history.days`
+
+A number from 0 to 10000. Default: `0`.
+
+How many days visited pages are remembered. They are only used for proposals when an address is typed. `0`:
+until the browser ends, and never written to the disk. `clear-data history` deletes them. Those in private
+windows are never remembered.
+
+### `web.webgl`
+
+`true` or `false`. Default: `true`.
+
+3D graphics. Without them, maps and games do not work, but there is less to attack, and less by which a
+device can be recognised.
+
+### `web.canvas-reading`
+
+`true` or `false`. Default: `true`.
+
+Whether pages can read what they have drawn. This is used to recognise devices, as each draws a bit
+differently, but also by image editors.
+
+### `web.canvas-acceleration`
+
+`true` or `false`. Default: `true`.
+
+Whether the graphics processor is used for drawing.
+
+### `web.webrtc-public-only`
+
+`true` or `false`. Default: `true`.
+
+Whether video calls hide addresses of the local network from pages. Calls between two computers in the same
+network can need them.
+
+### `web.dns-prefetch`
+
+`true` or `false`. Default: `false`.
+
+Whether the names of servers in links are looked up before a link is followed. This is a bit faster, and
+tells the DNS server which links you see.
+
+### `web.clipboard-write`
+
+`true` or `false`. Default: `false`.
+
+Whether a click is enough for a page to change the clipboard, as with buttons for copying. Otherwise, there
+is a question each time. Pages that use the older function `execCommand` do not need it.
+
+### `web.clipboard-read`
+
+`true` or `false`. Default: `false`.
+
+Whether scripts can paste into a page by themselves. Ctrl-v in the mode `insert` always works.
+
+### `web.screen-capture`
+
+`true` or `false`. Default: `false`.
+
+Whether pages can ask for pictures of the screen, as for video calls. There is still a question each time.
+
+### `web.javascript-windows`
+
+`true` or `false`. Default: `false`.
+
+Whether pages can open windows or tabs without a click. What they open is still checked by the filters, and
+by the switch `no-popups`.
+
+### `web.pdf-viewer`
+
+`true` or `false`. Default: `true`.
+
+Whether PDF files are shown in the browser. Otherwise, they are downloaded.
+
+### `web.smooth-scrolling`
+
+`true` or `false`. Default: `false`.
+
+Whether scrolling is animated.
+
+### `web.scrollbars`
+
+`true` or `false`. Default: `true`.
+
+Whether pages have scroll bars.
+
+### `web.back-forward-cache`
+
+`true` or `false`. Default: `false`.
+
+Whether pages stay in memory after they were left, so that it is faster to go back to them.
+
+### `web.print-background`
+
+`true` or `false`. Default: `true`.
+
+Whether colours and images behind the text are printed.
+
+### `web.font.standard`
+
+A text. Default: empty.
+
+Font for pages that do not choose one. As for the following ones, empty means that of the engine, and pages
+can still choose others.
+
+### `web.font.serif`
+
+A text. Default: empty.
+
+Font for pages that ask for one with serifs.
+
+### `web.font.sans-serif`
+
+A text. Default: empty.
+
+Font for pages that ask for one without serifs.
+
+### `web.font.fixed`
+
+A text. Default: empty.
+
+Font for pages that ask for letters of the same width.
+
+### `web.font-size.default`
+
+A number from 0 to 200. Default: `0`.
+
+Size of text in pixels, for pages that do not choose one. `0`: that of the engine, which is 16. To make
+everything larger on all pages, use `zoom` instead, as shown above.
+
+### `web.font-size.fixed`
+
+A number from 0 to 200. Default: `0`.
+
+The same for letters of the same width. That of the engine is 13.
+
+### `web.font-size.minimum`
+
+A number from 0 to 200. Default: `0`.
+
+Smallest size of text in pixels, whatever pages choose.
+
+### `web.spelling`
+
+A text. Default: empty.
+
+Languages in which the spelling in text fields is checked, separated by spaces, such as `en-US de-DE`. Each
+needs a dictionary with this name and the ending `.bdic`. The program `qwebengine_convert_dict` of
+QtWebEngine makes them from those of Hunspell, and the environment variable `QTWEBENGINE_DICTIONARIES_PATH`
+says in which directory they are.
+
+## Engine
+
+### `engine.flags`
+
+Words. Default: empty. Takes effect at the next start.
+
+Further options for Chromium, separated by spaces, for example `--disable-gpu` if the graphics driver makes
+trouble. Some of them switch off what protects you. `--site-per-process` is always set, so that sites do not
+share processes.
+
+### `engine.max-age`
+
+A number from 0 to 10000. Default: `45`.
+
+After how many days without a new version of QtWebEngine to warn at each start. Every month, security holes
+become known that an old one still has. `0`: never.
+
+## Programs and files
+
+### `editor`
+
+A program. Default: `xterm -e vi {file}`.
+
+Editor for `edit` and `edit-text`. `{file}` is the file. The program must not end before the file is closed,
+so some need an option for this:
+
+```conf
+set editor foot vi {file}
+set editor gvim --nofork {file}
+set editor emacsclient --create-frame {file}
+```
+
+### `file-picker`
+
+A program. Default: empty.
+
+Program to choose files that a page wants to have. It writes their paths to its standard output, one per
+line; nothing means that none was chosen. The environment variable `BROWSER_FILES` says what is wanted
+(`one`, `several` or `directory`), and `BROWSER_FILE_TYPES` which types the page accepts, such as `image/*`
+or `.pdf`, separated by spaces. Empty: the browser asks for the path itself, where Tab completes it.
+
+```conf
+set file-picker zenity --file-selection
+```
+
+### `print.command`
+
+A program. Default: empty.
+
+Program that prints the PDF file `{file}`, for the command `print` without a name. The file is deleted when
+the program ends. Empty: `print` asks where to write a file. An example is `lp {file}`.
+
+### `download.directory`
+
+A text. Default: `~/Downloads`.
+
+Directory for downloads and saved pages. It is made if it does not exist.
+
+### `download.ask`
+
+`true` or `false`. Default: `true`.
+
+Whether to ask for the name of each download. Otherwise, downloads start by themselves, and get a number if
+there is such a file already. A page can then write as many files into the directory as it wants. Nothing is
+ever opened by itself.
+
+### `handler.<scheme>`
+
+A program. Default: empty.
+
+Program for links with this scheme, which the browser cannot open itself, such as `mailto:`, `tel:` or
+`magnet:`. Gets the link as `{url}`. There is a question each time a page opens such a link. Without a
+program, nothing happens.
+
+```conf
+set handler.mailto foot aerc {url}
+set handler.magnet transmission-remote --add {url}
+```
+
+## Password manager
+
+The commands `fill` and `store` use these programs. What they get and have to write is explained in
+[browser-forms(5)](browser-forms.5.md).
+
+### `form.query`
+
+A program. Default: empty.
+
+Program that finds the entry for a page and writes it as JSON. Gets the address as `{url}` or `{origin}`, in
+`$BROWSER_URL` and `$BROWSER_ORIGIN`, and on its standard input.
+
+### `form.store`
+
+A program. Default: empty.
+
+Program that stores an entry. Gets it as JSON on its standard input.
+
+### `form.check`
+
+`origin` or `site`. Default: `origin`.
+
+When a form is filled without a question: if the entry was made for the same scheme, host and port, or also
+if it is from another host of the same site, such as `login.example.org` and `www.example.org`. Everything
+else is only filled after a question, as this is how imitated sites are noticed.
+
+## Filter lists
+
+### `lists.update`
+
+`true` or `false`. Default: `true`.
+
+Whether filter lists are updated by themselves. Every hour, the browser looks whether one of them is older
+than it says itself, which is mostly some days. Otherwise, only `lists-update` updates them.
+
+## Synchronisation
+
+How it works, and how to begin, is explained in [browser-sync(7)](browser-sync.7.md).
+
+### `sync.kind`
+
+`webdav`, `caldav`, `carddav` or `folder`. Default: `webdav`.
+
+Where the synchronised data are: in a directory on a WebDAV server, in a calendar, in an address book, or in
+a folder of this computer that another program copies.
+
+### `sync.url`
+
+A text. Default: empty.
+
+Address of the directory, calendar or address book, or the path of the folder. Empty: nothing is
+synchronised.
+
+### `sync.user`
+
+A text. Default: empty.
+
+Name of the user on the server.
+
+### `sync.password`
+
+A program. Default: empty.
+
+Program that writes the password for the server, for example `pass show dav`. Only its first line counts.
+Empty: the browser asks when it needs the password, and remembers it until it ends. This is not the password
+that encrypts the data.
+
+### `sync.on-change`
+
+`true` or `false`. Default: `true`.
+
+Whether to synchronise a minute after something was changed here.
+
+### `sync.hours`
+
+A number from 0 to 10000. Default: `24`.
+
+After how many hours to synchronise by itself, to get what others have changed. `0`: never.
+
+## Colours
+
+### `color.bar.foreground`
+
+A colour. Default: `#d5c4a1`.
+
+Text of bars.
+
+### `color.bar.background`
+
+A colour. Default: `#1d2021`.
+
+Background of bars.
+
+### `color.url.secure`
+
+A colour. Default: `#b8bb26`.
+
+Host in the address of a page that was loaded with encryption, or is from this computer.
+
+### `color.url.insecure`
+
+A colour. Default: `#fb4934`.
+
+Host in the address of a page that was loaded without encryption.
+
+### `color.url.rest`
+
+A colour. Default: `#928374`.
+
+Everything else in an address.
+
+### `color.tab.foreground`
+
+A colour. Default: `#a89984`.
+
+Text of tabs.
+
+### `color.tab.background`
+
+A colour. Default: `#32302f`.
+
+Background of tabs.
+
+### `color.tab.current.foreground`
+
+A colour. Default: `#1d2021`.
+
+Text of the current tab.
+
+### `color.tab.current.background`
+
+A colour. Default: `#d5c4a1`.
+
+Background of the current tab.
+
+### `color.private.background`
+
+A colour. Default: `#4c2a5a`.
+
+Background of bars in private windows, instead of `color.bar.background`.
+
+### `color.mode.foreground`
+
+A colour. Default: `#1d2021`.
+
+Text of the element `mode`.
+
+### `color.mode.insert`
+
+A colour. Default: `#b8bb26`.
+
+Background of the element `mode` while keys go to the page, in the modes `insert` and `pass`.
+
+### `color.mode.other`
+
+A colour. Default: `#83a598`.
+
+Background of the element `mode` in other modes.
+
+### `color.prompt.foreground`
+
+A colour. Default: `#fbf1c7`.
+
+Text of the line for typing.
+
+### `color.prompt.background`
+
+A colour. Default: `#282828`.
+
+Background of the line for typing.
+
+### `color.completion.foreground`
+
+A colour. Default: `#d5c4a1`.
+
+Text of proposals.
+
+### `color.completion.background`
+
+A colour. Default: `#282828`.
+
+Background of proposals.
+
+### `color.completion.more`
+
+A colour. Default: `#928374`.
+
+Explanations next to proposals.
+
+### `color.completion.current.foreground`
+
+A colour. Default: `#1d2021`.
+
+Text of the chosen proposal.
+
+### `color.completion.current.background`
+
+A colour. Default: `#83a598`.
+
+Background of the chosen proposal.
+
+### `color.question.foreground`
+
+A colour. Default: `#1d2021`.
+
+Text of questions.
+
+### `color.question.background`
+
+A colour. Default: `#fabd2f`.
+
+Background of questions.
+
+### `color.message.foreground`
+
+A colour. Default: `#fbf1c7`.
+
+Text of messages, also of errors.
+
+### `color.message.background`
+
+A colour. Default: `#3c5a6b`.
+
+Background of messages.
+
+### `color.error.background`
+
+A colour. Default: `#9d0006`.
+
+Background of error messages.
+
+## See also
+
+[browser(1)](browser.1.md), [browser(5)](browser.5.md), [browser-commands(5)](browser-commands.5.md)
