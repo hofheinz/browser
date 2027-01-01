@@ -185,7 +185,9 @@ private:
 
 class Input : public QLineEdit {
 public:
-    explicit Input(QWidget *parent) : QLineEdit(parent) {
+    Input(QWidget *parent, uint32_t window) : QLineEdit(parent), window(window) {
+        // Like pasting, but without any way to look at it first.
+        setAcceptDrops(false);
         setFrame(false);
         setTextMargins(0, 0, 0, 0);
         setContextMenuPolicy(Qt::NoContextMenu);
@@ -195,6 +197,29 @@ public:
 protected:
     // Otherwise, Tab would leave the field.
     bool focusNextPrevChild(bool) override { return true; }
+    // What is pasted can come from a page, so it is not the same as what is typed.
+    void keyPressEvent(QKeyEvent *e) override {
+        if (!e->matches(QKeySequence::Paste)) return QLineEdit::keyPressEvent(e);
+        const bool primary = e->key() == Qt::Key_Insert && e->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier);
+        paste(primary ? QClipboard::Selection : QClipboard::Clipboard);
+        e->accept();
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (e->button() != Qt::MiddleButton) return QLineEdit::mouseReleaseEvent(e);
+        if (QGuiApplication::clipboard()->supportsSelection()) {
+            deselect();
+            paste(QClipboard::Selection);
+        }
+        e->accept();
+    }
+
+private:
+    uint32_t window;
+    void paste(QClipboard::Mode mode) {
+        const QByteArray copied = QGuiApplication::clipboard()->text(mode).toUtf8();
+        if (hasSelectedText()) insert({});
+        emitEvent(EventPaste, window, text().left(cursorPosition()).toUtf8().size(), 0, copied);
+    }
 };
 
 struct View;
@@ -203,7 +228,7 @@ class Window : public QWidget {
 public:
     explicit Window(uint32_t id) : id(id) {
         for (uint8_t a = 0; a < 3; a++) bars[a] = new Bar(this, id, a);
-        input = new Input(bars[AreaOver]);
+        input = new Input(bars[AreaOver], id);
         QObject::connect(input, &QLineEdit::textEdited, this, [this](const QString &t) { emitEvent(EventInput, this->id, 0, 0, t.toUtf8()); });
         resize(1100, 800);
         setAutoFillBackground(true);
@@ -882,6 +907,9 @@ void br_input_set(uint32_t id, Text t, int32_t cursor, int32_t selected) {
         w->input->setCursorPosition(cursor < 0 ? int(s.size()) : cursor);
         if (selected) w->input->setSelection(w->input->cursorPosition() - selected, selected);
     }
+}
+void br_input_insert(uint32_t id, Text t) {
+    if (Window *w = window(id)) w->input->insert(string(t));
 }
 void br_input_hide(uint32_t id) {
     if (Window *w = window(id)) {

@@ -50,6 +50,8 @@ pub struct Tab {
     url: String,
     title: String,
     loading: bool,
+    /// Whether a page is about to be shown, as opposed to another address of the same one.
+    is_fresh: bool,
     progress: i32,
     /// An address that could not be loaded, and why.
     failed: Option<(String, String)>,
@@ -108,6 +110,9 @@ pub struct Window {
     tabs: Vec<ViewId>,
     current: ViewId,
     mode: Mode,
+    /// Insert mode or hints have ended without a key for that. Whoever is typing may not have
+    /// noticed yet, so that no key is an answer to the page before Escape.
+    interrupted: bool,
     typed: Typed,
     /// Counts key presses, to know whether a timer is still about the same.
     presses: u64,
@@ -519,7 +524,7 @@ impl App {
     /// Shows a tab.
     fn select(&mut self, view: ViewId) {
         let Some(window) = self.tabs.get(&view).map(|t| t.window) else { return };
-        self.stop_hints(window);
+        self.interrupt_hints(window);
         let used = self.number();
         let tab = self.tabs.get_mut(&view).expect("checked");
         tab.used = used;
@@ -530,6 +535,7 @@ impl App {
             w.typed.clear();
             if w.mode == Mode::Insert {
                 w.mode = Mode::Normal;
+                w.interrupted = true;
             }
         }
         self.backend.show(window, view);
@@ -545,6 +551,7 @@ impl App {
         let Some(tab) = self.tabs.get_mut(&view) else { return };
         tab.failed = None;
         tab.loading = true;
+        tab.is_fresh = true;
         tab.progress = 0;
         if tab.url.is_empty() {
             tab.url = url.into();
@@ -568,7 +575,7 @@ impl App {
         w.tabs.retain(|t| *t != view);
         let (is_current, is_empty) = (w.current == view, w.tabs.is_empty());
         if is_current {
-            w.hints = None;
+            w.interrupted |= w.hints.take().is_some();
             w.current = 0;
             let tabs = &w.tabs;
             let next = match self.config.settings.get("tab.after-close") {
@@ -683,6 +690,7 @@ impl App {
             }
             Event::Bar { window, area, line, x, button } => self.clicked(window, area as u8, line, x, button),
             Event::Input(window, text) => self.input(window, text),
+            Event::Paste { window, at, text } => self.paste(window, at, &text),
             Event::View(view, event) => self.view_event(view, event),
             Event::Reply { id, value, .. } => {
                 if let Some(then) = self.replies.remove(&id) {
@@ -713,7 +721,7 @@ impl App {
             }
             match (on, self.windows[&window].mode) {
                 (true, Mode::Normal) => self.set_mode(window, Mode::Insert),
-                (false, Mode::Insert) if note.what == "click" => self.set_mode(window, Mode::Normal),
+                (false, Mode::Insert) if note.what == "click" => self.interrupt(window),
                 _ => {}
             }
         }
@@ -726,6 +734,7 @@ impl App {
         match event {
             ViewEvent::Started => {
                 tab.loading = true;
+                tab.is_fresh = true;
                 tab.progress = 0;
             }
             ViewEvent::Progress(p) => tab.progress = p,
@@ -773,8 +782,7 @@ impl App {
         let id = self.number();
         let text = view.and_then(|v| self.tabs.get(&v)).map(|t| {
             let who = guard::origin(&t.url).unwrap_or_else(|| "A page without an address".into());
-            let key = self.config.bindings.list(Mode::Normal).find(|(_, c)| *c == "escape").map_or("The command escape".into(), |(k, _)| keys::show(k));
-            format!("{who} fills the screen. {key} ends this.")
+            format!("{who} fills the screen.")
         });
         let Some(w) = self.windows.get_mut(&window) else { return };
         w.notice = text.clone().map(|t| (t, id));
@@ -797,6 +805,8 @@ impl App {
         }
         let page = |u: &str| u.split('#').next().unwrap_or("").to_string();
         let is_new = page(&tab.url) != page(&url);
+        // A page can change its own address at any moment, for example while somebody is typing.
+        let is_loaded = std::mem::take(&mut tab.is_fresh);
         tab.url = url.clone();
         tab.failed = None;
         tab.hover.clear();
@@ -815,9 +825,9 @@ impl App {
         }
         let Some(window) = hints else { return };
         if self.windows.get(&window).is_some_and(|w| w.current == view) {
-            self.stop_hints(window);
-            if self.config.settings.is("insert.leave-on-load") && self.windows[&window].mode == Mode::Insert {
-                self.set_mode(window, Mode::Normal);
+            self.interrupt_hints(window);
+            if is_loaded && self.config.settings.is("insert.leave-on-load") && self.windows[&window].mode == Mode::Insert {
+                self.interrupt(window);
             }
         }
     }
@@ -878,7 +888,28 @@ impl App {
         self.stop_hints(window);
         let Some(w) = self.windows.get_mut(&window) else { return };
         w.mode = mode;
+        w.interrupted = false;
         w.typed.clear();
+    }
+
+    /// Keys are no longer for the page, or for hints, but nobody has pressed one for that.
+    fn interrupt(&mut self, window: WindowId) {
+        self.set_mode(window, Mode::Normal);
+        if let Some(w) = self.windows.get_mut(&window) {
+            w.interrupted = true;
+        }
+    }
+
+    fn interrupt_hints(&mut self, window: WindowId) {
+        if let Some(w) = self.windows.get_mut(&window).filter(|w| w.hints.is_some()) {
+            w.interrupted = true;
+            self.stop_hints(window);
+        }
+    }
+
+    /// The keys for a command, if there are any.
+    fn keys_for(&self, mode: Mode, commands: &[&str]) -> Option<String> {
+        self.config.bindings.list(mode).find(|(_, c)| commands.contains(c)).map(|(k, _)| keys::show(k))
     }
 
     /// Returns whether the key is ours.

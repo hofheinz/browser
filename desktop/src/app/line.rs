@@ -96,11 +96,13 @@ impl App {
         if self.windows.get(&window)?.prompt.is_some() { None } else { self.current_ask(window) }
     }
 
-    /// The same, if keys are meant for it. While somebody types into the page, they are not: a page
-    /// could otherwise choose the moment of a question so that the next letter is the answer.
+    /// The same, if keys are meant for it. While somebody types into the page or chooses a hint, they
+    /// are not: a page could otherwise choose the moment of a question so that the next letter is the
+    /// answer.
     pub fn active_ask(&self, window: WindowId) -> Option<&Ask> {
-        let is_in_page = matches!(self.windows.get(&window)?.mode, Mode::Insert | Mode::Pass);
-        self.visible_ask(window).filter(|a| a.at_once || !is_in_page)
+        let w = self.windows.get(&window)?;
+        let is_busy = matches!(w.mode, Mode::Insert | Mode::Pass) || w.hints.is_some() || (w.interrupted && w.asks.is_empty());
+        self.visible_ask(window).filter(|a| a.at_once || !is_busy)
     }
 
     /// Whether the line for typing has the focus.
@@ -143,24 +145,24 @@ impl App {
 
     pub fn choose(&mut self, window: WindowId, key: Key) {
         let Some(ask) = self.active_ask(window) else { return };
-        if ask.since.is_none_or(|s| s.elapsed() < GRACE) {
-            if let Some(ask) = self.current_ask_mut(window).filter(|a| a.since.is_some()) {
-                ask.since = Some(Instant::now());
-            }
-            return;
-        }
-        let Some(all) = self.choices(window) else { return };
+        let Some(since) = ask.since else { return };
+        let Form::Choice(all) = &ask.form else { return };
         let answer = match key.name {
-            Name::Escape => None,
+            Name::Escape => Some(None),
             // Only where nothing can go wrong.
-            Name::Return if all.len() == 1 => Some(all[0].2.clone()),
-            Name::Char(c) => match all.iter().find(|(k, ..)| *k == c) {
-                Some((.., answer)) => Some(answer.clone()),
-                None => return,
-            },
-            _ => return,
+            Name::Return if all.len() == 1 => Some(Some(all[0].2.clone())),
+            Name::Char(c) => all.iter().find(|(k, ..)| *k == c).map(|(.., answer)| Some(answer.clone())),
+            _ => None,
         };
-        self.answer(window, answer);
+        match answer.filter(|_| since.elapsed() >= GRACE) {
+            Some(answer) => self.answer(window, answer),
+            // Somebody is typing something else.
+            None => {
+                if let Some(ask) = self.current_ask_mut(window) {
+                    ask.since = Some(Instant::now());
+                }
+            }
+        }
     }
 
     /// Who is behind a question that has come from a page. Never nothing, as this is how the
@@ -235,7 +237,8 @@ impl App {
         }
         let mut all = vec![('y', "yes", ""), ('n', "no", "no")];
         if !names.is_empty() {
-            all.extend([('a', "always", "allow"), ('N', "never", "block")]);
+            // What lasts longer also takes more than one letter.
+            all.extend([('A', "always", "allow"), ('N', "never", "block")]);
         }
         let question = format!("May this site {what}?{}{file}", if file.is_empty() { "" } else { " " });
         self.ask(Ok(view), &self.who(view, origin), &question, choice(&all), "", move |app, answer| {
@@ -299,7 +302,7 @@ impl App {
         let (text, form) = if is_form {
             (format!("What you have entered would be sent to {host} without encryption. Send it?"), choice(&[('y', "yes, this time", "once"), ('n', "no", "no")]))
         } else {
-            let all = choice(&[('y', "yes, until the browser ends", "once"), ('a', "always", "always"), ('n', "no", "no")]);
+            let all = choice(&[('y', "yes, until the browser ends", "once"), ('A', "always", "always"), ('n', "no", "no")]);
             (format!("{host} cannot be reached with encryption. Go on without? Others can then read and change everything."), all)
         };
         self.ask(Ok(view), "", &text, form, "", move |app, answer| {
@@ -385,6 +388,22 @@ impl App {
         } else if let Some(ask) = self.current_ask_mut(window) {
             ask.line = text;
         }
+    }
+
+    /// Something that was copied is about to be put into the line, at this byte. Pages can choose what
+    /// that is, also if the user has selected something else.
+    pub fn paste(&mut self, window: WindowId, at: usize, text: &str) {
+        let Some(w) = self.windows.get(&window).filter(|_| !text.trim().is_empty()) else { return };
+        let plain = text.trim_end_matches(['\n', '\r']).replace(char::is_control, " ");
+        let text = match &w.prompt {
+            None => plain,
+            Some(p) => match language::value(p.text.get(..at).unwrap_or(&p.text), text, &self.config.aliases) {
+                Some(value) => value,
+                None if self.config.settings.is("prompt.paste-commands") => plain,
+                None => return self.error("Only values can be pasted, such as addresses, and no commands, options or scripts, as pages can change what is copied. The setting prompt.paste-commands allows it"),
+            },
+        };
+        self.backend.insert(window, &text);
     }
 
     pub fn accept(&mut self, window: WindowId) {

@@ -197,7 +197,10 @@ impl App {
         let mut input = None;
         let (foreground, background) = (self.colour("color.prompt.foreground"), self.colour("color.prompt.background"));
         if let Some((text, _)) = &w.notice {
-            rows.text(text, 3, self.colour("color.question.foreground"), self.colour("color.question.background"));
+            let end = self.keys_for(Mode::Normal, &["escape"]).unwrap_or("The command escape".into());
+            let first = if w.mode == Mode::Normal { None } else { self.keys_for(w.mode, &["mode normal"]) };
+            let text = format!("{text} {}{end} ends this.", first.map_or(String::new(), |k| format!("{k}, then ")));
+            rows.text(&text, 3, self.colour("color.question.foreground"), self.colour("color.question.background"));
         }
         if let Some(m) = &w.message {
             let background = self.colour(if m.is_error { "color.error.background" } else { "color.message.background" });
@@ -234,7 +237,7 @@ impl App {
             match &ask.form {
                 _ if self.active_ask(window).is_none() => {
                     rows.text(&ask.text, 15, f, b);
-                    let keys = self.config.bindings.list(w.mode).find(|(_, c)| matches!(*c, "mode normal" | "escape")).map(|(k, _)| keys::show(k));
+                    let keys = self.keys_for(self.mode(window), &["mode normal", "escape"]);
                     let text = format!("{}answer", keys.map_or(String::new(), |k| format!("{k} to ")));
                     let line = rows.line(b);
                     let wide = rows.measure(&text, true);

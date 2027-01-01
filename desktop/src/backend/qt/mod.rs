@@ -104,6 +104,7 @@ unsafe extern "C" {
     fn br_draw(window: u32, area: u8, lines: i32, height: i32, background: u32, items: *const RawItem, count: usize);
     safe fn br_input_show(window: u32, area: u8, line: i32, x: i32, width: i32, secret: bool, foreground: u32, background: u32);
     fn br_input_set(window: u32, text: Text, cursor: i32, selected: i32);
+    fn br_input_insert(window: u32, text: Text);
     safe fn br_input_hide(window: u32);
     fn br_scripts(profile: u32, scripts: *const RawScript, count: usize);
     safe fn br_view_open(view: u32, window: u32, profile: u32);
@@ -299,6 +300,7 @@ extern "C" fn on_event(kind: i32, id: u64, a: i64, b: i64, s: Text, t: Text) {
         4 => Event::WindowActive(n),
         5 => Event::Bar { window: n, area: to_area(a), line: (a >> 8 & 0xff) as i32, x: b as i32, button: (a >> 16 & 0xff) as u8 },
         6 => Event::Input(n, s),
+        7 => Event::Paste { window: n, at: a as usize, text: s },
         20 => view(Started),
         21 => view(Progress(a as i32)),
         22 => view(Finished(a != 0)),
@@ -567,6 +569,9 @@ impl Backend for Qt {
     }
     fn set_input(&self, window: WindowId, text: &str, cursor: Option<usize>, selected: usize) {
         unsafe { br_input_set(window, Text::new(text), cursor.map_or(-1, |c| c as i32), selected as i32) }
+    }
+    fn insert(&self, window: WindowId, text: &str) {
+        unsafe { br_input_insert(window, Text::new(text)) }
     }
     fn hide_input(&self, window: WindowId) {
         br_input_hide(window);

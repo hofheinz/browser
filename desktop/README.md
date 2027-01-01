@@ -83,6 +83,9 @@ bar bottom mode keys button(text="[fill]",click="fill") url* blocked javascript 
 Values like `{title}` and `{selection}` are always one argument. Titles can begin with `-`, which programs take for
 an option. Therefore the browser refuses this, unless `--` is in front of it: `spawn notify-send -- {title}`.
 
+Text that is pasted into the prompt is a value, too. Commands cannot be pasted, because pages can change what is copied.
+Whoever wants it nevertheless can `set prompt.paste-commands true`.
+
 In the same directory are `bookmarks`, `rules` and `filters`, which can be edited in the same way, and are
 synchronised. The setting for the size of all pages is among the rules, for example: `zoom: * 120`.
 

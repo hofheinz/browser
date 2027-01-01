@@ -58,6 +58,7 @@ pub const ALL: &[Definition] = &[
     def("message.seconds", number(1.0, 3600.0), "5", "How long messages are shown."),
     // Keys.
     def("key.timeout", number(0.0, 60000.0), "700", "Milliseconds after which keys that are also the beginning of others take effect."),
+    def("prompt.paste-commands", Bool, "false", "Whether commands, options and scripts can be pasted into the prompt, and not only values for them. Pages can change what is copied."),
     def("insert.on-click", Bool, "true", "Whether a click into a text field changes to insert mode."),
     def("insert.on-focus", Bool, "false", "Whether insert mode also begins if the page itself puts the cursor into a field."),
     def("insert.leave-on-load", Bool, "true", "Whether insert mode ends when another page loads."),

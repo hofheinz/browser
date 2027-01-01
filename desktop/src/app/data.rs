@@ -510,7 +510,7 @@ pub fn refuse_visited_links(directory: &Path) -> std::io::Result<()> {
 /// A name that cannot lead to another directory, and is not hidden.
 pub fn file_name(name: &str) -> String {
     // Some characters are invisible, or change the order of the others: "exe.pdf" could be "fdp.exe".
-    let bad = |c: char| c == '/' || c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
+    let bad = |c: char| c == '/' || c.is_control() || crate::language::is_invisible(c);
     let name = name.replace(bad, "_");
     let name = name.trim().trim_start_matches('.');
     if name.is_empty() { "download".into() } else { name.chars().take(150).collect() }

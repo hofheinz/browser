@@ -518,14 +518,15 @@ class Enforcement {
             look(); f.onload = () => setTimeout(() => { look(); document.title = (f.contentWindow === w) + ' ' + [...new Set(stolen)].sort().join() }, 300);
             </script>""")
         load(tab, url("a", "/attack"))
-        until("frame") { tab.title.isNotEmpty() }
+        // Before that, it is the address.
+        until("frame") { tab.title.startsWith("true ") || tab.title.startsWith("false ") }
         val seen = title(tab)
         report("what a page can learn from the page script", seen)
         assertEquals(url("a", "/attack"), onMain { tab.url })
         // Nothing of it tells sites that it is the same browser.
-        assertTrue(seen.startsWith("true ") && Bridge.NAME in seen && "addEventListener" in seen)
+        assertTrue(seen, seen.startsWith("true ") && Bridge.NAME in seen && "addEventListener" in seen)
         val other = open(url("a", "/attack"))
-        until("frame") { other.title.isNotEmpty() }
+        until("frame") { other.title.startsWith("true ") || other.title.startsWith("false ") }
         assertEquals(seen, title(other))
     }
 

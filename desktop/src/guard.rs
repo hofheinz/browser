@@ -150,6 +150,13 @@ pub enum Step {
 /// the backend, too.
 pub const RESOURCES: &str = "browser-resource";
 
+/// What a page gets instead of something blocked.
+struct Given {
+    name: String,
+    replacement: Replacement,
+    once: bool,
+}
+
 pub struct Guard {
     pub engine: Engine,
     /// Scheme of the address of our scripts' questions.
@@ -164,7 +171,7 @@ pub struct Guard {
     insecure: Mutex<HashSet<String>>,
     /// Addresses that were tried with encryption, and what they were before.
     encrypted: Mutex<VecDeque<(String, String)>>,
-    replacements: Mutex<VecDeque<(String, Replacement)>>,
+    replacements: Mutex<VecDeque<Given>>,
     encrypted_first: AtomicBool,
     images: AtomicBool,
 }
@@ -443,7 +450,7 @@ impl backend::Guard for Guard {
     fn request(&self, r: &Request) -> Verdict {
         if let Some(name) = r.url.strip_prefix(RESOURCES) {
             // Whoever asks for something else finds nothing here, as in any browser.
-            let is_given = lock(&self.replacements).iter().any(|(n, _)| name.strip_prefix(':') == Some(n));
+            let is_given = lock(&self.replacements).iter().any(|g| name.strip_prefix(':') == Some(&g.name));
             return if is_given { Verdict::Allow } else { Verdict::Block };
         }
         if !is_web(r.url) && !r.url.starts_with("ws") {
@@ -475,10 +482,12 @@ impl backend::Guard for Guard {
         // the same for two pages, nor lead anywhere without having been given away.
         let name = crate::random_hex();
         let url = format!("{RESOURCES}:{name}");
+        // Videos are asked for several times. Everything else only once: a name that still worked on
+        // another site would tell that it is the same browser.
+        let once = r.kind != RequestType::Media;
         let mut all = lock(&self.replacements);
-        // Videos are asked for several times.
         all.truncate(100);
-        all.push_front((name, replacement));
+        all.push_front(Given { name, replacement, once });
         Verdict::Instead(url)
     }
 
@@ -502,8 +511,10 @@ impl backend::Guard for Guard {
     fn ask(&self, _: Profile, origin: &str, url: &str, message: &str) -> Reply {
         let (scheme, name) = url.split_once(':').unwrap_or_default();
         if scheme == RESOURCES {
-            let all = lock(&self.replacements);
-            return all.iter().find(|(n, _)| n == name).map_or(Reply::default(), |(_, r)| Reply { mime: r.mime.clone(), body: r.body.clone() });
+            let mut all = lock(&self.replacements);
+            let Some(at) = all.iter().position(|g| g.name == name) else { return Reply::default() };
+            let given = if all[at].once { all.remove(at).expect("found").replacement } else { all[at].replacement.clone() };
+            return Reply { mime: given.mime, body: given.body };
         }
         if scheme != self.scheme || name != "ask" {
             return Reply::default();

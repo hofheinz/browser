@@ -395,7 +395,7 @@ fn pages_cannot_recognise_the_browser() {
     let mut seen = Vec::new();
     let mut names = Vec::new();
     for _ in 0..2 {
-        let b = Browser::start("");
+        let mut b = Browser::start("");
         b.write("config/filters", "/ad.js$script,xhr,redirect=noopjs\n");
         for site in ["a", "b"] {
             b.ok(&format!("open {}", b.server.url(site, "/trick")));
@@ -409,7 +409,11 @@ fn pages_cannot_recognise_the_browser() {
             let found: Value = serde_json::from_str(&b.get("{title}")).unwrap();
             assert_eq!(found[1], json!(["no", "no", "no", "no"]));
             assert_eq!(found[2], json!([]), "requests of our scripts");
-            names.push(found[0].as_str().unwrap().to_string());
+            // It worked there, and works nowhere else.
+            let name = found[0].as_str().unwrap().to_string();
+            b.js_in("--page", &format!("fetch('{name}').then(() => document.title = 'yes', () => document.title = 'no')"));
+            b.wait("{title}", "no");
+            names.push(name);
         }
     }
     assert!(seen[0].contains("addEventListener plan"), "{seen:?}");

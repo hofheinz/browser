@@ -73,7 +73,7 @@ impl Config {
                 }
             };
             for call in calls {
-                let ready = call.expand(&|_| None, None);
+                let ready = call.expand(&|_| None, None, &self.aliases);
                 if ready.name == "source" {
                     let other = resolve(&ready.rest, path.parent());
                     if depth > 10 {
@@ -232,7 +232,7 @@ fn edited(text: &str, call: &Ready) -> String {
         // Only lines with a single command can be replaced.
         let Ok(calls) = language::parse(l, &BTreeMap::new()) else { return false };
         let [one] = calls.as_slice() else { return false };
-        !l.trim_start().starts_with('#') && subject(&one.expand(&|_| None, None)) == wanted
+        !l.trim_start().starts_with('#') && subject(&one.expand(&|_| None, None, &BTreeMap::new())) == wanted
     };
     let mut lines: Vec<&str> = text.lines().collect();
     // The last one counts. Earlier ones stay, as comments may refer to them.
@@ -251,7 +251,7 @@ mod tests {
     use super::*;
 
     fn ready(line: &str) -> Ready {
-        language::parse(line, &BTreeMap::new()).unwrap().remove(0).expand(&|_| None, None)
+        language::parse(line, &BTreeMap::new()).unwrap().remove(0).expand(&|_| None, None, &BTreeMap::new())
     }
 
     fn with(text: &str) -> (Config, Vec<String>) {

@@ -195,21 +195,27 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
 - **Permissions** (camera, microphone, location, notifications, screen, clipboard, files) are refused or
   asked for. Answers last for the visit, or are kept as switches of the site.
 - **Questions cannot be answered by accident**, as a page knows when somebody is typing and could choose
-  the moment. While keys go to the page (insert mode), they never answer a question. It waits until
-  Escape is pressed or it is clicked. Keys also do not count until half a second without any has passed.
-  Exceptions are the page's own dialogs, for which the page is waiting, too.
+  the moment. While keys go to the page (insert mode) or to hints, they never answer a question. It waits
+  until Escape is pressed or it is clicked. The same holds if the page itself has ended this, by loading another one
+  or closing its tab, as whoever is typing may not have noticed. Keys also do not count until half a second without
+  any other has passed, and answers that last (*always*, *never*) need Shift. Exceptions are the page's own
+  dialogs, for which the page is waiting, too.
 - **Every question of a page says who asks**, also if the page has no address of its own. Only those of the
   browser do not name a site. If a page fills the screen, a line says which one and how to end it. The address of
   the link under the mouse cannot take away the space for the address of the page.
 - **Values from pages are only ever values.** Addresses, titles and selected texts cannot become commands, options,
-  or variables, neither in programs nor in the prompt, where the line is read once more. `javascript:` only
-  runs if it is typed or a bookmark, and not if it is pasted or a link.
+  or variables, neither in programs nor in the prompt, where the line is read once more. This includes everything
+  that is pasted into the prompt, as pages can change what is copied: `;;` loses one of its semicolons, for example, and
+  where a command, an option or a script is expected, nothing can be pasted, unless `prompt.paste-commands` is
+  set. `javascript:` only runs if it is typed or a bookmark, and not if it is pasted or a link.
 - Errors in certificates are explained. Going on is possible until the browser ends, never for good, and
   not at all where the site demands encryption.
-- No visited pages are recorded, unless `history.days` is set. The cache is in memory only. Files are
-  only readable by the user. What the engine writes down by itself (visited links, names of servers, remains
+- No visited pages are recorded, unless `history.days` is set. The cache is in memory only. The browser's own
+  files are only readable by the user, and downloads and saved pages are like files of other programs (see `umask`).
+  What the engine writes down by itself (visited links, names of servers, remains
   in its databases) is deleted when the browser starts and ends. If some sites may keep their storage, its databases
-  stay, and names of other sites can remain in them for some time.
+  stay, and names of other sites can remain in them for some time. This includes the sites that have demanded
+  encryption for the future (HSTS), which would be a list of visited ones. Instead, encryption is tried first everywhere.
 - Not sent: the name of this program, pings of links, DNS lookups for links not followed. WebRTC does not
   reveal local addresses.
 - Downloads are never opened by themselves. Links to other programs (`mailto:`) do nothing unless
@@ -218,8 +224,8 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
 - Scripts of pages cannot reach any function of the browser. Questions of our own scripts go to an
   address whose random name changes with every start. What they say about the page is checked against what
   the engine reports.
-- What runs among the scripts of a page, and the addresses that replace blocked requests, contain no names or
-  numbers of this browser or its user. A page that looks for it can find out that it is this browser, and like
+- What runs among the scripts of a page contains no names or numbers of this browser or its user. Addresses that
+  replace blocked requests are random and work once. A page that looks for it can find out that it is this browser, and like
   with every blocker, which filters and rules have an effect on it.
 
 Known gaps: no containers yet (`container`), as a tab cannot change its profile; no lookup of CNAMEs;

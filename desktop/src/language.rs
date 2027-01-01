@@ -93,31 +93,208 @@ pub fn is_script(text: &str) -> bool {
     text.trim_start().get(..11).is_some_and(|t| t.eq_ignore_ascii_case("javascript:"))
 }
 
-/// A text from elsewhere, for where it is not in quotes.
-fn harmless(text: &str) -> String {
-    let text = text.replace(char::is_control, " ");
-    let mut text = text.trim();
-    // As when pasted into the address bar of others: whoever wants to run a script types it.
-    while is_script(text) {
-        text = text[11..].trim_start();
-    }
-    if !text.contains(char::is_whitespace)
-        && let Some(address) = address(text)
-    {
-        return address;
-    }
+/// Characters that cannot be seen, or that change the order of the others.
+pub fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Keeps anything from being read as `{name}`, also together with what follows.
+fn without_variables(text: &str) -> String {
+    let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.');
     let mut result = String::new();
-    for c in text.trim_matches(';').chars() {
-        // No `;;`, and no `{name}`.
-        if c == ';' && result.ends_with(';') {
-            continue;
-        }
+    for (i, c) in text.char_indices() {
         result.push(c);
-        if c == '{' {
+        if c == '{' && (variable(&text[i..]).is_some() || text[i + 1..].chars().all(is_name)) {
             result.push(' ');
         }
     }
     result
+}
+
+/// What is expected at the end of a text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Place {
+    /// The name of a command, an option or a program, or a script: nothing that a value may become.
+    Code,
+    /// A word, possibly in quotes.
+    Word { quote: Option<char>, could_be_option: bool },
+    /// A text that is taken as it is, after this part of it.
+    Text { before: String, options: bool },
+}
+
+/// Where a value would be that was added to this text. Reads like [`parse`].
+fn place(text: &str, aliases: &BTreeMap<String, String>) -> Place {
+    // In the middle of a word.
+    let inside = |shown: &str, end: End, could_be_option: bool| match end {
+        End::Backslash => Place::Code,
+        _ if could_be_option && shown.starts_with('-') && !shown.contains('=') => Place::Code,
+        End::Quote(q) => Place::Word { quote: Some(q), could_be_option: false },
+        _ => Place::Word { quote: None, could_be_option: false },
+    };
+    let mut text = text.to_string();
+    let mut depth = 0;
+    'commands: loop {
+        let mut left = text.as_str();
+        let Some((first, End::Space)) = read(&mut left) else { return Place::Code };
+        let name = first.expand(&|_| None);
+        if name == ";;" {
+            text = left.to_string();
+            continue;
+        }
+        if let Some(alias) = aliases.get(&name) {
+            depth += 1;
+            if depth > 20 {
+                return Place::Code;
+            }
+            text = format!("{alias}{left}");
+            continue;
+        }
+        let Some(d) = commands::find(&name).filter(|d| !matches!(d.name, "js" | "bar" | "keys" | "download-open")) else { return Place::Code };
+        let mut given: Vec<String> = Vec::new();
+        let mut is_shell = false;
+        let mut options_end = false;
+        loop {
+            left = left.trim_start();
+            let is_option = !options_end && is_option(left);
+            if !is_option && given.len() == d.arguments.len() && !matches!(d.rest, Rest::None) {
+                if let Some(end) = separator(left).filter(|_| matches!(d.rest, Rest::Text { .. })) {
+                    text = left[end + 2..].to_string();
+                    continue 'commands;
+                }
+                if matches!(d.rest, Rest::Line { .. }) || d.name == "prompt" {
+                    text = left.to_string();
+                    continue 'commands;
+                }
+                break;
+            }
+            if left.is_empty() {
+                return Place::Word { quote: None, could_be_option: false };
+            }
+            let could_end = left.starts_with(";;");
+            let Some((w, end)) = read(&mut left) else { return Place::Code };
+            let shown = w.expand(&|_| None);
+            if could_end && shown == ";;" {
+                if end != End::Space {
+                    return Place::Code;
+                }
+                text = left.to_string();
+                continue 'commands;
+            }
+            if end != End::Space {
+                return inside(&shown, end, !options_end);
+            }
+            if !is_option {
+                given.push(shown);
+                options_end |= given.len() == d.arguments.len();
+                continue;
+            }
+            if shown == "--" {
+                options_end = true;
+                continue;
+            }
+            let (name, has_value) = shown.split_once('=').map_or((shown.as_str(), false), |(n, _)| (n, true));
+            let Some(option) = d.option(name) else { return Place::Code };
+            is_shell |= option.name == "shell";
+            if option.value.is_some() && !has_value {
+                match read(&mut left) {
+                    None => return Place::Word { quote: None, could_be_option: false },
+                    Some((_, End::Space)) => {}
+                    Some((w, end)) => return inside(&w.expand(&|_| None), end, false),
+                }
+            }
+        }
+        if d.name == "spawn" {
+            if is_shell {
+                return Place::Code;
+            }
+            // The words of a program. Which one it is, no value says.
+            let (mut is_program, mut options) = (true, true);
+            loop {
+                return match read(&mut left) {
+                    None if is_program => Place::Code,
+                    None => Place::Word { quote: None, could_be_option: options },
+                    Some((w, End::Space)) => {
+                        is_program = false;
+                        options &= w.expand(&|_| None) != "--";
+                        continue;
+                    }
+                    Some(_) if is_program => Place::Code,
+                    Some((w, end)) => {
+                        let shown = w.expand(&|_| None);
+                        match inside(&shown, end, options) {
+                            Place::Word { quote, .. } => Place::Word { quote, could_be_option: options && shown.is_empty() },
+                            other => other,
+                        }
+                    }
+                };
+            }
+        }
+        let is_later = matches!(d.name, "set" | "cycle") && given.first().is_some_and(|name| crate::settings::is_template(name));
+        if is_later || is_script(left) {
+            return Place::Code;
+        }
+        return Place::Text { before: left.into(), options: !options_end };
+    }
+}
+
+/// A value from elsewhere, written so that it is nothing but a value at the end of this text, which
+/// will be read as commands. `None` if no value may be there.
+pub fn value(text: &str, value: &str, aliases: &BTreeMap<String, String>) -> Option<String> {
+    let place = place(text, aliases);
+    let shown: String = value.chars().map(|c| if c.is_control() { ' ' } else { c }).filter(|c| !is_invisible(*c)).collect();
+    // No `;;`, whatever is around it.
+    let mut clean = String::new();
+    for c in without_variables(&shown).chars() {
+        if c != ';' || !clean.ends_with(';') {
+            clean.push(c);
+        }
+    }
+    let ends = |c: char| c == ';' || c.is_whitespace();
+    match place {
+        Place::Code => None,
+        Place::Word { quote: quotes, could_be_option } => {
+            let mut word = clean.trim_matches(ends);
+            if could_be_option {
+                // Not even in quotes, for the program that gets it.
+                word = word.trim_start_matches(|c: char| c == '-' || ends(c));
+            }
+            Some(match quotes {
+                None if !word.contains('\'') && (word.starts_with('-') || word.contains(';')) => format!("'{word}'"),
+                None => quote(word),
+                Some('\'') => word.replace('\'', "'\\''"),
+                Some(_) => word.replace('\\', "\\\\").replace('"', "\\\"").replace('{', "\\{"),
+            })
+        }
+        Place::Text { before, options } => {
+            let is_script = |text: &str| is_script(&format!("{before}{text}"));
+            let whole = shown.trim();
+            let mut rest = match address(whole) {
+                Some(address) if !whole.contains(char::is_whitespace) && !is_script(whole) => address,
+                _ => {
+                    let mut rest = clean.as_str();
+                    loop {
+                        let old = rest;
+                        rest = rest.trim_matches(ends);
+                        // As when pasted into the address bar of others: whoever wants to run a script types it.
+                        if is_script(rest) {
+                            rest = rest.split_once(':').map_or("", |(_, r)| r);
+                        }
+                        if rest == old {
+                            break;
+                        }
+                    }
+                    without_variables(rest)
+                }
+            };
+            // Not an option either.
+            if options && before.is_empty() && rest.starts_with('-') {
+                rest.insert_str(0, "-- ");
+            } else if (options && before == "-") || (!before.is_empty() && !before.ends_with(char::is_whitespace) && value.starts_with(char::is_whitespace)) {
+                rest.insert(0, ' ');
+            }
+            Some(rest)
+        }
+    }
 }
 
 /// Whether a name of a file can be in a command as it is.
@@ -126,54 +303,48 @@ pub fn is_harmless(text: &str) -> bool {
 }
 
 /// Replaces variables in a text that will be read as commands once more, so that every value is
-/// only ever a value there.
-fn insert(text: &str, variables: Variables) -> String {
+/// only ever a value there. Where none may be, the name stays.
+fn insert(text: &str, variables: Variables, aliases: &BTreeMap<String, String>) -> String {
     let mut result = String::new();
     let mut rest = text;
     while let Some(at) = rest.find('{') {
         result += &rest[..at];
         rest = &rest[at..];
-        let Some((name, value)) = variable(rest).and_then(|name| Some((name, variables(name)?))) else {
-            result.push('{');
-            rest = &rest[1..];
-            continue;
-        };
-        rest = &rest[name.len() + 2..];
-        let command = result.rfind(";; ").map_or(&result[..], |i| &result[i + 3..]).trim_start();
-        let (name, before) = command.split_once(char::is_whitespace).unwrap_or((command, ""));
-        let given = words(before).unwrap_or_default();
-        let arguments = given.iter().filter(|w| !matches!(w.0.first(), Some(Part::Text(t)) if t.starts_with('-'))).count();
-        result += &match commands::find(name) {
-            Some(d) if matches!(d.rest, Rest::Text { .. }) && arguments >= d.arguments.len() => {
-                let value = harmless(&value);
-                // Not an option either.
-                if value.starts_with('-') && arguments == d.arguments.len() { format!("-- {value}") } else { value }
-            }
-            Some(d) if d.name == "js" => serde_json::Value::from(value).to_string(),
-            _ => quote(&value.replace(char::is_control, " ")),
-        };
+        let length = variable(rest).map_or(1, |name| name.len() + 2);
+        let inserted = variable(rest).and_then(variables).and_then(|v| value(&result, &v, aliases));
+        result += inserted.as_deref().unwrap_or(&rest[..length]);
+        rest = &rest[length..];
     }
     result + rest
 }
 
+/// What follows the last character of a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Space,
+    /// Nothing.
+    Text,
+    /// Nothing, and a quote is still open.
+    Quote(char),
+    /// Nothing, after a backslash.
+    Backslash,
+}
+
 /// Takes one word off the beginning of a text.
-fn word(text: &mut &str) -> Result<Option<Word>, String> {
+fn read(text: &mut &str) -> Option<(Word, End)> {
     *text = text.trim_start();
     if text.is_empty() {
-        return Ok(None);
+        return None;
     }
     let mut word = Word::default();
     let mut quote = None;
     loop {
         let Some(c) = text.chars().next() else {
-            return match quote {
-                Some(q) => Err(format!("a closing {q} is missing")),
-                None => Ok(Some(word)),
-            };
+            return Some((word, quote.map_or(End::Text, End::Quote)));
         };
         let rest = &text[c.len_utf8()..];
         match (c, quote) {
-            (c, None) if c.is_whitespace() => return Ok(Some(word)),
+            (c, None) if c.is_whitespace() => return Some((word, End::Space)),
             (c, Some(q)) if c == q => quote = None,
             ('\'' | '"', None) => {
                 quote = Some(c);
@@ -183,7 +354,7 @@ fn word(text: &mut &str) -> Result<Option<Word>, String> {
                 }
             }
             ('\\', None | Some('"')) => {
-                let next = rest.chars().next().ok_or("nothing follows the backslash")?;
+                let Some(next) = rest.chars().next() else { return Some((word, End::Backslash)) };
                 word.push(next);
                 *text = &rest[next.len_utf8()..];
                 continue;
@@ -197,6 +368,16 @@ fn word(text: &mut &str) -> Result<Option<Word>, String> {
             _ => word.push(c),
         }
         *text = rest;
+    }
+}
+
+/// The same, if it is complete.
+fn word(text: &mut &str) -> Result<Option<Word>, String> {
+    match read(text) {
+        None => Ok(None),
+        Some((_, End::Quote(q))) => Err(format!("a closing {q} is missing")),
+        Some((_, End::Backslash)) => Err("nothing follows the backslash".into()),
+        Some((word, _)) => Ok(Some(word)),
     }
 }
 
@@ -263,11 +444,11 @@ impl Ready {
 }
 
 impl Call {
-    pub fn expand(&self, variables: Variables, count: Option<u32>) -> Ready {
+    pub fn expand(&self, variables: Variables, count: Option<u32>, aliases: &BTreeMap<String, String>) -> Ready {
         let arguments: Vec<String> = self.arguments.iter().map(|w| w.expand(variables)).collect();
         let is_later = matches!(self.definition.name, "set" | "cycle") && arguments.first().is_some_and(|name| crate::settings::is_template(name));
         let mut rest = match self.definition {
-            d if d.name == "prompt" => insert(&self.rest, variables),
+            d if d.name == "prompt" => insert(&self.rest, variables, aliases),
             d if d.rest.expands() && !is_later => expand(&self.rest, variables),
             _ => self.rest.clone(),
         };
@@ -285,6 +466,11 @@ impl Call {
             count,
         }
     }
+}
+
+/// Whether a word is an option, unless those are over. Numbers can be negative.
+fn is_option(text: &str) -> bool {
+    text.starts_with('-') && text.len() > 1 && !text[1..].starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace())
 }
 
 /// Where a text that is taken as it is ends.
@@ -339,7 +525,7 @@ fn arguments(definition: &'static Definition, text: &str) -> Result<(Call, Strin
     let mut options_end = false;
     loop {
         text = text.trim_start();
-        let is_option = !options_end && text.starts_with('-') && text.len() > 1 && !text[1..].starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace());
+        let is_option = !options_end && is_option(text);
         // From here on, the rest is not read word by word.
         if !is_option && call.arguments.len() == definition.arguments.len() && !matches!(definition.rest, Rest::None) {
             let end = match definition.rest {
@@ -374,11 +560,7 @@ fn arguments(definition: &'static Definition, text: &str) -> Result<(Call, Strin
             Some((name, _)) => (name.to_string(), true),
             None => (shown.clone(), false),
         };
-        let option = definition
-            .options
-            .iter()
-            .find(|o| name.strip_prefix("--") == Some(o.name) || (o.short != ' ' && name == format!("-{}", o.short)))
-            .ok_or_else(|| format!("unknown option {name}"))?;
+        let option = definition.option(&name).ok_or_else(|| format!("unknown option {name}"))?;
         let value = match (option.value, value) {
             (None, false) => Word::default(),
             (None, true) => return Err(format!("{name} takes no value")),
@@ -417,6 +599,8 @@ mod tests {
             "script" => Some(" JavaScript: javascript:alert(1)".into()),
             "link" => Some("https://a.example/?{url};;'#a".into()),
             "lines" => Some("a\n;; quit".into()),
+            "colon" => Some("script:alert(1)".into()),
+            "title-option" => Some("; --url=https://evil.example My Bank".into()),
             _ => None,
         }
     }
@@ -428,7 +612,7 @@ mod tests {
     /// Commands as name, options, arguments and rest.
     fn read(line: &str) -> Vec<String> {
         let show = |c: Call| {
-            let r = c.expand(&variables, None);
+            let r = c.expand(&variables, None, &BTreeMap::new());
             let options: String = r.options.iter().map(|(k, v)| format!(" {k}={v}")).collect();
             format!("{}{options} {:?} {:?}", r.name, r.arguments, r.rest)
         };
@@ -454,26 +638,118 @@ mod tests {
         assert_eq!(read("message {title}"), ["message [] \"it's \\\"here\\\" ;; quit\""]);
     }
 
+    fn shorter() -> BTreeMap<String, String> {
+        [("n", "open --tab"), ("play", "spawn mpv"), ("both", "back ;; open"), ("self", "self x")].map(|(a, b)| (a.to_string(), b.to_string())).into()
+    }
+
     /// What `prompt` shows is read once more.
     #[test]
     fn values_are_harmless_in_the_prompt() {
-        let typed = |line: &str| parse(line, &BTreeMap::new()).unwrap()[0].expand(&variables, None).rest.trim_end().to_string();
-        for (line, shown, runs) in [
-            ("prompt open {link}", "open https://a.example/?%7Burl%7D;;'#a", r#"open [] "https://a.example/?%7Burl%7D;;'#a""#),
-            ("prompt open {title}", "open it's \"here\" ; quit", r#"open [] "it's \"here\" ; quit""#),
-            ("prompt open {option}", "open -- --tab ; quit", r#"open [] "--tab ; quit""#),
-            ("prompt open --tab {option}", "open --tab -- --tab ; quit", r#"open tab= [] "--tab ; quit""#),
-            ("prompt open {nested}", "open { url}{ { url}}", r#"open [] "{ url}{ { url}}""#),
-            ("prompt open {script}", "open alert(1)", r#"open [] "alert(1)""#),
-            ("prompt open {lines}", "open a ; quit", r#"open [] "a ; quit""#),
-            ("prompt set start-page {lines}", "set start-page a ; quit", r#"set ["start-page"] "a ; quit""#),
-            ("prompt spawn a {title}", r#"spawn a "it's \"here\" ;; quit""#, r#"spawn [] "a \"it's \\\"here\\\" ;; quit\"""#),
-            ("prompt js x({option})", r#"js x("--tab ;; quit")"#, r#"js [] "x(\"--tab ;; quit\")""#),
+        let typed = |line: &str| parse(line, &shorter()).unwrap()[0].expand(&variables, None, &shorter()).rest.trim_end().to_string();
+        for (line, shown) in [
+            ("prompt open {link}", "open https://a.example/?%7Burl%7D;;'#a"),
+            ("prompt open {title}", "open it's \"here\" ; quit"),
+            ("prompt open {option}", "open -- --tab ; quit"),
+            ("prompt open --tab {option}", "open --tab -- --tab ; quit"),
+            ("prompt open -- {option}", "open -- --tab ; quit"),
+            ("prompt open {nested}", "open { url}{{ url}}"),
+            ("prompt open {script}", "open alert(1)"),
+            ("prompt open java{colon}", "open javaalert(1)"),
+            ("prompt open {lines}", "open a ; quit"),
+            ("prompt set start-page {lines}", "set start-page a ; quit"),
+            ("prompt bookmark-add {title-option}", "bookmark-add -- --url=https://evil.example My Bank"),
+            ("prompt bookmark-add --folder {title-option} T", "bookmark-add --folder '--url=https://evil.example My Bank' T"),
+            ("prompt bookmark-add --folder={title} T", "bookmark-add --folder=\"it's \\\"here\\\" ; quit\" T"),
+            // With other names, and inside of other commands.
+            ("prompt n {title}", "n it's \"here\" ; quit"),
+            ("prompt both {title}", "both it's \"here\" ; quit"),
+            ("prompt repeat 1 open {title}", "repeat 1 open it's \"here\" ; quit"),
+            ("prompt bind ,x open {title}", "bind ,x open it's \"here\" ; quit"),
+            ("prompt bind ,x back ;; play {title}", "bind ,x back"),
+            ("prompt alias z later 1 play {title}", "alias z later 1 play \"it's \\\"here\\\" ; quit\""),
+            ("prompt back {title}", "back \"it's \\\"here\\\" ; quit\""),
+            // A program could take it for an option, even in quotes.
+            ("prompt spawn a {title}", "spawn a \"it's \\\"here\\\" ; quit\""),
+            ("prompt spawn a {option}", "spawn a 'tab ; quit'"),
+            ("prompt spawn a \"{option}\" -- {option} '{title}'", r#"spawn a "tab ; quit" -- '--tab ; quit' 'it'\''s "here" ; quit'"#),
+            ("prompt spawn a --title={title}", "spawn a --title=\"it's \\\"here\\\" ; quit\""),
+            // Here, no value can be harmless.
+            ("prompt spawn a -{option}", "spawn a -{option}"),
+            ("prompt js x(\"{title}\")", "js x(\"{title}\")"),
+            ("prompt open javascript:x('{title}')", "open javascript:x('{title}')"),
+            ("prompt spawn --shell a '{title}'", "spawn --shell a '{title}'"),
+            ("prompt spawn {title}", "spawn {title}"),
+            ("prompt download-open {title}", "download-open {title}"),
+            ("prompt keys {title}", "keys {title}"),
+            ("prompt {title}", "{title}"),
+            ("prompt open -{option}", "open - --tab ; quit"),
+            ("prompt open --{option}", "open --{option}"),
+            ("prompt bakc {title}", "bakc {title}"),
+            ("prompt self {title}", "self {title}"),
+            ("prompt set tab.text {title}", "set tab.text {title}"),
+            ("prompt set file-picker {title}", "set file-picker {title}"),
         ] {
             assert_eq!(typed(line), shown, "{line}");
-            assert_eq!(read(&typed(line)), [runs], "{line}");
         }
         assert_eq!(split("a \"it's \\\"here\\\" ;; quit\""), ["a", "it's \"here\" ;; quit"]);
+    }
+
+    /// Every mixture of everything that means something, in many places.
+    #[test]
+    fn no_value_changes_a_command() {
+        let pieces = [";;", ";", " ", "\n", "\t", "\u{a0}", "{", "}", "url", "{clipboard}", "{title}", "-", "--", "--tab", "--url=", "=", "'", "\"", "\\", "javascript:", "java", "script:", ":", "quit", "open", "x", "é", "\u{200b}", "\u{202e}", "https://", "%"];
+        let before = [
+            "open ", "open --tab ", "open -- ", "open a", "open a ;", "open java", "open -", "open 'a ", "n ", "both ", "back ;; n ", "repeat 2 open ", "repeat ", "bind ,x open ", "bind ,x back ;; play ", "bind --mode ",
+            "bind --mode=", "alias z later 1 bookmark-add ", "bookmark-add --folder ", "bookmark-add --folder='", "bookmark-add --folder 'x' ", "spawn a ", "spawn a \"", "spawn a 'x", "spawn a --x=", "spawn -m a b", "play ",
+            "play -- ", "hint links spawn a ", "scroll ", "tab-move ", "set start-page ", "set --save ", "site -k camera ", "message ", "find ", "prompt open ", "prompt spawn a ", "spawn a {url} ", "open {url} {url}",
+        ];
+        let after = ["", " ", " y", " ;; back", "{", "}", ";", "'", "\""];
+        // What a command does, without the values themselves.
+        fn kind(line: &str, all: &mut Vec<String>) -> Result<(), String> {
+            for call in parse(line, &shorter())? {
+                let seen = call.expand(&|name| Some(format!("<{name}>")), None, &shorter());
+                assert!(!seen.is_script, "{line}");
+                let names: Vec<_> = seen.options.keys().collect();
+                all.push(format!("{} {names:?} {}", call.definition.name, seen.arguments.len()));
+                match call.definition.rest {
+                    _ if call.definition.name == "spawn" => {
+                        let words: Vec<String> = words(&call.rest)?.iter().map(|w| w.expand(&|_| Some("v".into()))).collect();
+                        let end = words.iter().position(|w| w == "--").unwrap_or(words.len());
+                        all.push(format!("{} {}", words.len(), words[..end].iter().filter(|w| w.starts_with('-')).count()));
+                    }
+                    Rest::Line { .. } => kind(&call.rest, all)?,
+                    _ if call.definition.name == "prompt" => kind(&call.rest, all)?,
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+        let mut seed = 1u64;
+        let mut next = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for round in 0..60_000 {
+            let (b, a) = (before[round % before.len()], after[next(after.len())]);
+            let evil: String = (0..1 + next(7)).map(|_| pieces[next(pieces.len())]).collect();
+            let text = |v: &str| value(b, v, &shorter()).map(|v| format!("{b}{v}{a}"));
+            let (Some(usual), Some(line)) = (text("x"), text(&evil)) else {
+                assert!(text("x").is_none() && text(&evil).is_none());
+                continue;
+            };
+            // Where a text is needed, one without anything is a mistake.
+            if line == format!("{b}{a}") {
+                continue;
+            }
+            let read = |line: &str| {
+                let mut all = Vec::new();
+                kind(line, &mut all).map(|()| all).map_err(|_| ())
+            };
+            assert_eq!(read(&line), read(&usual), "{evil:?}: {line:?}");
+            for name in ["clipboard", "title"] {
+                assert_eq!(line.matches(&format!("{{{name}}}")).count(), usual.matches(&format!("{{{name}}}")).count(), "{evil:?}: {line:?}");
+            }
+        }
     }
 
     #[test]
@@ -528,7 +804,7 @@ mod tests {
     #[test]
     fn aliases() {
         let all = BTreeMap::from([("n".to_string(), "open --tab".to_string()), ("bye".into(), "tab-close ;; n https://x.example".into()), ("l".into(), "l".into())]);
-        let names = |line| parse(line, &all).map(|c| c.iter().map(|c| c.expand(&|_| None, None)).map(|r| format!("{} {}", r.name, r.rest)).collect::<Vec<_>>());
+        let names = |line| parse(line, &all).map(|c| c.iter().map(|c| c.expand(&|_| None, None, &all)).map(|r| format!("{} {}", r.name, r.rest)).collect::<Vec<_>>());
         assert_eq!(names("n a b").unwrap(), ["open a b"]);
         assert_eq!(names("bye").unwrap(), ["tab-close ", "open https://x.example"]);
         assert!(names("l").is_err());

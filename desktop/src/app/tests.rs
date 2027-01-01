@@ -77,6 +77,9 @@ impl Backend for Fake {
     fn set_input(&self, _: WindowId, text: &str, _: Option<usize>, _: usize) {
         self.note(format!("input {text}"));
     }
+    fn insert(&self, _: WindowId, text: &str) {
+        self.note(format!("insert {text}"));
+    }
     fn hide_input(&self, _: WindowId) {}
     fn scripts(&self, _: Profile, scripts: &[Script]) {
         assert!(scripts.iter().all(|s| !s.code.contains("@SCHEME@") && !s.code.contains("@BRIDGE@")) && scripts[1].world == World::Own);
@@ -532,8 +535,10 @@ fn questions_of_pages() {
     let b = Bench::new("questions");
     b.question(1, Kind::Confirm, "Sure?", "https://a.example/");
     assert_eq!(b.lines(), ["https://a.example", "Sure?", "[y]| yes|[n]| no"]);
-    b.keys("q");
+    // Somebody who types something else is not answering.
+    b.keys("qy");
     assert!(b.calls().is_empty());
+    b.wait();
     b.keys("y");
     assert_eq!((b.calls(), b.lines().len()), (vec!["answer 1 Some(\"\")".to_string()], 0));
     b.question(2, Kind::Prompt, "Name?", "https://a.example/\nx y");
@@ -554,14 +559,19 @@ fn questions_of_pages() {
     b.keys("<Return>");
     assert_eq!(b.calls().last(), Some(&"answer 4 Some(\"user\\npass\")".into()));
     b.question(5, Kind::Certificate { overridable: true }, "https://a.example/", "expired");
-    b.keys("<Return>");
-    b.keys("y");
+    for key in ["<Return>", "y"] {
+        b.keys(key);
+        b.wait();
+    }
     assert!(b.calls().is_empty());
     b.keys("n");
     assert_eq!(b.calls(), ["answer 5 None"]);
     // The answer is remembered as a switch of the site.
     b.question(6, Kind::Permission("camera"), "https://a.example", "");
     b.keys("a");
+    assert!(b.calls().is_empty());
+    b.wait();
+    b.keys("A");
     b.event(Event::Question { id: 7, view: V, kind: Kind::Permission("camera"), text: "https://a.example".into(), details: String::new() });
     assert_eq!(b.calls(), ["answer 6 Some(\"\")", "answer 7 Some(\"\")"]);
     b.command("site --keep camera block");
@@ -588,7 +598,7 @@ fn typing_answers_nothing() {
     assert_eq!(b.keys("ya<Return>"), [false, false, false]);
     assert_eq!(b.lines(), ["https://a.example", "May this site use the camera?", "<Escape> to answer"]);
     b.keys("<Escape>");
-    assert_eq!(b.lines()[2], "[y]| yes|[n]| no|[a]| always|[N]| never");
+    assert_eq!(b.lines()[2], "[y]| yes|[n]| no|[A]| always|[N]| never");
     // Only after some time without any.
     for _ in 0..4 {
         b.keys("y");
@@ -616,12 +626,93 @@ fn typing_answers_nothing() {
     b.keys("<Escape>");
     assert!(b.app(|a| a.windows[&W].input.is_some()));
     b.keys("<Escape>");
+    // A page that asks as soon as it sees labels.
+    b.calls();
+    b.command("hint links");
+    b.reply("br.hints", |_| text(r#"[["https://a.example/1", false], ["https://a.example/2", false]]"#));
+    camera(5);
+    b.wait();
+    assert_eq!(b.lines()[2], "<Escape> to answer");
+    b.keys("<Escape>");
+    assert!(b.calls().is_empty() && b.get("{mode}") == "question");
+    b.wait();
+    b.keys("<Escape>");
+    // A page that changes its address while somebody is typing.
+    b.keys("i");
+    b.view(V, ViewEvent::Url("https://a.example/y".into()));
+    assert_eq!(b.get("{mode}"), "insert");
+    camera(6);
+    b.wait();
+    b.keys("y");
+    // Another one that loads, and a tab that closes itself.
+    b.view(V, ViewEvent::Started);
+    b.view(V, ViewEvent::Url("https://a.example/z".into()));
+    b.calls();
+    for again in [false, true] {
+        if again {
+            b.command("open --tab https://a.example/other");
+            b.keys("i");
+            b.view(b.app(|a| a.windows[&W].current), ViewEvent::Close);
+            b.calls();
+            camera(7);
+        }
+        b.wait();
+        assert_eq!((b.get("{mode}"), &b.lines()[2][..]), (String::new(), "<Escape> to answer"));
+        b.keys("yA");
+        assert!(b.calls().iter().all(|c| !c.starts_with("answer")));
+        b.keys("<Escape>");
+        b.wait();
+        b.keys("aA");
+        b.wait();
+        assert!(b.calls().is_empty());
+        b.keys("y");
+        assert_eq!(b.calls().len(), 1);
+    }
+    b.calls();
     // For its own questions, the page is waiting.
     b.keys("i");
     b.event(Event::Question { id: 4, view: V, kind: Kind::Alert, text: "Hello".into(), details: "https://a.example/".into() });
     b.wait();
     b.keys("o");
     assert_eq!(b.calls().last(), Some(&"answer 4 Some(\"\")".into()));
+}
+
+/// Pages can choose what is copied.
+#[test]
+fn what_is_pasted_is_no_command() {
+    let b = Bench::new("paste");
+    let paste = |typed: &str, copied: &str, after: &str| {
+        b.keys(":");
+        b.type_in(&format!("{typed}{after}"));
+        b.calls();
+        b.event(Event::Paste { window: W, at: typed.len(), text: copied.into() });
+        let text = b.calls().iter().find_map(|c| Some(format!("{typed}{}{after}", c.strip_prefix("insert ")?)));
+        let refused = b.lines().iter().any(|l| l.starts_with("Only values can be pasted"));
+        assert_eq!(text.is_none(), refused);
+        b.keys("<Escape>");
+        text
+    };
+    for (typed, copied, after, all) in [
+        ("open ", "https://b.example/\n", "", Some("open https://b.example/")),
+        ("open ", "https://b.example/ ;; spawn --shell 'x'\n", "", Some("open https://b.example/ ; spawn --shell 'x'")),
+        ("open foo", " bar", "", Some("open foo bar")),
+        ("open ", "javascript:alert(1)", "", Some("open alert(1)")),
+        ("spawn mpv ", "it's --x", " y", Some("spawn mpv \"it's --x\" y")),
+        ("", "open https://b.example/", "", None),
+        ("bind ,x ", "quit", "", None),
+        ("js ", "alert(1)", "", None),
+        ("open --", "private", "", None),
+    ] {
+        assert_eq!(paste(typed, copied, after).as_deref(), all, "{typed}");
+    }
+    b.command("set prompt.paste-commands true");
+    assert_eq!(paste("", "back ;;\nstop", "").as_deref(), Some("back ;; stop"));
+    // In an answer, it is as it was copied.
+    b.question(1, Kind::Prompt, "Name?", "https://a.example/\n");
+    b.calls();
+    b.event(Event::Paste { window: W, at: 0, text: "a ;; {url}\n".into() });
+    assert_eq!(b.calls(), ["insert a ;; {url}"]);
+    b.keys("<Escape>");
 }
 
 /// Questions of the browser do not name a site, and no page can ask like this.
@@ -645,6 +736,9 @@ fn nobody_asks_in_the_name_of_the_browser() {
     // What fills the screen can look like the browser.
     b.view(V, ViewEvent::Fullscreen(true));
     assert_eq!(b.lines(), ["https://a.example fills the screen. <Escape> ends this."]);
+    b.keys("<Ctrl-v>");
+    assert_eq!(b.lines(), ["https://a.example fills the screen. <Shift-Escape>, then <Escape> ends this."]);
+    b.keys("<Shift-Escape>");
     b.command("message something else");
     assert_eq!(b.lines().len(), 2);
     b.pass(Duration::from_secs(6));
@@ -1090,6 +1184,27 @@ fn own_pages() {
     b.calls();
     b.keys("ss");
     assert_eq!(b.calls().last(), Some(&"load 3 browser:site?https%3A%2F%2Fa.example%2Fx".into()));
+}
+
+/// A password that was typed for one server is not sent to another one.
+#[test]
+fn password_belongs_to_an_account() {
+    let b = Bench::at("account", "set sync.url https://dav.example/\nset sync.user me", &["https://a.example/x"]);
+    let password = || {
+        let found = Rc::new(RefCell::new(None));
+        let to = found.clone();
+        b.app(|a| a.with_account(W, false, move |_, account| *to.borrow_mut() = Some(account.password)));
+        found.take()
+    };
+    assert_eq!(password(), None);
+    b.app(|a| a.with_account(W, true, |_, _| {}));
+    b.command("message -");
+    b.wait();
+    b.type_in("secret");
+    b.keys("<Return>");
+    assert_eq!(password().as_deref(), Some("secret"));
+    b.command("set sync.url https://other.example/");
+    assert_eq!(password(), None);
 }
 
 #[test]

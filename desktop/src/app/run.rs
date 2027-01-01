@@ -58,7 +58,7 @@ impl App {
         }
         for call in language::parse(line, &self.config.aliases)? {
             let window = if self.windows.contains_key(&window) { window } else { self.active };
-            let ready = call.expand(&|name| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone()).or_else(|| self.value(window, name, count)), count);
+            let ready = call.expand(&|name| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone()).or_else(|| self.value(window, name, count)), count, &self.config.aliases);
             self.execute(window, &ready, values).map_err(|e| if e.starts_with(ready.name) { e } else { format!("{}: {e}", ready.name) })?;
             if self.quitting {
                 break;
@@ -669,6 +669,10 @@ impl App {
         if window.mode != Mode::Normal {
             return self.set_mode(w, Mode::Normal);
         }
+        if std::mem::take(&mut window.interrupted) && self.visible_ask(w).is_some() {
+            return;
+        }
+        let Some(window) = self.windows.get_mut(&w) else { return };
         window.notice = None;
         if std::mem::take(&mut window.fullscreen) {
             self.backend.fullscreen(w, false);

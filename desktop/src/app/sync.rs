@@ -29,8 +29,8 @@ pub struct State {
     pub error: Option<String>,
     pub is_running: bool,
     is_waiting: bool,
-    /// Typed by the user, until the browser ends.
-    password: Option<String>,
+    /// Typed by the user for an account, until the browser ends.
+    password: Option<(String, String)>,
 }
 
 impl State {
@@ -67,7 +67,7 @@ impl App {
     }
 
     /// The account with its password, which may have to be asked for.
-    fn with_account(&mut self, window: WindowId, may_ask: bool, then: impl FnOnce(&mut App, Account) + 'static) {
+    pub fn with_account(&mut self, window: WindowId, may_ask: bool, then: impl FnOnce(&mut App, Account) + 'static) {
         let kind = match self.set("sync.kind") {
             "caldav" => Kind::CalDav,
             "carddav" => Kind::CardDav,
@@ -82,7 +82,8 @@ impl App {
         if kind == Kind::Folder || account.user.is_empty() {
             return then(self, account);
         }
-        if let Some(password) = self.sync.password.clone() {
+        let name = self.account_name();
+        if let Some((_, password)) = self.sync.password.clone().filter(|(n, _)| *n == name) {
             return then(self, Account { password, ..account });
         }
         let command = self.set("sync.password").to_string();
@@ -103,7 +104,7 @@ impl App {
         let text = format!("password of {} for {}", account.user, account.url);
         self.ask(Err(window), "", &text, super::line::Form::Line { secret: true, files: false }, "", move |app, answer| {
             if let Some(password) = answer.filter(|a| !a.is_empty()) {
-                app.sync.password = Some(password.clone());
+                app.sync.password = Some((name, password.clone()));
                 then(app, Account { password, ..account });
             }
         });

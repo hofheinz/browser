@@ -89,6 +89,11 @@ impl Definition {
         text
     }
 
+    /// The option that is written like this.
+    pub fn option(&self, name: &str) -> Option<&'static Opt> {
+        self.options.iter().find(|o| name.strip_prefix("--") == Some(o.name) || (o.short != ' ' && name.strip_prefix('-').is_some_and(|n| n.chars().eq([o.short]))))
+    }
+
     pub fn summary(&self) -> &'static str {
         self.help.split_once(". ").map_or(self.help, |(first, _)| first).trim_end_matches('.')
     }

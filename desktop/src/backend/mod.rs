@@ -218,6 +218,8 @@ pub trait Backend {
     fn show_input(&self, window: WindowId, input: &Input);
     /// Cursor at the end if `cursor` is `None`. Selects as many characters before it.
     fn set_input(&self, window: WindowId, text: &str, cursor: Option<usize>, selected: usize);
+    /// Puts a text in place of what is selected, or at the cursor. Reported like typing.
+    fn insert(&self, window: WindowId, text: &str);
     fn hide_input(&self, window: WindowId);
 
     /// Replaces the scripts that run in all documents of a profile, also in frames of other sites.
@@ -291,6 +293,9 @@ pub enum Event {
     /// A mouse button (1 to 3), or the wheel (4 up, 5 down), on a bar.
     Bar { window: WindowId, area: Area, line: i32, x: i32, button: u8 },
     Input(WindowId, String),
+    /// Something copied is to be put into the line at a byte of its text. Nothing has happened yet,
+    /// except that what was selected is gone.
+    Paste { window: WindowId, at: usize, text: String },
     View(ViewId, ViewEvent),
     /// The result of a script as JSON, or nothing if there was no such frame.
     Reply { id: u64, frame: usize, value: Option<String> },

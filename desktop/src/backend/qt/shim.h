@@ -26,6 +26,7 @@ enum EventKind : int32_t {
     EventWindowActive,  // id: window
     EventBarClick,      // id: window, a: area | line << 8 | button << 16 | modifiers << 24, b: x
     EventInput,         // id: window, s: text
+    EventPaste,         // id: window, a: bytes before the cursor, s: text
     EventStarted = 20,  // id: view (also for all up to EventFound)
     EventProgress,      // a: percent
     EventFinished,      // a: success
@@ -124,6 +125,7 @@ int32_t br_window_width(uint32_t window);
 void br_draw(uint32_t window, uint8_t area, int32_t lines, int32_t height, uint32_t background, const Item *, size_t);
 void br_input_show(uint32_t window, uint8_t area, int32_t line, int32_t x, int32_t width, bool secret, uint32_t foreground, uint32_t background);
 void br_input_set(uint32_t window, Text text, int32_t cursor, int32_t selected);
+void br_input_insert(uint32_t window, Text text);
 void br_input_hide(uint32_t window);
 
 // Views. Profile 0 is the normal one; all others are never written to the disk.
