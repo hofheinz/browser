@@ -457,7 +457,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             if (tab.opener != null) browser.close(tab)
         }
 
-        override fun onConsoleMessage(message: ConsoleMessage) = true
+        override fun onConsoleMessage(message: ConsoleMessage): Boolean { android.util.Log.i("BENCH", "console: ${message.messageLevel()} ${message.message().take(300)} ${message.sourceId().take(80)}:${message.lineNumber()}"); return true }
 
         override fun onPermissionRequest(request: PermissionRequest) {
             val ui = browser.ui
