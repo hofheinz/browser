@@ -1,5 +1,7 @@
 # Building and signing
 
+All but the last section is about the app for Android.
+
 ## Building
 
 Needs JDK 21, the Android SDK (`ANDROID_HOME`) with the NDK version given in `app/build.gradle.kts`,
@@ -85,3 +87,19 @@ as plugins for building, has no access to it. The alternative is to build and si
 ```
 KEYSTORE=$(base64 < browser.keystore) KEYSTORE_PASSWORD=... .github/scripts/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk signed
 ```
+
+## The browser for Linux
+
+Its versions are independent: tags like `desktop-v0.1.0`. To make a release,
+
+1. write the version into `desktop/Cargo.toml` (then `cargo check` updates `Cargo.lock`) and
+   `desktop/packaging/APKBUILD`,
+2. push to `main` with the line `Release-Desktop: 0.1.0` in the message of the last commit, below its title.
+
+The workflow *Desktop* builds the package on Alpine edge, installs and tests it there, and only then makes the
+release. Every other push to `main` and `claude/**` that changes `desktop/` or `core/` also builds a package,
+under *Actions > Desktop > (the run) > Artifacts*.
+
+These packages are signed with a key that exists only during the build, so they cannot prove where they are
+from. The release contains their checksum. Building the package on the own computer, which takes some minutes,
+avoids having to trust GitHub: see [desktop/README.md](../desktop/README.md#installing).

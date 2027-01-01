@@ -393,3 +393,32 @@ Everything else, such as `device`, is always shared with all.
 
 The choices are not shared. The reference implementation stores them in `local/sharing`, and what it
 keeps for others in `local/others/<collection>`.
+
+## 6. Bookmarks as text
+
+The desktop browser also keeps the bookmarks in a text file, for people and for simple programs:
+
+```
+# A comment
+https://example.org/ A title
+
+[News]
+[News/Science]
+https://science.example/ Another one
+```
+
+UTF-8, one entry per line. Spaces at the beginning and end of lines do not count, nor do empty lines.
+
+- A line that begins with `#` is a comment.
+- `[…]` begins a folder, given by the names from the top down, separated by `/`. In a name, `\/` stands for
+  `/` and `\\` for `\`. Folders in between exist even if they have no line of their own. If a folder
+  appears twice, its entries are joined.
+- Everything else is an address, and after the first white space the title, which can be missing. White
+  space in the address is written as `%20`.
+- Entries before the first folder are at the top level. The order of the lines is the order of the entries.
+  Folders follow after the entries of the folder they are in.
+
+Whoever reads the file reports lines with mistakes and then changes nothing at all. The file contains no
+keys of records. A client that has both therefore compares the file with what it has written last, and
+assigns every line to the record that fits best: same address, title and folder, then same address, then same
+title in the same folder. So moving or renaming an entry changes its record, and does not make a new one.

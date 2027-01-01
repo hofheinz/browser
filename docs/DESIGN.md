@@ -1,5 +1,7 @@
 # Design
 
+This is about the app for Android and the shared core. For Linux, see [DESKTOP.md](DESKTOP.md).
+
 Status: agreed and mostly built; section 9 lists what is missing. Priorities, in order: secure,
 configurable, minimal.
 

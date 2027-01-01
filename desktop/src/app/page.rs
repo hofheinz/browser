@@ -361,7 +361,9 @@ impl App {
             // What was stored without encryption may be used with it, but not the other way round.
             || guard::encrypted(&entry) == format!("{origin}/") && entry.starts_with("http://")
             || is_site && !of.is_empty() && guard::site(&of) == guard::site(&origin) && !origin.starts_with("http://");
-        let fields: Map<String, Value> = record.iter().filter(|(k, _)| k.starts_with("field.")).map(|(k, v)| (k.clone(), text(v).into())).collect();
+        // Without a name, what is in front of the type can be missing as well.
+        let key = |k: &str| if k.starts_with(':') { Some(format!("field.{k}")) } else { k.starts_with("field.").then(|| k.to_string()) };
+        let fields: Map<String, Value> = record.iter().filter_map(|(k, v)| Some((key(k)?, text(v).into()))).collect();
         let entry_id = record.get("eid").map(text);
         let fill = move |app: &mut App| {
             if !app.is_same_frame(view, frame, &url) {

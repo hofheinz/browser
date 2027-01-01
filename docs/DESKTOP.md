@@ -1,6 +1,7 @@
 # Desktop browser: design
 
-Status: being built in [`desktop/`](../desktop). Priorities, in order: secure (which includes
+How to install and use it is in [desktop/README.md](../desktop/README.md). This is about how it works, and
+why. Priorities, in order: secure (which includes
 privacy), configurable, minimal. The Android app is described in [DESIGN.md](DESIGN.md).
 
 ## 1. Engine
@@ -34,12 +35,18 @@ desktop/                 a Cargo workspace of its own, with its own version, tag
   src/backend/mod.rs     what the browser needs from an engine, as Rust traits
   src/backend/qt/        QtWebEngine: about 1000 lines of C++ that only translate, and their Rust side
   src/…                  everything else, in Rust, without any reference to Qt
-  src/pages/             scripts that run in pages (hints, forms, scrolling)
+  src/app/page.js        our script in pages: hints, forms, scrolling
+  bookmarks/             the program browser-bookmarks
+  packaging/             the package for Alpine
+  tests/engine.rs        tests of the whole program with the real engine
 core/browser-core/       rules, filters, bookmarks, synchronisation: shared with Android
 ```
 
 Another engine needs another directory next to `qt`. The logic is tested with a pretended engine that
 only records what it is told, which also proves that nothing depends on Qt.
+
+What the engine reports is queued, and handled when the engine is not in the middle of something: some of
+its functions must not be called while it waits for an answer.
 
 The program runs on one thread, apart from work that takes long (filter lists, synchronisation,
 external commands). One process serves all windows. Starting the program again hands the command line
@@ -53,7 +60,7 @@ a shell with `browser ':command'`.
 
 ```
 # A comment: a line that starts with #.
-set font "monospace 11"
+set font monospace 11
 set start-page https://example.org/
 set search.w https://en.wikipedia.org/w/index.php?search={}
 bind gw open --tab https://en.wikipedia.org/
@@ -76,30 +83,42 @@ source ~/.config/browser/more
   the file again; settings that are no longer in it get their default back.
 - `set` and `bind` typed after `:` last until the browser ends. With `--save`, the line is also written
   to the file, in place of an older one for the same thing. Comments and order stay as they are.
+- The browser notices at once when the file changes, and reads it again. What was changed with `set` without
+  `--save` is lost then. It may be a link to a file elsewhere.
 - `browser:settings`, `browser:commands` and `browser:keys` list everything there is, with its current
   value.
 
-**What sites may do is not in this file**, but in the store of the shared core: rules, switches,
-filter lists and bookmarks, in the same format as on the phone, so that they can be synchronised. They
-are changed by commands (`site javascript off`, `rule …`) or as text in an editor (`edit rules`).
+**Three more files** are in the same directory, because they can be synchronised, unlike settings and keys:
+
+| | |
+|---|---|
+| `bookmarks` | One per line: an address, then a title. `[News/Science]` begins a folder. [FORMAT.md](FORMAT.md#6-bookmarks-as-text) |
+| `rules` | What sites may do: `a.example * 3p-script block`, `no-scripting: a.example true` |
+| `filters` | Own filters, as in uBlock Origin |
+
+They can be changed with any editor or program, for example `browser-bookmarks`, while the browser is running
+or not. They are only another view of the store of the shared core, which has the same format as on the
+phone. So when one of them was edited, every line is compared with the store, and only what is really
+different becomes a change that other devices get. If the store changes, by a command or by another device,
+the files are written again. Comments stay.
 
 ## 4. Commands
 
 A command has a name, options and arguments; `:help <command>` explains it, and the prompt completes
-names, options and values. Groups:
+names, options and values. `browser:commands` explains all of them. Groups:
 
 | | |
 |---|---|
-| Pages | `open` (in this tab, `--tab`, `--background`, `--window`, `--private`), `back`, `forward`, `reload`, `stop`, `home`, `up`, `increment`, `save`, `print`, `download`, `view-source`, `inspect`, `zoom`, `find`, `find-next`, `find-previous`, `scroll` |
+| Pages | `open` (in this tab, `--tab`, `--background`, `--window`, `--private`), `back`, `forward`, `reload`, `stop`, `home`, `up`, `increment`, `decrement`, `save`, `print`, `download`, `view-source`, `inspect`, `zoom`, `find`, `find-next`, `find-previous`, `scroll` |
 | Tabs, windows | `tab-close`, `tab-next`, `tab-previous`, `tab-select`, `tab-move`, `tab-clone`, `tab-only`, `tab-reopen`, `tab-detach`, `tab-mute`, `window-close`, `fullscreen`, `quit` |
-| Without a mouse | `hint`, `insert`, `mode`, `prompt`, `click`, `press`, `edit-text`, `focus-input` |
-| Text | `yank`, `copy`, `paste` … |
+| Without a mouse | `hint`, `insert`, `mode`, `prompt`, `press`, `keys`, `edit-text`, `focus-input`, `escape` |
+| Text | `yank`, `text` (copy, cut, paste, undo, …) |
 | Forms | `fill`, `store` |
-| Sites | `site`, `rule`, `edit`, `lists-update`, `clear-data`, `permissions` |
-| Bookmarks | `bookmark-add`, `bookmark-remove`, `bookmarks` |
-| Configuration | `set`, `toggle`, `cycle`, `reset`, `bind`, `unbind`, `alias`, `bar`, `source`, `config-edit`, `config-reload` |
-| Programs | `spawn`, `js`, `repeat`, `later`, `message` |
-| Synchronisation | `sync`, `sync-connect` |
+| Sites | `site`, `rule`, `trust`, `keep-changes`, `forget-changes`, `edit`, `list`, `lists-update`, `clear-data`, `import`, `export` |
+| Bookmarks | `bookmark-add`, `bookmark-remove` |
+| Synchronisation | `sync`, `sync-connect`, `sync-disconnect`, `sync-share` |
+| Configuration | `set`, `toggle`, `cycle`, `reset`, `bind`, `unbind`, `alias`, `bar`, `source`, `config-reload` |
+| Programs | `spawn`, `js`, `repeat`, `again`, `later`, `message`, `get`, `help`, `download-open`, `download-cancel` |
 
 Keys are bound per **mode**: `normal`, `insert` (keys go to the page), `pass` (all of them, except for
 the one that ends it), `prompt` (typing in the line of the browser) and `hint`. Sequences (`gg`) and
@@ -112,7 +131,7 @@ or at the bottom. There are no menus, no dialogs, and no icons. Each `bar` line 
 adds one, and consists of elements:
 
 ```
-bar     = "bar" ( "top" | "bottom" ) { element }
+bar     = "bar" [ "--tabs=" number ] ( "top" | "bottom" ) { element }
 element = name [ "*" [ weight ] ] [ "(" setting { "," setting } ")" ]
 ```
 
@@ -120,10 +139,12 @@ element = name [ "*" [ weight ] ] [ "(" setting { "," setting } ")" ]
 |---|---|
 | `tabs` | The tab bar |
 | `url` | Address. A click makes it editable |
-| `title`, `mode`, `keys`, `scroll`, `zoom`, `progress`, `blocked`, `javascript`, `cookies`, `hover`, `found`, `downloads`, `count`, `private`, `audio`, … | The value of the same name; takes no space if it is empty |
+| `title`, `mode`, `keys`, `scroll`, `zoom`, `progress`, `blocked`, `javascript`, `cookies`, `hover`, `found`, `downloads`, `message`, `sync`, `index`, `total`, `private`, `audio`, … | The value of the same name; takes no space if it is empty |
 | `text(text="…")` | Any text, with `{…}` for the values above |
 | `button(text="…",click="command")` | The same; only a clearer name |
 | `space` | Nothing. `space*` pushes what follows to the other side |
+
+With `--tabs=2`, a bar is only there if the window has at least two tabs.
 
 `*` makes an element share the remaining width, in proportion to its weight. Every element accepts
 `text`, `click`, `middle`, `right`, `wheel-up`, `wheel-down` (commands), `width`, `min`, `max` (in
@@ -143,8 +164,9 @@ configurable: follow, open in a tab or in the background, copy the address, down
 into the prompt, or give to a program (`hint links spawn mpv {link}`).
 
 Labels are drawn by a script that runs apart from the scripts of the page, in an element whose contents
-the page cannot read. All frames are covered, also those of other sites. Following is a real click
-whenever possible, so that pages behave as they do with a mouse.
+the page cannot read. All frames are covered, also those of other sites. Following is a real click of the
+mouse at the right place whenever possible, so that pages behave as usual. Only if something else covers that
+place, the element is activated by the script.
 
 ## 7. Security and privacy
 
@@ -159,7 +181,7 @@ What each switch of the shared rules does, and how:
 | Cookies allowed, storage not | Script, as on Android | Script |
 | Session only (default) | Deleted when the last tab of the site closes, when the browser ends, and, after a crash, at the next start | Engine |
 | Private tabs | A profile that exists only in memory | Engine |
-| Hiding elements, scriptlets | Our script, as on Android | Script |
+| Hiding elements, scriptlets | Our script, as on Android, but in two parts: most of it runs apart from the scripts of the page | Script |
 
 Compared to the Android app, the gaps listed there for redirects, types of requests, WebSockets, forms
 and single hosts do not exist, as QtWebEngine reports all of this. Further decisions:
@@ -168,7 +190,8 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
   itself. This costs memory, and is what stops a successful attack at the border of a site. The browser
   refuses to run as root, where the engine would only work without its sandbox.
 - **Encrypted by default.** Addresses without a scheme and links to `http:` are tried with `https:`. If
-  that fails, a question offers to go on without.
+  that fails, a question offers to go on without. Forms that would be sent without encryption are not changed
+  on their way, but asked about.
 - **Permissions** (camera, microphone, location, notifications, screen, clipboard, files) are refused or
   asked for. Answers last for the visit, or are kept as switches of the site.
 - Errors in certificates are explained. Going on is possible once, never for good, and not at all where
@@ -182,7 +205,8 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
 - The pages of the browser (`browser:…`) contain no scripts, and web pages can neither open nor read them.
 - Scripts of pages cannot reach any function of the browser. Questions of our own scripts go to an
   address whose random name changes with every start. What they say about the page is checked against what
-  the engine reports.
+  the engine reports. The two parts of our script find each other by a name that is different in every document,
+  so that pages cannot recognise a visitor by it.
 
 Known gaps: no containers yet (`container`), as a tab cannot change its profile; no lookup of CNAMEs;
 no filters for the contents of answers; extensions of Chrome are not supported.
@@ -192,8 +216,8 @@ no filters for the contents of answers; extensions of Chrome are not supported.
 The browser stores no passwords. It runs two commands:
 
 ```
-set form.query  passmenu --url {url}
-set form.store  passstore
+set form.query passmenu --url {url}
+set form.store passstore
 ```
 
 ### 8.1 `fill`
@@ -216,10 +240,12 @@ take its time, for example to show a menu. Then it prints **one JSON object** (U
 | `info` | For humans; ignored |
 | `field.<name>:<type>` | Content of the input element with this `name` and `type` |
 
-- Without the attribute `type`, `:<type>` is missing. Without `name`, only `field.:<type>` remains.
+- Without the attribute `type`, `:<type>` is missing. Without `name`, only `field.:<type>` remains; `:<type>` is
+  accepted as well.
 - Nothing is filled if the page was left in the meantime.
 - If `url` is not the origin of the form, the browser asks first. This is the protection against
-  imitated sites, so it only makes an exception for `http:` that became `https:`.
+  imitated sites, so it only makes an exception for `http:` that became `https:`. With
+  `set form.check site`, other hosts of the same site are fine, too.
 - Forms inside a frame of another site are found too. The command then gets the address of the frame.
 - Fields are filled as if the user had typed, so that scripts of the page notice.
 
@@ -239,7 +265,7 @@ The browser accepts the original format. These additions only matter in cases th
 3. **Several fields with the same name and type**, like a password and its repetition without names:
    the second one becomes `field.:password#2`, and so on.
 4. **Other elements**: `field.<name>:select` and `field.<name>:textarea`. Checkboxes and radio buttons are
-   stored with the value of the chosen one.
+   stored with their value if they are chosen.
 5. **Not stored**: hidden fields, which often contain tokens for a single use, and buttons, files and searches.
 6. **Changed passwords**: `store --update` keeps the `eid` of the entry that was filled before, so that the
    password manager can replace it. Without it, the entry is new.
@@ -248,8 +274,9 @@ The browser accepts the original format. These additions only matter in cases th
 
 ## 9. Distribution
 
-`desktop/packaging/APKBUILD` builds the package. The workflow `desktop.yml` compiles and tests in a
-container with Alpine edge, with its QtWebEngine, only if `desktop/` or `core/` have changed. Versions are
-tags of the form `desktop-v0.1.0`, independent of those of the Android app.
+`desktop/packaging/build.sh` builds the package for Alpine. The workflow `desktop.yml` does the same in a
+container with Alpine edge, installs the result, and tests it with Alpine's QtWebEngine and its sandbox: when
+`desktop/` or `core/` have changed, and every week, as Alpine changes as well. Versions are tags of the form
+`desktop-v0.1.0`, independent of those of the Android app. See [RELEASING.md](RELEASING.md).
 
 A change of QtWebEngine needs no new version of the browser, as Qt 6 keeps its binary interface.

@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: ["main", "claude/**"]
+    # The browser for Linux has its own workflow.
+    paths-ignore: ["desktop/**", "docs/**", ".github/workflows/desktop.yml", ".github/scripts/alpine.sh", ".github/scripts/release_desktop.sh"]
   pull_request:
   schedule:
     # WebView updates itself, so the assumptions are checked even if the code does not change.

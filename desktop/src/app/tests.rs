@@ -968,3 +968,16 @@ fn lists_wait_for_an_update_that_is_running() {
     b.command("lists-update");
     assert_eq!(b.app(|a| a.files.update_again), Some(true));
 }
+
+/// What the documentation shows has to work.
+#[test]
+fn examples() {
+    let b = Bench::new("examples");
+    let text = include_str!("../../README.md").split("```").skip(1).step_by(2).filter(|t| t.trim_start().starts_with("set ")).collect::<String>();
+    assert!(text.contains("bar bottom") && text.contains("sync.url") && text.contains("form.store"));
+    let path = b.directory.join("config/config");
+    fs::write(&path, text).unwrap();
+    let (config, mistakes) = crate::config::Config::load(&path);
+    assert!(mistakes.is_empty(), "{mistakes:?}");
+    assert_eq!(config.settings.get("handler.mailto"), "foot aerc {url}");
+}
