@@ -209,17 +209,15 @@ class Video {
     @Test fun servers() {
         app.startActivity(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         Thread.sleep(3000)
-        for (own in listOf(true, false)) {
-            if (!own) {
-                if (!minimal.browser.web.supports(androidx.webkit.WebViewFeature.CUSTOM_REQUEST_HEADERS)) return
-                onMain { androidx.webkit.ProfileStore.getInstance().getOrCreateProfile("Default").clearAllCustomHeaders() }
-            }
-            app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com/watch?v=aqz-KE-bpKQ")).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Thread.sleep(12_000)
-            eval(ask)
-            Thread.sleep(6_000)
-            report("servers", "header changed=$own ${eval("JSON.stringify(window.__r)")}")
-            onMain { app.browser.run { tabs.toList().forEach { close(it) } } }
-        }
+        val done = CountDownLatch(1)
+        onMain { app.updateLists(true) { done.countDown() } }
+        done.await(180, TimeUnit.SECONDS)
+        core.compile()
+        app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://m.youtube.com/watch?v=aqz-KE-bpKQ")).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(12_000)
+        eval(ask)
+        Thread.sleep(6_000)
+        report("servers", "with lists: ${eval("JSON.stringify(window.__r)")}")
+        onMain { for (e in app.browser.current!!.current!!.record.log.toList()) if (e.blocked) report("servers", "blocked ${e.kind} ${e.url.take(110)} ${e.reason?.text}") }
     }
 }

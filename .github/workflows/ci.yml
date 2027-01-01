@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         image: ["system-images;android-37.2;google_atd;x86_64"]
-        copy: [1, 2, 3]
+        copy: [1]
         include:
           - image: "system-images;android-33;google_apis;x86_64"
             copy: 4
@@ -26,5 +26,5 @@ jobs:
           java-version: 21
       - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
       - env:
-          TEST_ARGS: -e class minimal.browser.Video#real
+          TEST_ARGS: -e class minimal.browser.Video#servers
         run: .github/scripts/emulator.sh "${{ matrix.image }}" results
