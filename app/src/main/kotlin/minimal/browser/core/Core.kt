@@ -30,6 +30,7 @@ data class PagePlan(
     val dark: String,
     val zoom: Int,
     val desktopSite: Boolean,
+    val protectedMedia: Boolean,
 )
 
 enum class Lifetime { ALLOW, SESSION, BLOCK }
@@ -87,7 +88,7 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
             javascript = o.getBoolean("javascript"), cookies = lifetime("cookies"), storage = lifetime("storage"),
             thirdPartyCookies = o.getBoolean("third_party_cookies"), container = o.getString("container"),
             allowHttp = o.getBoolean("allow_http"), autoplay = o.getBoolean("autoplay"), popups = o.getBoolean("popups"), dark = o.getString("dark"),
-            zoom = o.getInt("zoom"), desktopSite = o.getBoolean("desktop_site"),
+            zoom = o.getInt("zoom"), desktopSite = o.getBoolean("desktop_site"), protectedMedia = o.getBoolean("protected_media"),
         )
     }
 

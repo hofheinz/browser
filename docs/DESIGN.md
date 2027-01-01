@@ -402,6 +402,10 @@ read it while a page of that site is open, so it could never be complete.
 - WebView announces the embedding app's package name to every website (`X-Requested-With`). It is
   replaced by an empty value. The user agent is that of Chrome with the reduced format, which names
   neither the device nor WebView.
+- WebView lets every page ask Google to attest the app and the device (the "Media Integrity API").
+  This is switched off, unless `protected-media` is `allow` for the site, and even then without the
+  identity of the app. Players that ask, such as YouTube's, wait for the answer, which comes from
+  the Play Store and can take long.
 - Safe Browsing is configurable. It sends hash prefixes to Google. WebView's usage statistics are
   off.
 - Private tabs do not appear in screenshots and the overview of apps.

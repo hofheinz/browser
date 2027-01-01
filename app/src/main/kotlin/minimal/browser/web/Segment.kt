@@ -26,6 +26,9 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.webkit.WebViewMediaIntegrityApiStatusConfig
+import androidx.webkit.WebViewMediaIntegrityApiStatusConfig.WEBVIEW_MEDIA_INTEGRITY_API_DISABLED
+import androidx.webkit.WebViewMediaIntegrityApiStatusConfig.WEBVIEW_MEDIA_INTEGRITY_API_ENABLED_WITHOUT_APP_IDENTITY
 import minimal.browser.R
 import minimal.browser.core.Answer
 import minimal.browser.core.PagePlan
@@ -107,6 +110,12 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         UserAgent.apply(settings, browser.context, config.desktop)
         if (supports(WebViewFeature.ALGORITHMIC_DARKENING)) {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, config.shade == Shade.FORCED)
+        }
+        if (supports(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
+            // By default, every page can have Google attest which app and device this is. Players
+            // that ask for it wait for the answer.
+            val status = if (config.protectedMedia) WEBVIEW_MEDIA_INTEGRITY_API_ENABLED_WITHOUT_APP_IDENTITY else WEBVIEW_MEDIA_INTEGRITY_API_DISABLED
+            WebSettingsCompat.setWebViewMediaIntegrityApiStatus(settings, WebViewMediaIntegrityApiStatusConfig.Builder(status).build())
         }
         data.cookies.setAcceptThirdPartyCookies(view, config.thirdPartyCookies)
 

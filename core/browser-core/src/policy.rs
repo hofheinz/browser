@@ -41,6 +41,8 @@ pub struct PagePlan {
     /// In percent.
     pub zoom: u32,
     pub desktop_site: bool,
+    /// Whether the page may check the device and use protected media without asking.
+    pub protected_media: bool,
     /// Policies to add to every document of the page.
     pub csp: Vec<String>,
 }
@@ -64,6 +66,7 @@ pub fn plan(store: &Store, page: &str) -> PagePlan {
         dark: switch("dark"),
         zoom: switch("zoom").parse().unwrap_or(100),
         desktop_site: switch("desktop-site") == "true",
+        protected_media: switch("protected-media") == "allow",
         csp: if trusted.is_some() { Vec::new() } else { page_csp(store, page) },
         trusted,
     }
@@ -466,7 +469,7 @@ mod tests {
     #[test]
     fn settings_of_a_page() {
         let p = plan(&store(""), PAGE);
-        assert!(p.javascript && !p.allow_http && !p.autoplay && !p.desktop_site && !p.third_party_cookies);
+        assert!(p.javascript && !p.allow_http && !p.autoplay && !p.desktop_site && !p.protected_media && !p.third_party_cookies);
         assert_eq!((p.dark.as_str(), p.zoom, p.cookies.as_str(), p.container.as_str()), ("auto", 100, "session", ""));
         assert!(p.popups && !plan(&store("no-popups: page.example true"), PAGE).popups);
         let p = plan(&store("zoom: page.example 150\nallow-http: * true\ncontainer: www.page.example bank"), PAGE);

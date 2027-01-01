@@ -9,6 +9,7 @@ import minimal.browser.web.Tab
 import minimal.browser.web.supports
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -447,6 +448,54 @@ class Enforcement {
         if (supports(WebViewFeature.CUSTOM_REQUEST_HEADERS)) {
             assertTrue(server.requests.all { it.headers["x-requested-with"].isNullOrEmpty() })
         }
+    }
+
+    /** Pages cannot have the device and the app attested, unless a site is trusted with protected media. */
+    @Test fun noAttestation() = with(bench("protected-media: drm.localhost allow")) {
+        page("/p" to """<script>
+            const w = window.android?.webview;
+            (w ? w.getExperimentalMediaIntegrityTokenProvider({ cloudProjectNumber: 1 }) : Promise.reject({ mediaIntegrityErrorName: 'none' }))
+                .then(() => 'given', e => e.mediaIntegrityErrorName || String(e)).then(r => document.title = 'result ' + r);
+            </script>""")
+        val tab = open(url("a", "/p"))
+        fun result(): String {
+            until("result") { tab.title.startsWith("result") }
+            return title(tab).removePrefix("result ").also { report("attestation", "${tab.url}: $it") }
+        }
+        val supported = supports(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)
+        assertEquals(if (supported) "api-disabled-by-application" else "none", result())
+        load(tab, url("drm", "/p"))
+        // What the answer is depends on the device.
+        if (supported) assertNotEquals("api-disabled-by-application", result())
+    }
+
+    /**
+     * Requests that a page may send to other sites without asking them first. Sites that serve
+     * videos from another address rely on it.
+     */
+    @Test fun simpleRequestsToOtherSites() = with(bench()) {
+        val allow = arrayOf("Access-Control-Allow-Origin" to "*")
+        respond(
+            "/data" to LocalServer.Response("data", "text/plain", *allow),
+            "/image" to LocalServer.Response("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>", "image/svg+xml", *allow),
+            "/worker.js" to LocalServer.Response("onmessage=e=>fetch(e.data).then(r=>postMessage(r.status),e=>postMessage('worker '+e))", "text/javascript"),
+        )
+        val b = url("b", "/data")
+        page("/p" to """<script>
+            const image = () => new Promise((done, failed) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => done(200); i.onerror = () => failed('image'); i.src = '${url("b", "/image")}' });
+            const xhr = () => new Promise((done, failed) => { const x = new XMLHttpRequest(); x.open('GET', '$b?xhr'); x.responseType = 'arraybuffer'; x.onload = () => done(x.status); x.onerror = () => failed('xhr'); x.send() });
+            const worker = () => new Promise(done => { const w = new Worker('/worker.js'); w.onmessage = e => done(e.data); w.postMessage('$b?worker') });
+            const get = (name, options) => fetch('$b?' + name, options).then(r => r.status, e => name + ' ' + e);
+            onload = async () => {
+                const all = [get('get'), get('post', { method: 'POST', body: new Uint8Array(9) }), get('range', { headers: { Range: 'bytes=0-3' } }), image(), xhr(), worker()];
+                document.title = 'results ' + (await Promise.all(all.map(p => p.catch(String)))).join();
+            };
+            </script>""")
+        val tab = open(url("a", "/p"))
+        until("results") { tab.title.startsWith("results") }
+        report("simple requests", "${title(tab)} ${server.requests.filter { it.host == "b" }.map { "$it '${it.headers["x-requested-with"]}' ${it.headers["access-control-request-headers"]}" }}")
+        assertEquals("results 200,200,200,200,200,200", title(tab))
+        assertEquals(emptyList<String>(), server.requests.filter { it.method == "OPTIONS" }.map { it.toString() })
     }
 
     /** What the page script tells can come from the page. */
