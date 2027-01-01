@@ -237,6 +237,8 @@ class Enforcement {
         browser = onMain { newBrowser().apply { start() } }
         Thread.sleep(1500)
         onMain { old.close(tab) }
+        // That one is still there, unlike after a real start, and deletes the data as well.
+        Thread.sleep(1500)
         val again = open(site)
         until("title") { again.title.endsWith("db") }
         if (supports(WebViewFeature.DELETE_BROWSING_DATA)) assertEquals(",,,new,db", title(again))
@@ -473,11 +475,12 @@ class Enforcement {
      * Requests that a page may send to other sites without asking them first. Sites that serve
      * videos from another address rely on it.
      */
-    @Test fun simpleRequestsToOtherSites() = with(bench()) {
+    @Test fun simpleRequestsToOtherSites() = with(bench(filters = "*\$ping,third-party")) {
         val allow = arrayOf("Access-Control-Allow-Origin" to "*")
         respond(
             "/data" to LocalServer.Response("data", "text/plain", *allow),
             "/image" to LocalServer.Response("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>", "image/svg+xml", *allow),
+            "/own" to LocalServer.Response("data", "text/plain", "Access-Control-Allow-Origin" to url("a", ""), "Access-Control-Allow-Credentials" to "true"),
             "/worker.js" to LocalServer.Response("onmessage=e=>fetch(e.data).then(r=>postMessage(r.status),e=>postMessage('worker '+e))", "text/javascript"),
         )
         val b = url("b", "/data")
@@ -487,14 +490,15 @@ class Enforcement {
             const worker = () => new Promise(done => { const w = new Worker('/worker.js'); w.onmessage = e => done(e.data); w.postMessage('$b?worker') });
             const get = (name, options) => fetch('$b?' + name, options).then(r => r.status, e => name + ' ' + e);
             onload = async () => {
-                const all = [get('get'), get('post', { method: 'POST', body: new Uint8Array(9) }), get('range', { headers: { Range: 'bytes=0-3' } }), image(), xhr(), worker()];
+                const all = [get('get'), get('post', { method: 'POST', body: new Uint8Array(9) }), get('range', { headers: { Range: 'bytes=0-3' } }),
+                    fetch('${url("b", "/own")}', { method: 'POST', body: new Uint8Array(9), credentials: 'include' }).then(r => r.status), image(), xhr(), worker()];
                 document.title = 'results ' + (await Promise.all(all.map(p => p.catch(String)))).join();
             };
             </script>""")
         val tab = open(url("a", "/p"))
         until("results") { tab.title.startsWith("results") }
         report("simple requests", "${title(tab)} ${server.requests.filter { it.host == "b" }.map { "$it '${it.headers["x-requested-with"]}' ${it.headers["access-control-request-headers"]}" }}")
-        assertEquals("results 200,200,200,200,200,200", title(tab))
+        assertEquals("results 200,200,200,200,200,200,200", title(tab))
         assertEquals(emptyList<String>(), server.requests.filter { it.method == "OPTIONS" }.map { it.toString() })
     }
 

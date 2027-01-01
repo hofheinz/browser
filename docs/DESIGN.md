@@ -107,8 +107,12 @@ system, and on Android 17 with WebView 149. Findings that shaped the design:
    checked, but cookies set by the redirecting address are stored according to the settings of the
    page it was requested for.
 2. **Resource types are not reported.** They are inferred from the `Accept` header and the URL. If
-   several types are possible and only some are blocked, the likely one decides. Rules for scripts, frames, images and fonts do not rely on this, because CSP
-   enforces them.
+   several types are possible, a rule for only some of them counts if it is for the likely one.
+   Rules for scripts, frames, images and fonts do not rely on this, because CSP enforces them. A
+   filter counts if it is for any of them, with one exception: `*$ping,third-party`, which is part of
+   the default lists. Beacons (`navigator.sendBeacon`) look exactly like other requests with content,
+   and blocking all of those would break video players, payments and much else. So beacons to other
+   sites are only blocked if a filter knows the address; pings of links are recognised.
 3. **WebSockets** are not visible to us. Only CSP can restrict them.
 4. **No CNAME uncloaking and no response-body (HTML) filtering.**
 5. **Forms (POST)** are not announced. If one leads to a site that needs another combination of
@@ -404,8 +408,7 @@ read it while a page of that site is open, so it could never be complete.
   neither the device nor WebView.
 - WebView lets every page ask Google to attest the app and the device (the "Media Integrity API").
   This is switched off, unless `protected-media` is `allow` for the site, and even then without the
-  identity of the app. Players that ask, such as YouTube's, wait for the answer, which comes from
-  the Play Store and can take long.
+  identity of the app.
 - Safe Browsing is configurable. It sends hash prefixes to Google. WebView's usage statistics are
   off.
 - Private tabs do not appear in screenshots and the overview of apps.

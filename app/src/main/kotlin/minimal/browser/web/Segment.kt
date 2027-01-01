@@ -112,8 +112,7 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, config.shade == Shade.FORCED)
         }
         if (supports(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
-            // By default, every page can have Google attest which app and device this is. Players
-            // that ask for it wait for the answer.
+            // By default, every page can have Google attest which app and device this is.
             val status = if (config.protectedMedia) WEBVIEW_MEDIA_INTEGRITY_API_ENABLED_WITHOUT_APP_IDENTITY else WEBVIEW_MEDIA_INTEGRITY_API_DISABLED
             WebSettingsCompat.setWebViewMediaIntegrityApiStatus(settings, WebViewMediaIntegrityApiStatusConfig.Builder(status).build())
         }

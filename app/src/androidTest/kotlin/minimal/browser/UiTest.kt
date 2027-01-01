@@ -636,7 +636,6 @@ class UiTest {
         tap("Rules and permissions of websites")
         tap("Not synchronised")
         wait("the choice") { true.takeIf { "\"group\":\"sites\",\"share\":\"off\"" in core.sharing().toString() } }
-        act("Turn off", android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         tap("Turn off")
         wait("question") { nodes().filter { it.says("Turn off") && it.className == "android.widget.Button" }.firstOrNull()?.performAction(ACTION_CLICK)?.takeIf { it } }
         see("Set up")
