@@ -179,7 +179,7 @@ What each switch of the shared rules does, and how:
 | Third-party cookies and storage | Filter of the engine. It covers cookies, `localStorage`, IndexedDB, caches and service workers | Engine |
 | Cookies and storage of a site off | The same filter | Engine |
 | Cookies allowed, storage not | Script, as on Android | Script |
-| Session only (default) | Deleted when the last tab of the site closes, when the browser ends, and, after a crash, at the next start | Engine |
+| Session only (default) | Deleted when the last tab closes in which the site was open, when the browser ends, and, after a crash, at the next start. QtWebEngine does not tell which cookies are there from earlier sessions, so its developer tools list them before the first page | Engine |
 | Private tabs | A profile that exists only in memory | Engine |
 | Hiding elements, scriptlets | Our script, as on Android, but in two parts: most of it runs apart from the scripts of the page | Script |
 
