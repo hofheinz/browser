@@ -149,7 +149,7 @@ pub const ALL: &[Definition] = &[
     command("download", &[], &[], maybe_text("address", Address), "Downloads an address, or the page itself."),
     command("view-source", &[], &[], Rest::None, "Shows the source of the page."),
     command("inspect", &[], &[], Rest::None, "Opens the developer tools of the engine in a new tab."),
-    command("zoom", &[flag("keep", 'k')], &[maybe("change", OneOf(&["in", "out", "reset", "50", "75", "100", "125", "150", "200"]))], Rest::None, "Changes the size of the page, in percent. With --keep, also in the future for this site. Uses the count if there is nothing else."),
+    command("zoom", &[flag("keep", 'k')], &[maybe("change", OneOf(&["in", "out", "reset", "50", "75", "100", "125", "150", "200"]))], Rest::None, "Changes the size of the page, in percent, or back to the usual one. With --keep, also in the future for this site. Uses the count if there is nothing else."),
     command("find", &[flag("backward", 'b')], &[], maybe_text("text", Nothing), "Searches for a text in the page. Without a text, removes the marks. Large letters only count if there are any in the text."),
     command("find-next", &[], &[], Rest::None, "Goes to the next place where the text was found."),
     command("find-previous", &[], &[], Rest::None, "Goes to the previous place where the text was found."),

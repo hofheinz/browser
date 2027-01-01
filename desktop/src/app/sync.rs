@@ -145,7 +145,7 @@ impl App {
                             }
                             app.name_device();
                             app.message(if c.created { "New storage for synchronised data was made there. Other devices need the same account and password." } else { "Connected to the other devices." });
-                            app.exchange(account);
+                            app.exchange(account, false);
                         }
                     })
                 });
@@ -187,12 +187,13 @@ impl App {
             if by_user {
                 app.sync.error = None;
             }
-            app.exchange(account);
+            app.exchange(account, by_user);
         });
         Ok(())
     }
 
-    fn exchange(&mut self, account: Account) {
+    /// Says so at the end, if the user is waiting for it.
+    fn exchange(&mut self, account: Account, by_user: bool) {
         self.sync.is_running = true;
         let (guard, key) = (self.guard.clone(), self.sync.key.clone());
         self.work(move || {
@@ -206,6 +207,8 @@ impl App {
                     app.sync.error = (!report.errors.is_empty()).then(|| report.errors.join("\n"));
                     if let Some(e) = app.sync.error.clone() {
                         app.error(format!("synchronisation: {e}"));
+                    } else if by_user {
+                        app.message("synchronised");
                     }
                     if let Err(e) = app.sync.save() {
                         app.error(e);

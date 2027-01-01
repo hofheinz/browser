@@ -547,9 +547,11 @@ impl App {
         let view = self.current(w).ok_or("there is no page")?;
         let now = self.tabs[&view].zoom;
         let site = self.guard.plan(&self.tabs[&view].url).zoom;
+        // That of all sites.
+        let usual = self.guard.plan("").zoom;
         let zoom = match call.argument(0) {
-            None => call.count.unwrap_or(100),
-            Some("reset") => 100,
+            None => call.count.unwrap_or(usual),
+            Some("reset") => usual,
             Some("in") => ZOOM.iter().copied().find(|z| *z > now).unwrap_or(300),
             Some("out") => ZOOM.iter().rev().copied().find(|z| *z < now).unwrap_or(30),
             Some(n) => n.trim_end_matches('%').parse().map_err(|_| format!("\"{n}\" is not in, out, reset or a number"))?,
@@ -562,7 +564,7 @@ impl App {
         if call.is("keep") && zoom != site {
             let host = guard::site(&self.url(w)?);
             if !host.is_empty() {
-                let value = if zoom == 100 { serde_json::Value::Null } else { zoom.to_string().into() };
+                let value = if zoom == usual { serde_json::Value::Null } else { zoom.to_string().into() };
                 self.guard.engine.apply(&[Change::new("switch", format!("zoom: {host}"), value)])?;
                 self.changed_by_user();
             }

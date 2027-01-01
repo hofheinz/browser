@@ -424,6 +424,10 @@ fn bars_are_drawn_and_clicked() {
     assert_eq!(b.calls(), ["input open https://a.example/x"]);
     b.command("bar --none");
     assert!(line(Area::Bottom).is_empty());
+    b.command("site --everywhere --keep zoom 120");
+    b.command("zoom reset");
+    assert_eq!(b.calls().last(), Some(&"zoom 2 120".into()));
+    b.command("site --everywhere --keep zoom default");
     b.command("bar top button(text=\"[x]\",click=\"zoom 150\") title");
     assert_eq!(line(Area::Top), ["[x]|A"]);
     click(Area::Top, 10, 1);
@@ -941,6 +945,7 @@ fn two_computers() {
     one.app(|a| a.sync.success = 0);
     one.command("sync");
     one.until(|a| a.sync.success > 0);
+    assert_eq!(one.get("{message}"), "synchronised");
     // Also in the file that can be edited.
     assert!(fs::read_to_string(one.directory.join("config/bookmarks")).unwrap().contains("https://1.example/ From 1"));
     assert!(one.shell.internal("browser:sync").unwrap().contains("Connected. Last time: just now"));
@@ -953,4 +958,13 @@ fn two_computers() {
     one.command("sync-disconnect");
     assert!(!one.directory.join("data/sync").exists());
     fs::remove_dir_all(shared).unwrap();
+}
+
+#[test]
+fn lists_wait_for_an_update_that_is_running() {
+    let b = Bench::new("lists");
+    b.app(|a| a.files.updating = true);
+    b.command("lists-update --force");
+    b.command("lists-update");
+    assert_eq!(b.app(|a| a.files.update_again), Some(true));
 }

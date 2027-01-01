@@ -221,6 +221,8 @@ impl App {
 
     pub fn update_lists(&mut self, force: bool) {
         if std::mem::replace(&mut self.files.updating, true) {
+            // It may be too late for the one that is running, for example for a new list.
+            self.files.update_again = Some(force || self.files.update_again == Some(true));
             return;
         }
         let guard = self.guard.clone();
@@ -239,6 +241,9 @@ impl App {
                     app.message(format!("updated {n} filter lists"));
                 }
                 app.save_soon();
+                if let Some(force) = app.files.update_again.take() {
+                    app.update_lists(force);
+                }
             })
         });
     }
@@ -652,7 +657,9 @@ pub struct Files {
     /// Whether they are about to be read.
     changed: bool,
     saving: bool,
-    updating: bool,
+    pub updating: bool,
+    /// Whether to update them once more afterwards, and even if they are not old.
+    pub update_again: Option<bool>,
 }
 
 impl Files {
@@ -665,7 +672,7 @@ impl Files {
             written: None,
             wrong: None,
         };
-        Self { all: HEADERS.iter().map(|(k, _)| file(*k)).collect(), config: None, changed: false, saving: false, updating: false }
+        Self { all: HEADERS.iter().map(|(k, _)| file(*k)).collect(), config: None, changed: false, saving: false, updating: false, update_again: None }
     }
 }
 

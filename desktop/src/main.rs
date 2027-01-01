@@ -115,8 +115,9 @@ fn paths(options: &Options) -> Result<Paths, String> {
     for d in [runtime.parent().map(PathBuf::from).unwrap_or_default(), runtime.clone(), data.clone()] {
         system::private_directory(&d).map_err(|e| fail(&d, e))?;
     }
-    if let Some(d) = config.parent() {
-        std::fs::create_dir_all(d).map_err(|e| fail(&d.into(), e))?;
+    // The bookmarks are there too. If it exists, its permissions are up to the user.
+    if let Some(d) = config.parent().filter(|d| !d.exists()) {
+        system::private_directory(d).map_err(|e| fail(&d.into(), e))?;
     }
     Ok(Paths { config, data, runtime })
 }

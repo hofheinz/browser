@@ -625,3 +625,142 @@ fn encryption_first() {
     b.answer("y");
     b.wait("{title} {url}", "Old http://third.example/old");
 }
+
+#[test]
+#[ignore = "needs the engine"]
+fn tabs_and_windows() {
+    let mut b = Browser::start("set download.ask false");
+    let state = "{index}/{total} {title}";
+    b.open("a", "/", "Home");
+    b.ok("text select-all");
+    b.ok("text copy");
+    b.until("the copy", || b.get("{clipboard}").contains("text again"));
+    b.ok("tab-clone --background");
+    b.wait(state, "1/2 Home");
+    b.ok(&format!("open --tab {}", b.server.url("b", "/second")));
+    b.wait("{title}", "Second");
+    let place = b.get("{index}/{total}");
+    b.ok("tab-move 1");
+    b.wait(state, "1/3 Second");
+    b.ok("tab-next");
+    b.wait(state, "2/3 Home");
+    b.ok("tab-previous");
+    b.ok("tab-select Home");
+    b.wait("{title}", "Home");
+    b.ok("tab-select last");
+    b.wait(state, "1/3 Second");
+    b.ok("tab-only");
+    b.wait(state, "1/1 Second");
+    assert!(place.ends_with("/3"));
+    b.ok("tab-reopen");
+    b.wait("{total} {title}", "2 Home");
+    b.ok("tab-detach");
+    b.wait(state, "1/1 Home");
+    // The page survives that.
+    b.ok("scroll bottom");
+    b.wait("{scroll}", "end");
+    b.ok("window-close");
+    b.wait(state, "1/1 Second");
+
+    // Addresses made from others.
+    b.ok(&format!("open {}", b.server.url("a", "/who?x=7")));
+    b.wait("{progress}{host}", "a.localhost");
+    b.ok("increment");
+    b.until("the next one", || b.get("{url}").ends_with("?x=8"));
+    b.ok("decrement 3");
+    b.until("an older one", || b.get("{url}").ends_with("?x=5"));
+    // First without what follows the path.
+    b.ok("up");
+    b.until("the same path", || b.get("{url}").ends_with("/who"));
+    b.ok("up");
+    b.wait("{title}", "Home");
+
+    b.ok("view-source");
+    b.until("the source", || b.get("{url}").starts_with("view-source:"));
+    b.js_is("document.body.innerText.includes('<title>Home</title>')", json!(true));
+    b.ok("tab-close");
+    b.wait("{title}", "Home");
+
+    // Pages only fill the screen after a key or a click.
+    b.ok("js --page document.onkeydown = () => document.body.requestFullscreen()");
+    b.js_is("1", json!(1));
+    b.ok("press x");
+    b.js_is("document.fullscreenElement?.localName ?? ''", json!("body"));
+    b.ok("escape");
+    b.js_is("document.fullscreenElement?.localName ?? ''", json!(""));
+    b.ok("fullscreen");
+    b.ok("fullscreen");
+
+    b.ok("hint all hover");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys a");
+    b.js_is("document.querySelector('a').matches(':hover')", json!(true));
+    b.ok("zoom 150 ;; toggle web.smooth-scrolling");
+    b.wait("{zoom}", "150%");
+    b.ok("repeat 2 zoom out");
+    b.until("a smaller page", || b.get("{zoom}") != "150%");
+
+    let file = b.directory.join("page.html").display().to_string();
+    b.ok(&format!("save --format=html {file}"));
+    b.until("the file", || fs::read_to_string(&file).is_ok_and(|t| t.contains("some text to find")));
+    let file = b.directory.join("page.pdf").display().to_string();
+    b.ok(&format!("print {file}"));
+    b.until("the PDF", || fs::read(&file).is_ok_and(|t| t.starts_with(b"%PDF")));
+    b.ok(&format!("download {}", b.server.url("a", "/file")));
+    b.until("the download", || fs::read_to_string(b.directory.join("down/a b.txt")).is_ok_and(|t| t == "content"));
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn files_to_edit() {
+    let mut b = Browser::start("set editor sh -c 'cat \"$0.new\" > \"$0\"' {file}\nset search.s http://a.localhost/?q={}\nalias later-me later 0.1");
+    let config = b.directory.join("config");
+    let file = |name: &str| fs::read_to_string(config.join(name)).unwrap_or_default();
+    b.open("a", "/", "Home");
+    b.ok("bookmark-add --folder=News/Daily");
+    b.until("the bookmark", || file("bookmarks").contains(&b.server.url("a", "/")) && file("bookmarks").contains("Daily"));
+    // A change by another program is noticed.
+    let more = format!("{}\nhttps://new.example/ Added by hand\n", file("bookmarks").trim_end());
+    fs::write(config.join("bookmarks"), more).unwrap();
+    b.ok("open browser:bookmarks");
+    std::thread::sleep(Duration::from_millis(500));
+    b.ok("reload");
+    b.js_is("document.body.innerText.includes('Added by hand')", json!(true));
+
+    let rule = "a.localhost * inline-script block";
+    b.write("config/rules.new", &format!("{rule}\n"));
+    b.ok("edit rules");
+    b.until("the rules", || file("rules").contains(rule));
+    b.open("a", "/script", "no script");
+
+    let old = file("config");
+    b.write("config/config.new", &format!("{old}\nbind Xx message from the file\nset tab.text old\nnonsense\n"));
+    b.ok("edit config");
+    b.until("the mistake", || b.get("{message}").contains("nonsense"));
+    b.ok("keys Xx");
+    b.wait("{message}", "from the file");
+    b.ok("set --save tab.text new");
+    assert!(file("config").contains("set tab.text new") && !file("config").contains("set tab.text old"));
+    b.ok("later-me message after a while");
+    b.wait("{message}", "after a while");
+}
+
+/// Needs the internet, as the real lists are downloaded. Without it: `--skip network`.
+#[test]
+#[ignore = "needs the engine and the network"]
+fn network_filter_lists() {
+    let b = Browser::start("");
+    b.ok("lists-update --force");
+    let start = Instant::now();
+    while !b.get("{message}").starts_with("updated") {
+        assert!(start.elapsed() < Duration::from_secs(120), "{}", b.get("{message}"));
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let size: u64 = fs::read_dir(b.directory.join("data/rules/lists")).unwrap().flatten().map(|f| f.metadata().unwrap().len()).sum();
+    println!("{}, {size} bytes", b.get("{message}"));
+    assert!(size > 2_000_000);
+    // They are in use.
+    b.open("a", "/", "Home");
+    b.ok("js --page Object.assign(new Image(), {src: 'https://securepubads.g.doubleclick.net/x.png'})");
+    b.wait("{blocked}", "1 blocked");
+}

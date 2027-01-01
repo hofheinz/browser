@@ -819,6 +819,11 @@ void br_window_title(uint32_t id, Text t) {
 }
 void br_window_fullscreen(uint32_t id, bool on) {
     if (Window *w = window(id)) w->setWindowState(on ? w->windowState() | Qt::WindowFullScreen : w->windowState() & ~Qt::WindowFullScreen);
+    if (on) return;
+    // A page that has asked for it does not notice by itself that it has ended.
+    for (auto &[_, v] : views) {
+        if (v.window == id) v.page->triggerAction(QWebEnginePage::ExitFullScreen);
+    }
 }
 void br_window_activate(uint32_t id) {
     if (Window *w = window(id)) {
