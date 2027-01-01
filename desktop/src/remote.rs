@@ -78,15 +78,16 @@ fn serve(mut stream: UnixStream, remote: &Remote) -> Option<()> {
     let mut line = String::new();
     BufReader::new(stream.try_clone().ok()?).read_line(&mut line).ok()?;
     let request: Request = serde_json::from_str(&line).ok()?;
-    let (to, from) = std::sync::mpsc::channel();
+    stream.set_write_timeout(Some(std::time::Duration::from_secs(1))).ok()?;
     remote.run(move |app: &mut App| {
         app.when_ready(move |app| {
             if request.arguments.is_empty() {
                 app.open_start_page();
             }
-            let _ = to.send(app.serve(&request));
+            // Written here, as the program may end after this.
+            let answer = serde_json::to_string(&app.serve(&request)).unwrap_or_default();
+            let _ = writeln!(stream, "{answer}");
         });
     });
-    let answer = from.recv().ok()?;
-    writeln!(stream, "{}", serde_json::to_string(&answer).ok()?).ok()
+    Some(())
 }

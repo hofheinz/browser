@@ -349,6 +349,7 @@ impl App {
             "total" => w.map_or(0, |w| w.tabs.len()).to_string(),
             "count" => count.map_or(String::new(), |c| c.to_string()),
             "mode" => match self.mode(window) {
+                _ if self.choices(window).is_some() => "question".into(),
                 Mode::Normal => String::new(),
                 mode => mode.name().into(),
             },
@@ -633,7 +634,7 @@ fn ago(time: u64) -> String {
 }
 
 const STYLE: &str = ":root{color-scheme:light dark}body{font:15px/1.5 sans-serif;max-width:70em;margin:2em auto;padding:0 1em}h1{font-size:1.4em}h2{font-size:1.1em;margin-top:1.5em}\
-table{border-collapse:collapse}td,th{padding:.15em 1em .15em 0;vertical-align:top;text-align:left;overflow-wrap:anywhere}small{opacity:.6}pre{margin:0;white-space:pre-wrap}dt{font-family:monospace;margin-top:.6em}\
+table{border-collapse:collapse}td,th{padding:.15em 1em .15em 0;vertical-align:top;text-align:left;overflow-wrap:anywhere}td:first-child{white-space:nowrap}small{opacity:.6}pre{margin:0;white-space:pre-wrap}dt{font-family:monospace;margin-top:.6em}\
 kbd,code{font-family:monospace}kbd{border:1px solid;border-radius:3px;padding:0 .3em}ul{padding-left:1.2em}";
 
 fn page(title: &str, body: &str) -> String {

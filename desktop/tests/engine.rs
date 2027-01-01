@@ -1,0 +1,627 @@
+//! The whole program with the real engine, driven by commands through its socket, and a server that
+//! remembers what was asked of it. Needs a normal user, and a screen or QT_QPA_PLATFORM=offscreen:
+//!
+//! ```sh
+//! QT_QPA_PLATFORM=offscreen cargo test --test engine -- --ignored
+//! ```
+#![cfg(feature = "qt")]
+
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+// ---- Server ----
+
+#[derive(Clone, Debug)]
+struct Asked {
+    path: String,
+    headers: HashMap<String, String>,
+}
+
+#[derive(Clone)]
+struct Server {
+    port: u16,
+    asked: Arc<Mutex<Vec<Asked>>>,
+}
+
+fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
+    Some(match path {
+        "/" => "<title>Home</title><p>some text to find, and text again</p><a id=l href=/second>second</a><p style=height:5000px>".into(),
+        "/second" => "<title>Second</title><a href=\"browser:help\">own</a> <a href=\"file:///etc/passwd\">file</a>".into(),
+        "/script" => "<title>no script</title><script>document.title='script'</script>".into(),
+        "/content" => format!("<title>Content</title><div class=ad>x</div><div class=ok>y</div><iframe src=//b.localhost:{port}/framed></iframe><img src=/ad.png><img src=/good.png>\
+            <script src=/ad.js></script><script>document.title='Content ' + (window.ad ?? 'none'); addEventListener('message', e => window.told = e.data)</script>"),
+        "/links" => format!("<title>Links</title><a href=/second>one</a><script>addEventListener('message', e => document.title = 'inside ' + e.data)</script><button onclick=\"document.title='trusted ' + event.isTrusted\">b</button><input name=t>\
+            <iframe src=http://b.localhost:{port}/inner></iframe>"),
+        "/framed" => "<title>Framed</title><div class=ad>x</div><script>setTimeout(() => top.postMessage([window.tested, getComputedStyle(document.querySelector('div')).display].join(), '*'), 200)</script>".into(),
+        "/inner" => "<title>Inner</title><a href=/second target=_top>in the frame</a><input oninput=\"top.postMessage(value, '*')\">".into(),
+        "/form" => "<title>Form</title><input name=q type=search><form><input name=token type=hidden value=s3cret><input name=user><input type=password name=pw oninput=\"document.title='typed ' + value\">\
+            <input type=checkbox name=stay value=yes><select name=lang><option>de<option>en</select><textarea name=more></textarea><input type=submit name=go></form>".into(),
+        "/store" => "<title>Store</title><script>
+            const open = indexedDB.open('d'); open.onupgradeneeded = () => open.result.createObjectStore('s');
+            open.onsuccess = () => { const s = open.result.transaction('s', 'readwrite').objectStore('s'), old = s.get('k');
+                old.onsuccess = () => { s.put(1, 'k'); document.title = `cookie=${document.cookie} local=${localStorage.x} indexed=${old.result}`;
+                    document.cookie = 'c=1; max-age=9999'; localStorage.x = 1; }; };</script>".into(),
+        "/third" => format!("<title>Third</title><iframe src=http://b.localhost:{port}/store></iframe><script>addEventListener('message', e => document.title = e.data)</script>"),
+        "/ask" => "<title>Ask</title><script>setTimeout(() => { const n = prompt('Name?', 'x'); document.title = n + confirm('Sure?') })</script>".into(),
+        "/where" => "<title>Where</title><script>navigator.geolocation.getCurrentPosition(() => document.title = 'yes', e => document.title = 'error ' + e.code)</script>".into(),
+        "/popup" => "<title>Popup</title><script>setTimeout(() => document.title = window.open('/second') ? 'opened' : 'refused')</script><a href=/second target=_blank>new</a>".into(),
+        "/busy" => "<title>Busy</title><a href=http://third.example/old>x</a><img src=/slow>".into(),
+        "/old" => "<title>Old</title>".into(),
+        "/edit" => "<title>Edit</title><textarea id=t autofocus>before</textarea>".into(),
+        "/csp" => "<title>Strict</title><a href=/second>x</a>".into(),
+        "/who" => format!("<title>{}</title>", a.headers.get("user-agent")?),
+        _ => return None,
+    })
+}
+
+impl Server {
+    fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Self { port: listener.local_addr().unwrap().port(), asked: Arc::default() };
+        let s = server.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let s = s.clone();
+                std::thread::spawn(move || s.serve(stream));
+            }
+        });
+        server
+    }
+
+    fn serve(&self, stream: TcpStream) -> Option<()> {
+        let mut from = BufReader::new(stream.try_clone().ok()?);
+        let mut line = String::new();
+        from.read_line(&mut line).ok()?;
+        let mut words = line.split_whitespace();
+        let path = words.nth(1)?.to_string();
+        let mut headers = HashMap::new();
+        loop {
+            let mut line = String::new();
+            from.read_line(&mut line).ok()?;
+            let Some((name, value)) = line.trim().split_once(':') else { break };
+            headers.insert(name.to_lowercase(), value.trim().to_string());
+        }
+        let mut body = vec![0; headers.get("content-length").and_then(|n| n.parse().ok()).unwrap_or(0)];
+        from.read_exact(&mut body).ok()?;
+        let asked = Asked { path, headers };
+        self.asked.lock().unwrap().push(asked.clone());
+
+        let path = asked.path.split('?').next()?;
+        let mut more = String::new();
+        let (status, kind, body) = match path {
+            "/slow" => {
+                std::thread::sleep(Duration::from_millis(1500));
+                (200, "image/png", String::new())
+            }
+            "/ad.js" => (200, "text/javascript", "window.ad = 'ad'".into()),
+            "/file" => {
+                more = "Content-Disposition: attachment; filename=\"a b.txt\"\r\n".into();
+                (200, "application/octet-stream", "content".into())
+            }
+            "/to-script" => {
+                more = "Location: /script\r\n".into();
+                (302, "text/html", String::new())
+            }
+            "/login" if !asked.headers.contains_key("authorization") => {
+                more = "WWW-Authenticate: Basic realm=\"R\"\r\n".into();
+                (401, "text/html", "<title>refused</title>".into())
+            }
+            "/login" => (200, "text/html", "<title>in</title>".into()),
+            _ => match page(path, &asked, self.port) {
+                Some(text) => (200, "text/html; charset=utf-8", text),
+                None => (404, "text/plain", "not here".into()),
+            },
+        };
+        if path == "/csp" {
+            more = "Content-Security-Policy: default-src 'none'; sandbox\r\n".into();
+        }
+        let mut stream = stream;
+        write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n{more}Connection: close\r\n\r\n{body}", body.len()).ok()
+    }
+
+    fn url(&self, host: &str, path: &str) -> String {
+        format!("http://{host}.localhost:{}{path}", self.port)
+    }
+
+    fn asked(&self, path: &str) -> Vec<Asked> {
+        self.asked.lock().unwrap().iter().filter(|a| a.path == path).cloned().collect()
+    }
+}
+
+// ---- Browser ----
+
+static COUNT: AtomicU32 = AtomicU32::new(0);
+
+struct Browser {
+    server: Server,
+    directory: PathBuf,
+    child: Child,
+    number: u32,
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if std::thread::panicking() {
+            eprintln!("{}", fs::read_to_string(self.directory.join("log")).unwrap_or_default());
+        }
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn program(directory: &Path) -> Command {
+    // Another program can be named, for example one that is installed.
+    let mut c = Command::new(std::env::var("BROWSER_PROGRAM").unwrap_or(env!("CARGO_BIN_EXE_browser").into()));
+    c.arg("--config").arg(directory.join("config/config")).arg("--data").arg(directory.join("data"));
+    for proxy in ["http_proxy", "https_proxy", "all_proxy"] {
+        c.env_remove(proxy).env_remove(proxy.to_uppercase());
+    }
+    c.env("XDG_RUNTIME_DIR", directory.join("run")).env("HOME", directory);
+    c
+}
+
+impl Browser {
+    fn start(config: &str) -> Self {
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        // The path of a socket must be short.
+        let directory = std::env::temp_dir().join(format!("bt{}-{n}", std::process::id()));
+        for d in ["config", "run"] {
+            fs::create_dir_all(directory.join(d)).unwrap();
+        }
+        fs::write(directory.join("config/config"), format!("set lists.update false\nset start-page about:blank\nset download.directory {}\n{config}\n", directory.join("down").display())).unwrap();
+        let child = Self::spawn(&directory);
+        let b = Self { server: Server::start(), directory, child, number: 0 };
+        b.wait_for_start();
+        b
+    }
+
+    fn spawn(directory: &Path) -> Child {
+        let log = fs::File::create(directory.join("log")).unwrap();
+        program(directory).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn().unwrap()
+    }
+
+    fn socket(&self) -> Option<PathBuf> {
+        fs::read_dir(self.directory.join("run/browser")).ok()?.flatten().map(|e| e.path().join("socket")).find(|p| p.exists())
+    }
+
+    fn wait_for_start(&self) {
+        self.until("the start", || self.socket().is_some_and(|s| UnixStream::connect(s).is_ok()));
+        self.get("{url}");
+    }
+
+    #[track_caller]
+    fn until(&self, what: &str, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(30), "waiting for {what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    #[track_caller]
+    fn run(&self, command: &str) -> Value {
+        let mut stream = UnixStream::connect(self.socket().unwrap()).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        writeln!(stream, "{}", json!({"arguments": [format!(":{command}")]})).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap_or_else(|_| panic!("no answer to {command}"))
+    }
+
+    /// Runs a command that has to succeed.
+    #[track_caller]
+    fn ok(&self, command: &str) {
+        let answer = self.run(command);
+        assert_eq!(answer["failed"], false, "{command}: {answer}");
+    }
+
+    #[track_caller]
+    fn get(&self, text: &str) -> String {
+        let answer = self.run(&format!("get {text}"));
+        answer["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[track_caller]
+    fn wait(&self, text: &str, expected: &str) {
+        let start = Instant::now();
+        loop {
+            let found = self.get(text);
+            if found == expected {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{text} is \"{found}\" and not \"{expected}\"");
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    #[track_caller]
+    fn open(&self, host: &str, path: &str, title: &str) {
+        self.ok(&format!("open {}", self.server.url(host, path)));
+        self.wait("{title}", title);
+    }
+
+    /// The value of an expression, seen by our scripts, or by those of the page.
+    #[track_caller]
+    fn js(&mut self, expression: &str) -> Value {
+        self.js_in("", expression)
+    }
+
+    #[track_caller]
+    fn js_in(&mut self, options: &str, expression: &str) -> Value {
+        self.number += 1;
+        let mark = format!("#{} ", self.number);
+        self.ok(&format!("js --show {options} '{mark}' + JSON.stringify({expression})"));
+        let mut found = String::new();
+        self.until(expression, || {
+            found = self.get("{message}");
+            found.starts_with(&mark)
+        });
+        serde_json::from_str(&found[mark.len()..]).unwrap_or(Value::Null)
+    }
+
+    #[track_caller]
+    fn js_is(&mut self, expression: &str, expected: Value) {
+        let start = Instant::now();
+        loop {
+            let found = self.js(expression);
+            if found == expected {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "{expression} is {found} and not {expected}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Answers a question, after the time in which keys do not count.
+    #[track_caller]
+    fn answer(&self, keys: &str) {
+        std::thread::sleep(Duration::from_millis(600));
+        self.ok(&format!("keys {keys}"));
+    }
+
+    fn write(&self, name: &str, content: &str) -> String {
+        let path = self.directory.join(name);
+        fs::write(&path, content).unwrap();
+        path.display().to_string()
+    }
+
+    /// Ends the program in a way, and starts it again.
+    fn again(&mut self, end: impl FnOnce(&mut Self)) {
+        end(self);
+        let status = self.child.wait().unwrap();
+        let socket = self.socket();
+        if let Some(s) = socket {
+            fs::remove_file(s).unwrap();
+        }
+        assert!(status.code().is_none_or(|c| c == 0), "{status}");
+        self.child = Self::spawn(&self.directory);
+        self.wait_for_start();
+    }
+}
+
+// ---- Tests ----
+
+#[test]
+#[ignore = "needs the engine"]
+fn pages_and_history() {
+    let mut b = Browser::start("");
+    b.open("a", "/", "Home");
+    b.open("a", "/second", "Second");
+    b.ok("back");
+    b.wait("{title}", "Home");
+    b.ok("forward");
+    b.wait("{title}", "Second");
+    b.open("a", "/", "Home");
+    b.ok("scroll page-down");
+    b.js_is("scrollY > 100", json!(true));
+    b.ok("scroll bottom");
+    b.wait("{scroll}", "end");
+    b.ok("find text");
+    b.wait("{found}", "1/2");
+    b.ok("zoom 150");
+    b.js_is("devicePixelRatio", json!(1.5));
+    b.ok("open browser:help");
+    b.wait("{title}", "Help");
+    b.ok("open browser:commands#zoom");
+    b.wait("{url}", "browser:commands#zoom");
+    b.js_is("scrollY > 300", json!(true));
+    let source = format!("view-source:{}", b.server.url("a", "/second"));
+    b.ok(&format!("open {source}"));
+    b.wait("{url}", &source);
+    // Nothing that tells this program from others.
+    let url = b.server.url("a", "/who");
+    b.ok(&format!("open {url}"));
+    b.wait("{url}", &url);
+    b.until("the title", || b.get("{title}").contains("Chrome/"));
+    assert!(!b.get("{title}").contains("QtWebEngine"), "{}", b.get("{title}"));
+    let who = b.server.asked("/who")[0].clone();
+    assert!(who.headers["accept-language"].starts_with("en-US") && !who.headers.values().any(|v| v.to_lowercase().contains("qt")), "{who:?}");
+    // The same from a shell.
+    let output = program(&b.directory).arg(":get {host}").output().unwrap();
+    assert_eq!((output.status.code(), String::from_utf8_lossy(&output.stdout).trim()), (Some(0), "a.localhost"));
+    assert_eq!(program(&b.directory).arg(":nonsense").output().unwrap().status.code(), Some(1));
+    b.ok("quit");
+    assert_eq!(b.child.wait().unwrap().code(), Some(0));
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn pages_cannot_reach_the_browser() {
+    let mut b = Browser::start("");
+    b.open("a", "/second", "Second");
+    for i in [0, 1] {
+        b.js_in("--page", &format!("document.links[{i}].click()"));
+    }
+    b.js_in("--page", "location.assign('browser:help')");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(b.get("{title} {total}"), "Second 1");
+    // Not even by name.
+    assert_eq!(b.js_in("--page", "Object.getOwnPropertyNames(window).filter(n => n === 'br' || /^x[0-9a-f]{32}$/.test(n))"), json!([]));
+    assert_eq!(b.js("typeof br.hints"), json!("function"));
+    b.js_in("--page", "void fetch('browser:start').then(() => document.title = 'read', () => document.title = 'refused')");
+    b.wait("{title}", "refused");
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn scripts_and_filters() {
+    let mut b = Browser::start("");
+    b.open("a", "/script", "script");
+    b.ok("site javascript off");
+    b.wait("{title} {javascript}", "no script -js");
+    // Also after a redirect, and only for this site.
+    b.open("b", "/script", "script");
+    b.open("a", "/to-script", "no script");
+    b.open("b", "/to-script", "script");
+    assert!(b.run("site nonsense on")["failed"] == true);
+
+    b.open("a", "/second", "Second");
+    b.ok("site javascript on");
+    b.open("a", "/content", "Content ad");
+    b.write("config/filters", "||a.localhost^*/ad.$image,script\na.localhost##.ad\na.localhost##+js(set, tested, true)\nb.localhost##.ad\nb.localhost##+js(set, tested, true)\n");
+    b.ok("forget-changes");
+    b.until("the filters", || {
+        b.ok("reload");
+        std::thread::sleep(Duration::from_millis(300));
+        b.get("{title}") == "Content none"
+    });
+    b.wait("{blocked}", "2 blocked");
+    b.js_is("[...document.querySelectorAll('div')].map(d => getComputedStyle(d).display)", json!(["none", "block"]));
+    assert_eq!(b.js_in("--page", "window.tested"), json!(true));
+    // In a frame that has a process of its own, too.
+    b.until("the frame", || !b.server.asked("/framed").is_empty());
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(b.js_in("--page", "window.told"), json!("true,none"));
+    b.ok("open browser:site");
+    b.wait("{title}", "Site");
+    assert!(b.js("document.body.innerText").as_str().unwrap().contains("/ad.js"));
+    b.ok("back");
+    b.wait("{title}", "Content none");
+    b.ok("trust");
+    b.wait("{title} {trusted}", "Content ad unfiltered");
+    b.ok("rule a.localhost * image block");
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn hints_and_typing() {
+    let mut b = Browser::start("set hint.letters asdf");
+    b.open("a", "/links", "Links");
+    let label = |b: &Browser| b.until("labels", || b.get("{mode}") == "hint");
+    // A real click.
+    b.ok("hint");
+    label(&b);
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys s");
+    b.wait("{title}", "trusted true");
+    b.ok("hint inputs");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys a");
+    b.wait("{mode}", "insert");
+    b.ok("keys some<Space>text");
+    b.js_is("document.querySelector('input').value", json!("some text"));
+    b.ok("keys <Escape>");
+    b.wait("{mode}", "");
+    // What is in a frame of another site is found, too.
+    b.ok("hint inputs");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys s");
+    b.wait("{mode}", "insert");
+    b.ok("keys abc");
+    b.wait("{title}", "inside abc");
+    b.ok("keys <Escape>");
+    b.ok("hint links background");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys s");
+    b.wait("{total}", "2");
+    b.ok("tab-next");
+    b.wait("{title} {host}", "Second b.localhost");
+    b.ok("tab-close");
+    b.ok("hint links");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys s");
+    b.wait("{title} {host}", "Second b.localhost");
+    b.open("a", "/links", "Links");
+    b.ok("hint links yank");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys a");
+    b.wait("{clipboard}", &b.server.url("a", "/second"));
+    // Where the page allows no scripts.
+    b.ok(&format!("open {}", b.server.url("a", "/csp")));
+    b.wait("{title}", "Strict");
+    b.ok("hint");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys a");
+    b.wait("{title}", "Second");
+
+    b.open("a", "/", "Home");
+    b.js("getSelection().selectAllChildren(document.querySelector('a'))");
+    b.ok("yank selection");
+    b.wait("{clipboard}", "second");
+
+    let script = b.write("editor", "printf ' and after' >> \"$1\"\necho >> \"$1\"\n");
+    b.ok(&format!("set editor sh {script} {{file}}"));
+    b.open("a", "/edit", "Edit");
+    b.ok("focus-input");
+    b.wait("{mode}", "insert");
+    b.ok("edit-text");
+    b.js_is("document.querySelector('textarea').value", json!("before and after"));
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn password_manager() {
+    let mut b = Browser::start("");
+    let entry = b.directory.join("entry").display().to_string();
+    b.ok(&format!("set form.store sh -c 'cat > \"$0\"' {entry}"));
+    b.ok(&format!("set form.query sh -c 'grep -q ^http && cat \"$0\"' {entry}"));
+    b.open("a", "/form", "Form");
+    b.js("(() => { const f = document.forms[0]; f.user.value = 'me'; f.pw.value = 'p\"ä'; f.stay.checked = true; f.lang.value = 'en'; f.more.value = 'two\\nlines' })()");
+    b.ok("store");
+    b.until("the entry", || fs::read_to_string(&entry).is_ok_and(|t| t.ends_with('\n')));
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&entry).unwrap()).unwrap();
+    let mut fields: Vec<(&str, &str)> = stored.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("field.")).map(|(k, v)| (k.as_str(), v.as_str().unwrap())).collect();
+    fields.sort();
+    assert_eq!(fields, [("field.lang:select", "en"), ("field.more:textarea", "two\nlines"), ("field.pw:password", "p\"ä"), ("field.stay:checkbox", "yes"), ("field.user", "me")]);
+    assert_eq!(stored["url"], b.server.url("a", ""));
+
+    b.ok("reload");
+    b.js_is("document.forms[0]?.pw.value", json!(""));
+    b.ok("fill");
+    b.wait("{title}", "typed p\"ä");
+    b.js_is("(f => [f.user.value, f.stay.checked, f.lang.value, f.more.value, f.token.value])(document.forms[0])", json!(["me", true, "en", "two\nlines", "s3cret"]));
+    // For another site only after a question.
+    b.open("b", "/form", "Form");
+    b.ok("fill");
+    b.until("the question", || b.get("{mode}") == "prompt" || b.run("get x").is_object());
+    std::thread::sleep(Duration::from_millis(500));
+    b.js_is("document.forms[0].pw.value", json!(""));
+    b.answer("y");
+    b.js_is("document.forms[0].pw.value", json!("p\"ä"));
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn stored_data() {
+    let mut b = Browser::start("");
+    const NEW: &str = "cookie= local=undefined indexed=undefined";
+    const OLD: &str = "cookie=c=1 local=1 indexed=1";
+    b.ok("open -t about:blank");
+    b.ok("open -t about:blank");
+    b.open("a", "/store", NEW);
+    b.ok("reload");
+    b.wait("{title}", OLD);
+    // Private windows have their own.
+    b.ok(&format!("open -p {}", b.server.url("a", "/store")));
+    b.wait("{title} {private}", &format!("{NEW} private"));
+    b.ok("window-close");
+    b.ok("tab-close");
+    b.until("the deletion", || !fs::read_to_string(b.directory.join("data/stored")).unwrap_or_default().contains("a.localhost"));
+    b.ok("open -t about:blank");
+    b.open("a", "/store", NEW);
+    // The same after the program was killed, but not for sites that may keep theirs.
+    b.ok("site --keep cookies allow");
+    b.ok("site --keep storage allow");
+    b.ok("open -t about:blank");
+    b.open("b", "/store", NEW);
+    b.ok("reload");
+    b.wait("{title}", OLD);
+    std::thread::sleep(Duration::from_millis(1500));
+    b.again(|b| b.child.kill().unwrap());
+    b.open("b", "/store", NEW);
+    // The engine takes a while to write some of it.
+    b.open("a", "/store", "cookie= local=undefined indexed=1");
+    b.ok("reload");
+    b.wait("{title}", OLD);
+    // At the end, everything else is deleted.
+    b.again(|b| assert!(Command::new("kill").arg(b.child.id().to_string()).status().unwrap().success()));
+    assert!(!fs::read_to_string(b.directory.join("data/stored")).unwrap_or_default().contains("b.localhost"));
+    b.open("a", "/store", OLD);
+    b.ok("clear-data site");
+    std::thread::sleep(Duration::from_millis(1500));
+    b.ok("reload");
+    b.wait("{title}", NEW);
+    // Pages of others get nothing to store.
+    b.open("a", "/third", "Third");
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(fs::read_to_string(b.directory.join("data/stored")).unwrap_or_default().matches("b.localhost").count(), 0);
+    b.ok("site cookies block");
+    b.ok(&format!("open {}", b.server.url("a", "/store")));
+    std::thread::sleep(Duration::from_millis(800));
+    assert!(!b.get("{title}").contains("=1"), "{}", b.get("{title}"));
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn questions_and_downloads() {
+    let b = Browser::start("");
+    b.open("a", "/ask", "Ask");
+    b.wait("{mode}", "prompt");
+    b.answer("<Backspace>me<Return>");
+    b.answer("y");
+    b.wait("{title}", "metrue");
+    b.open("a", "/where", "Where");
+    b.answer("N");
+    b.wait("{title}", "error 1");
+    b.until("the rule", || fs::read_to_string(b.directory.join("config/rules")).is_ok_and(|t| t.contains("location: a.localhost block")));
+    b.ok(&format!("open {}", b.server.url("a", "/login")));
+    b.wait("{mode}", "prompt");
+    b.answer("me<Return>");
+    b.answer("pass<Return>");
+    b.wait("{title}", "in");
+    assert_eq!(b.server.asked("/login").last().unwrap().headers["authorization"], "Basic bWU6cGFzcw==");
+
+    b.ok(&format!("open {}", b.server.url("a", "/file")));
+    b.wait("{mode}", "prompt");
+    b.answer("<Return>");
+    let file = b.directory.join("down/a b.txt");
+    b.until("the file", || fs::read_to_string(&file).is_ok_and(|t| t == "content"));
+    // The page is still there.
+    b.wait("{title}", "in");
+    b.ok(&format!("print {}", b.directory.join("p.pdf").display()));
+    b.until("the PDF", || fs::read(b.directory.join("p.pdf")).is_ok_and(|t| t.starts_with(b"%PDF")));
+
+    b.open("a", "/popup", "refused");
+    assert_eq!(b.get("{total}"), "1");
+    b.ok("hint");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys a");
+    b.wait("{total} {title}", "2 Second");
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn encryption_first() {
+    let mut b = Browser::start("");
+    // All names lead to our server, which cannot encrypt.
+    let map = format!("--host-resolver-rules=\"MAP *.example 127.0.0.1:{}\"", b.server.port);
+    b.write("config/config", &format!("set lists.update false\nset start-page about:blank\nset engine.flags {map}\n"));
+    b.again(|b| b.ok("quit"));
+    // Even while the start page is still loading.
+    b.ok("open http://old.example/old");
+    b.wait("{mode}", "question");
+    assert!(b.server.asked("/old").is_empty());
+    b.answer("y");
+    b.wait("{title} {url}", "Old http://old.example/old");
+    b.ok("open https://other.example/old");
+    b.wait("{mode} {progress} {url}", "  https://other.example/old");
+    b.js_is("document.body.innerText.includes('https://other.example/old')", json!(true));
+    // A link to such a page, while the one with the link is still loading.
+    b.open("a", "/busy", "Busy");
+    b.ok("hint");
+    std::thread::sleep(Duration::from_millis(400));
+    b.ok("keys a");
+    b.wait("{mode} {url}", &format!("question {}", b.server.url("a", "/busy")));
+    b.answer("y");
+    b.wait("{title} {url}", "Old http://third.example/old");
+}

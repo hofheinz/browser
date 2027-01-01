@@ -127,7 +127,8 @@ impl Stored {
 /// Something a script of ours has to say to the browser.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
-    pub view: ViewId,
+    /// An address of the same origin.
+    pub page: String,
     pub what: String,
     pub data: Value,
 }
@@ -139,8 +140,6 @@ pub enum Step {
     /// A frame: nothing to change.
     GoOn,
     Refuse,
-    /// First try this address, which is encrypted.
-    Encrypt(String),
     /// Form data would be sent without encryption.
     Insecure,
     /// For another program.
@@ -159,6 +158,8 @@ pub struct Guard {
     waker: OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// Hosts that may be used without encryption until the browser ends.
     insecure: Mutex<HashSet<String>>,
+    /// Addresses that were tried with encryption, and what they were before.
+    encrypted: Mutex<VecDeque<(String, String)>>,
     replacements: Mutex<HashMap<String, Replacement>>,
     encrypted_first: AtomicBool,
     images: AtomicBool,
@@ -176,6 +177,7 @@ impl Guard {
             notes: Mutex::default(),
             waker: OnceLock::new(),
             insecure: Mutex::default(),
+            encrypted: Mutex::default(),
             replacements: Mutex::default(),
             encrypted_first: AtomicBool::new(true),
             images: AtomicBool::new(true),
@@ -224,11 +226,9 @@ impl Guard {
         }
         match scheme {
             "http" => {
-                let may = self.plan(url).allow_http || is_local(url) || lock(&self.insecure).contains(host::of_url(url).unwrap_or(""));
-                if may || !self.encrypted_first.load(Ordering::Relaxed) {
-                    return Step::Go(self.page_settings(url));
-                }
-                if going.how == Navigation::Form { Step::Insecure } else { Step::Encrypt(encrypted(url)) }
+                // Everything else is changed on its way. To refuse it and to load another address
+                // instead would be too early for the engine, which then sometimes does neither.
+                if going.how == Navigation::Form && self.must_encrypt(url) { Step::Insecure } else { Step::Go(self.page_settings(url)) }
             }
             "https" | "about" | "data" | "blob" | "file" | "view-source" | "browser" | "devtools" | "chrome-extension" => Step::Go(self.page_settings(url)),
             "javascript" => Step::Refuse,
@@ -237,6 +237,21 @@ impl Guard {
             _ if going.user || going.how == Navigation::Typed => Step::External,
             _ => Step::Refuse,
         }
+    }
+
+    fn must_encrypt(&self, url: &str) -> bool {
+        url.starts_with("http:")
+            && self.encrypted_first.load(Ordering::Relaxed)
+            && !is_local(url)
+            && !self.plan(url).allow_http
+            && !lock(&self.insecure).contains(host::of_url(url).unwrap_or(""))
+    }
+
+    /// The address without encryption that was replaced by this one. Only tells it once.
+    pub fn instead_of(&self, url: &str) -> Option<String> {
+        let mut all = lock(&self.encrypted);
+        let i = all.iter().position(|(with, _)| with == url)?;
+        all.remove(i).map(|(_, without)| without)
     }
 
     pub fn allow_insecure(&self, url: &str) {
@@ -275,6 +290,7 @@ impl Guard {
 
     pub fn forget_requests(&self) {
         lock(&self.log).0.clear();
+        lock(&self.encrypted).clear();
     }
 
     /// Whether a page may open a window.
@@ -288,9 +304,14 @@ impl Guard {
 
     // ---- Stored data ----
 
-    /// Sites that may have stored something that is not to be kept.
-    pub fn stored_sites(&self) -> Vec<String> {
-        lock(&self.stored).sites.keys().cloned().collect()
+    /// Sites that may have stored something, all or only those where some of it is not to be kept.
+    pub fn stored_sites(&self, all: bool) -> Vec<String> {
+        let sites = lock(&self.stored).sites.clone();
+        let keeps = |o: &String| {
+            let plan = self.plan(&format!("{o}/"));
+            plan.storage == "allow" && plan.cookies == "allow"
+        };
+        sites.into_iter().filter(|(_, origins)| all || !origins.iter().all(keeps)).map(|(s, _)| s).collect()
     }
 
     fn remember(&self, page: &str, origin: &str) {
@@ -310,14 +331,18 @@ impl Guard {
     }
 
     /// Origins whose storage is to be deleted now that these sites are closed, or also those that
-    /// may keep it. They count as deleted after `forget`.
+    /// may keep it. The others count as deleted after `forget`.
     pub fn origins_to_clear(&self, sites: &BTreeSet<String>, all: bool) -> Vec<String> {
         self.origins(sites).into_iter().filter(|o| all || self.plan(&format!("{o}/")).storage != "allow").collect()
     }
 
-    pub fn forget(&self, sites: &BTreeSet<String>) {
+    pub fn forget(&self, sites: &BTreeSet<String>, all: bool) {
+        let gone: BTreeSet<String> = self.origins_to_clear(sites, all).into_iter().collect();
         let mut stored = lock(&self.stored);
-        stored.sites.retain(|s, _| !sites.contains(s));
+        for (_, origins) in stored.sites.iter_mut().filter(|(s, _)| sites.contains(*s)) {
+            origins.retain(|o| !gone.contains(o));
+        }
+        stored.sites.retain(|_, origins| !origins.is_empty());
         stored.save();
     }
 
@@ -328,11 +353,10 @@ impl Guard {
 
     // ---- Our scripts ----
 
-    fn frame(&self, location: &Location, view: ViewId) -> Value {
+    fn frame(&self, location: &Location) -> Value {
         if !is_web(location.tab) && !is_web(location.origin) {
             return json!({"noStorage": false, "invert": false, "csp": [], "calls": [], "filter": false, "hide": [], "style": [], "procedural": [], "generic": false});
         }
-        let _ = view;
         let mut plan = self.engine.frame(location);
         // The engine refuses everything else by itself.
         let page = self.plan(&location.page());
@@ -340,39 +364,47 @@ impl Guard {
         json!(plan)
     }
 
+    /// The pages to which a document can belong. Nobody says to which tab.
+    fn pages(&self, href: &str, top: &str) -> Vec<String> {
+        if top.is_empty() {
+            return vec![href.into()];
+        }
+        let views = lock(&self.views);
+        let all: BTreeSet<&String> = views.values().filter(|url| origin(url).as_deref() == Some(top)).collect();
+        if all.is_empty() { vec![format!("{top}/")] } else { all.into_iter().cloned().collect() }
+    }
+
     fn answer(&self, origin: &str, message: &str) -> Value {
         let Ok(Value::Array(parts)) = serde_json::from_str(message) else { return Value::Null };
         let text = |i: usize| parts.get(i).and_then(Value::as_str).unwrap_or("");
-        let view = parts.get(1).and_then(Value::as_u64).unwrap_or(0) as ViewId;
-        let tab = self.shown(view);
         match text(0) {
             what @ ("frame" | "generic") => {
-                let (mut href, mut claimed) = (text(2).to_string(), text(3));
+                let (mut href, mut claimed, top) = (text(1).to_string(), text(2), text(3));
                 // What the engine says counts more than what the document says.
                 if is_web(origin) && self::origin(origin).as_deref() != Some(claimed) {
                     claimed = origin;
                     href = format!("{origin}/");
                 }
-                let location = Location { tab: &tab, href: &href, origin: claimed, top: text(4) };
+                let location = Location { tab: &self.pages(&href, top)[0], href: &href, origin: claimed, top };
                 if what == "frame" {
-                    return self.frame(&location, view);
+                    return self.frame(&location);
                 }
-                let names: (Vec<String>, Vec<String>) = serde_json::from_str(text(5)).unwrap_or_default();
+                let names: (Vec<String>, Vec<String>) = serde_json::from_str(text(4)).unwrap_or_default();
                 json!(self.engine.generic(&location, &names.0, &names.1))
             }
-            "blocked" => json!(self.requests(&tab).iter().any(|e| e.blocked && e.url == text(2))),
+            "blocked" => json!(self.pages(text(1), text(2)).iter().any(|page| self.requests(page).iter().any(|e| e.blocked && e.url == text(3)))),
             "report" => {
-                let report: Value = serde_json::from_str(text(2)).unwrap_or_default();
+                let report: Value = serde_json::from_str(text(3)).unwrap_or_default();
                 let part = |name: &str| report[name].as_str().unwrap_or("").to_string();
                 let kind = if part("directive").starts_with("script") { RequestType::InlineScript } else { RequestType::Other };
                 // Requests are in the log already.
                 if !is_web(&part("url")) {
-                    lock(&self.log).add(&tab, Entry { url: part("url"), kind, blocked: true, reason: part("directive") });
+                    lock(&self.log).add(&self.pages(text(1), text(2))[0], Entry { url: part("url"), kind, blocked: true, reason: part("directive") });
                 }
                 Value::Null
             }
             "note" => {
-                lock(&self.notes).push(Note { view, what: text(2).into(), data: parts.get(3).cloned().unwrap_or_default() });
+                lock(&self.notes).push(Note { page: self.pages(text(1), text(2)).remove(0), what: text(3).into(), data: parts.get(4).cloned().unwrap_or_default() });
                 if let Some(wake) = self.waker.get() {
                     wake();
                 }
@@ -408,6 +440,13 @@ impl backend::Guard for Guard {
         if !is_web(r.url) && !r.url.starts_with("ws") {
             return Verdict::Allow;
         }
+        if r.main && self.must_encrypt(r.url) {
+            let instead = encrypted(r.url);
+            let mut all = lock(&self.encrypted);
+            all.truncate(50);
+            all.push_front((instead.clone(), r.url.into()));
+            return Verdict::Instead(instead);
+        }
         let page = if r.main { r.url } else { r.page };
         if r.main {
             lock(&self.log).begin(page);
@@ -439,7 +478,7 @@ impl backend::Guard for Guard {
         if plan.cookies == "block" || (third_party && !plan.third_party_cookies) {
             return false;
         }
-        if profile == Profile::Normal && (plan.cookies != "allow" || plan.storage != "allow")
+        if profile == Profile::Normal
             && let Some(origin) = self::origin(origin)
         {
             self.remember(page, &origin);
@@ -499,13 +538,17 @@ mod tests {
         let Step::Go(s) = g.decide(&going("https://js.example/")) else { panic!() };
         assert!(!s.javascript && s.images && !s.autoplay && s.force_dark);
         assert!(matches!(g.decide(&going("https://a.example/")), Step::Go(s) if s.javascript && !s.force_dark));
-        assert_eq!(g.decide(&going("http://a.example/x")), Step::Encrypt("https://a.example/x".into()));
+        let main = |url: &str| g.request(&request(url, RequestType::Document));
+        assert!(matches!(g.decide(&going("http://a.example/x")), Step::Go(_)));
+        assert_eq!(main("http://a.example/x"), Verdict::Instead("https://a.example/x".into()));
+        assert_eq!((g.instead_of("https://a.example/x").as_deref(), g.instead_of("https://a.example/x")), (Some("http://a.example/x"), None));
+        assert_eq!((main("https://a.example/x"), main("http://old.example/")), (Verdict::Allow, Verdict::Allow));
         g.shows(1, "browser:start");
         for url in ["http://old.example/", "http://localhost:1/", "http://127.0.0.1/", "browser:help", "about:blank"] {
             assert!(matches!(g.decide(&going(url)), Step::Go(_)), "{url}");
         }
         g.allow_insecure("http://a.example/y");
-        assert!(matches!(g.decide(&going("http://a.example/x")), Step::Go(_)));
+        assert_eq!(main("http://a.example/x"), Verdict::Allow);
         assert_eq!(g.decide(&Going { how: Navigation::Form, ..going("http://b.example/") }), Step::Insecure);
         assert_eq!(g.decide(&going("mailto:a@b.example")), Step::External);
         assert_eq!(g.decide(&Going { user: false, ..going("mailto:a@b.example") }), Step::Refuse);
@@ -550,14 +593,19 @@ mod tests {
         assert!(!may("https://no.example/", "https://no.example/") && may("https://keep.example/", "https://keep.example/"));
         assert!(may("https://open.example/", "https://b.example/"));
         g.cookie(Profile::Private, "https://p.example/", "https://p.example/", false);
-        assert_eq!(g.stored_sites(), ["a.example", "open.example"]);
+        assert_eq!(g.stored_sites(false), ["a.example", "open.example"]);
+        assert_eq!(g.stored_sites(true), ["a.example", "keep.example", "open.example"]);
         // The same after a crash.
         drop(g);
         let g = Guard::open(&d.join("rules"), &d, &[], "xq").unwrap();
+        g.engine.set_rules_text("cookies: keep.example allow\nstorage: keep.example allow").unwrap();
         let sites = BTreeSet::from(["a.example".to_string(), "open.example".into()]);
         assert_eq!(g.origins_to_clear(&sites, false), ["https://a.example", "https://b.example"]);
-        g.forget(&sites);
-        assert!(g.stored_sites().is_empty() && !d.join("stored").exists());
+        g.forget(&sites, false);
+        g.forget(&BTreeSet::from(["keep.example".to_string()]), false);
+        assert_eq!(g.stored_sites(true), ["keep.example"]);
+        g.forget(&BTreeSet::from(["keep.example".to_string()]), true);
+        assert!(g.stored_sites(true).is_empty() && !d.join("stored").exists());
         assert!(!g.keeps_cookies(".a.example"));
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -569,16 +617,23 @@ mod tests {
         g.engine.compile_if_needed();
         g.shows(7, PAGE);
         let ask = |origin: &str, message: Value| -> Value { serde_json::from_slice(&g.ask(Profile::Normal, origin, "xq:ask", &message.to_string()).body).unwrap() };
-        let own = json!(["frame", 7, PAGE, "https://www.page.example", ""]);
+        let own = json!(["frame", PAGE, "https://www.page.example", ""]);
         let plan = ask("https://www.page.example/", own.clone());
         assert_eq!((&plan["hide"], &plan["noStorage"]), (&json!([".ad"]), &json!(true)));
         // A document that lies about its origin gets what belongs to its real one.
-        assert_eq!(ask("https://other.example/", json!(["frame", 7, PAGE, "https://www.page.example", "https://www.page.example"]))["hide"], json!([".other"]));
-        assert_eq!(ask("", json!(["note", 7, "focus", true])), Value::Null);
-        assert_eq!(g.take_notes(), [Note { view: 7, what: "focus".into(), data: json!(true) }]);
+        assert_eq!(ask("https://other.example/", json!(["frame", PAGE, "https://www.page.example", "https://www.page.example"]))["hide"], json!([".other"]));
+        g.request(&request("https://t.example/x", RequestType::Image));
+        for (top, url, expected) in [("", PAGE, true), ("https://www.page.example", "https://f.example/", true), ("https://z.example", "https://f.example/", false)] {
+            g.engine.set_user_filters("||u.example^");
+            g.engine.compile_if_needed();
+            g.request(&request("https://u.example/x", RequestType::Image));
+            assert_eq!(ask("", json!(["blocked", url, top, "https://u.example/x"])), json!(expected), "{top}");
+        }
+        assert_eq!(ask("", json!(["note", "https://f.example/", "https://www.page.example", "focus", true])), Value::Null);
+        assert_eq!(g.take_notes(), [Note { page: PAGE.into(), what: "focus".into(), data: json!(true) }]);
         assert_eq!(ask("", json!("nonsense")), Value::Null);
         g.shows(7, "browser:help");
-        assert_eq!(ask("", json!(["frame", 7, "browser:help", "null", ""]))["filter"], json!(false));
+        assert_eq!(ask("", json!(["frame", "browser:help", "null", ""]))["filter"], json!(false));
         std::fs::remove_dir_all(d).unwrap();
     }
 }

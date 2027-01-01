@@ -525,8 +525,11 @@ impl App {
 
     /// Gives a file that was made for it to the printer.
     pub fn printed(&mut self, path: &str, done: bool) {
-        if !Path::new(path).starts_with(&self.paths.runtime) || !done {
-            return;
+        if !done {
+            return self.error(format!("{path} could not be written"));
+        }
+        if !Path::new(path).starts_with(&self.paths.runtime) {
+            return self.message(format!("printed to {path}"));
         }
         let command = self.set("print.command").to_string();
         let path = path.to_string();

@@ -51,8 +51,10 @@ for _ in $(seq 120); do
   sleep 1
 done
 echo "release: ${line:-no self-test}"
-# Tools like uiautomator write other messages under this name.
-"$adb" logcat -d | grep -E ' E AndroidRuntime|FATAL EXCEPTION|Fatal signal' && exit 1
+# Tools like uiautomator write other messages under this name. It can also crash itself, which says
+# nothing about the app: those are the processes with an exception in the thread UiAutomation.
+"$adb" logcat -d >"$RUNNER_TEMP/release.log"
+"$(dirname "$0")/crashes.sh" "$RUNNER_TEMP/release.log" && exit 1
 [ -n "$line" ] || exit 1
 # Old versions of WebView cannot pass.
 if [ "${COMPLETE:-1}" = 1 ]; then

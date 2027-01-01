@@ -131,7 +131,8 @@ struct Script {
     Text code;
     uint32_t world;
 };
-void br_view_open(uint32_t view, uint32_t window, uint32_t profile, const Script *, size_t);
+void br_scripts(uint32_t profile, const Script *, size_t);
+void br_view_open(uint32_t view, uint32_t window, uint32_t profile);
 void br_view_move(uint32_t view, uint32_t window);
 void br_view_close(uint32_t view);
 void br_view_show(uint32_t window, uint32_t view);
@@ -147,6 +148,8 @@ void br_zoom(uint32_t view, double factor);
 void br_mute(uint32_t view, bool on);
 size_t br_frames(uint32_t view); // takes a new list of the frames; 0 is the page itself
 void br_frame_url(uint32_t view, size_t frame, void *to, Sink);
+// The number of the frame around it, or which one it is there.
+size_t br_frame_place(uint32_t view, size_t frame, bool parent);
 void br_script(uint32_t view, size_t frame, uint32_t world, Text code, uint64_t reply);
 void br_find(uint32_t view, Text text, bool backward, bool exact);
 void br_click(uint32_t view, double x, double y); // in CSS pixels

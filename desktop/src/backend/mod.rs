@@ -125,6 +125,15 @@ pub enum World {
     Own,
 }
 
+/// A document in a view.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Frame {
+    pub url: String,
+    /// The number of the frame that contains it, and which one it is there.
+    pub parent: usize,
+    pub place: usize,
+}
+
 /// Runs at the start of every document in every frame.
 #[derive(Clone, Debug)]
 pub struct Script {
@@ -199,6 +208,7 @@ pub trait Backend {
     fn font(&self, families: &str, points: f64) -> i32;
     fn measure(&self, text: &str, bold: bool) -> i32;
     fn open_window(&self, window: WindowId);
+    /// Also closes the views that are still in it.
     fn close_window(&self, window: WindowId);
     fn title(&self, window: WindowId, title: &str);
     fn fullscreen(&self, window: WindowId, on: bool);
@@ -210,8 +220,10 @@ pub trait Backend {
     fn set_input(&self, window: WindowId, text: &str, cursor: Option<usize>, selected: usize);
     fn hide_input(&self, window: WindowId);
 
+    /// Replaces the scripts that run in all documents of a profile, also in frames of other sites.
+    fn scripts(&self, profile: Profile, scripts: &[Script]);
     /// A new view is invisible until [`Backend::show`].
-    fn open_view(&self, view: ViewId, window: WindowId, profile: Profile, scripts: &[Script]);
+    fn open_view(&self, view: ViewId, window: WindowId, profile: Profile);
     fn move_view(&self, view: ViewId, window: WindowId);
     fn close_view(&self, view: ViewId);
     fn show(&self, window: WindowId, view: ViewId);
@@ -226,7 +238,7 @@ pub trait Backend {
     fn zoom(&self, view: ViewId, percent: u32);
     fn mute(&self, view: ViewId, on: bool);
     /// URLs of the frames of a page, now. The first one is the page itself.
-    fn frames(&self, view: ViewId) -> Vec<String>;
+    fn frames(&self, view: ViewId) -> Vec<Frame>;
     /// Runs a script in one of the frames [`Backend::frames`] has found last. The result arrives as
     /// [`Event::Reply`], if `reply` is not 0.
     fn script(&self, view: ViewId, frame: usize, world: World, code: &str, reply: u64);
@@ -278,6 +290,7 @@ pub enum Event {
     Bar { window: WindowId, area: Area, line: i32, x: i32, button: u8 },
     Input(WindowId, String),
     View(ViewId, ViewEvent),
+    /// The result of a script as JSON, or nothing if there was no such frame.
     Reply { id: u64, frame: usize, value: Option<String> },
     /// Answered by [`Backend::answer`]. Details: for alerts, origin, newline, default; for
     /// certificates, what is wrong; for files, accepted types; for logins, the realm.
@@ -327,6 +340,8 @@ pub enum Failure {
     Blocked,
     Connection,
     Certificate,
+    /// The page before is still there, and the reason is unknown.
+    Unseen,
     Other,
 }
 

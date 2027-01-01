@@ -1,12 +1,13 @@
 //! What happens inside of pages: hints, scrolling, forms, text fields.
 
 use super::App;
-use crate::backend::{ViewId, WindowId};
+use crate::backend::{Frame, ViewId, WindowId};
 use crate::commands;
 use crate::guard;
 use crate::keys::{Key, Name};
 use crate::language;
 use serde_json::{Map, Value, json};
+use std::rc::Rc;
 use std::time::Duration;
 
 pub struct Label {
@@ -20,7 +21,7 @@ pub struct Label {
 
 pub struct Hints {
     view: ViewId,
-    frames: usize,
+    frames: Rc<Vec<Frame>>,
     action: String,
     rapid: bool,
     labels: Vec<Label>,
@@ -71,12 +72,14 @@ fn read(result: Option<String>) -> Value {
     result.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default()
 }
 
+type Placed = Box<dyn FnOnce(&mut App, Option<(f64, f64)>)>;
+
 impl App {
     // ---- Hints ----
 
     pub fn stop_hints(&mut self, window: WindowId) {
         let Some(h) = self.windows.get_mut(&window).and_then(|w| w.hints.take()) else { return };
-        for frame in 0..h.frames {
+        for frame in 0..h.frames.len() {
             self.ask_page(h.view, frame, "br.clear()", |_, _| {});
         }
     }
@@ -98,8 +101,9 @@ impl App {
         let view = self.current(window).ok_or("there is no page")?;
         self.backend.focus(view);
         let id = self.number();
-        let n = self.backend.frames(view).len();
-        let hints = Hints { view, frames: n, action: action.into(), rapid, labels: Vec::new(), typed: String::new(), id };
+        let frames = Rc::new(self.backend.frames(view));
+        let n = frames.len();
+        let hints = Hints { view, frames, action: action.into(), rapid, labels: Vec::new(), typed: String::new(), id };
         self.windows.get_mut(&window).expect("there is a page").hints = Some(hints);
         self.ask_frames(view, n, &format!("br.hints({})", json!(selector)), move |app, found| app.hints_found(window, id, found));
         Ok(())
@@ -118,7 +122,7 @@ impl App {
             return self.message("There is nothing to choose here.");
         }
         let names = labels(h.labels.len(), &letters);
-        let mut frames: Vec<Vec<String>> = vec![Vec::new(); h.frames];
+        let mut frames: Vec<Vec<String>> = vec![Vec::new(); h.frames.len()];
         for (label, name) in h.labels.iter_mut().zip(names) {
             frames[label.frame].push(if capitals { name.to_uppercase() } else { name.clone() });
             label.text = name;
@@ -146,7 +150,7 @@ impl App {
             [i] if h.labels[i].text.to_lowercase() == h.typed => return self.chosen(window, i),
             _ => {}
         }
-        let (view, n, typed) = (h.view, h.frames, h.typed.clone());
+        let (view, n, typed) = (h.view, h.frames.len(), h.typed.clone());
         for frame in 0..n {
             self.ask_page(view, frame, &format!("br.typed({})", json!(typed)), |_, _| {});
         }
@@ -154,27 +158,27 @@ impl App {
 
     fn chosen(&mut self, window: WindowId, i: usize) {
         let Some(h) = self.windows.get_mut(&window).and_then(|w| w.hints.as_mut()) else { return };
-        let (view, rapid, action) = (h.view, h.rapid, h.action.clone());
+        let (view, rapid, action, frames) = (h.view, h.rapid, h.action.clone(), h.frames.clone());
         let Label { frame, index, url, is_editable, .. } = &h.labels[i];
         let (frame, index, url, is_editable) = (*frame, *index, url.clone(), *is_editable);
         h.typed.clear();
         if rapid {
             self.ask_page(view, frame, "br.typed('')", |_, _| {});
-            self.act_on(window, view, frame, index, &url, is_editable, &action);
+            self.act_on(window, view, &frames, frame, index, &url, is_editable, &action);
             return;
         }
         // The labels would be in the way of a click. So they go first, but what was found stays.
-        for other in 0..h.frames {
+        for other in 0..frames.len() {
             self.ask_page(view, other, "br.label([], '', '')", |_, _| {});
         }
-        self.act_on(window, view, frame, index, &url, is_editable, &action);
+        self.act_on(window, view, &frames, frame, index, &url, is_editable, &action);
         if let Some(w) = self.windows.get_mut(&window) {
             w.hints = None;
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn act_on(&mut self, window: WindowId, view: ViewId, frame: usize, index: usize, url: &str, is_editable: bool, action: &str) {
+    fn act_on(&mut self, window: WindowId, view: ViewId, frames: &Rc<Vec<Frame>>, frame: usize, index: usize, url: &str, is_editable: bool, action: &str) {
         let needs_link = matches!(action, "tab" | "background" | "window" | "private" | "yank" | "download" | "prompt") || action.contains("{link}");
         if needs_link && url.is_empty() {
             return self.message("This has no address.");
@@ -185,7 +189,11 @@ impl App {
                 Ok(())
             }
             "follow" => {
-                self.click(view, frame, index);
+                // As if with the mouse where possible, because pages notice the difference.
+                self.place(view, frames, frame, index, move |app, place| match place {
+                    Some((x, y)) => app.backend.click(view, x, y),
+                    None => app.ask_page(view, frame, &format!("br.activate({index})"), |_, _| {}),
+                });
                 Ok(())
             }
             "focus" => {
@@ -193,9 +201,8 @@ impl App {
                 Ok(())
             }
             "hover" => {
-                self.ask_page(view, frame, &format!("br.point({index})"), move |app, place| {
-                    let place = read(place);
-                    if let (0, Some(x), Some(y)) = (frame, place["x"].as_f64(), place["y"].as_f64()) {
+                self.place(view, frames, frame, index, move |app, place| {
+                    if let Some((x, y)) = place {
                         app.backend.hover(view, x, y);
                     }
                 });
@@ -237,16 +244,23 @@ impl App {
         Ok(())
     }
 
-    /// A real click where possible, as pages notice the difference.
-    fn click(&mut self, view: ViewId, frame: usize, index: usize) {
-        self.ask_page(view, frame, &format!("br.point({index})"), move |app, place| {
-            let place = read(place);
-            match (frame, place["x"].as_f64(), place["y"].as_f64()) {
-                (0, Some(x), Some(y)) => app.backend.click(view, x, y),
-                // Where a frame is, only the page knows. Return works like a click for links and buttons.
-                _ => app.ask_page(view, frame, &format!("br.activate({index})"), |_, _| {}),
-            }
-        });
+    /// Where something that was found is in the view.
+    fn place(&mut self, view: ViewId, frames: &Rc<Vec<Frame>>, frame: usize, index: usize, then: impl FnOnce(&mut App, Option<(f64, f64)>) + 'static) {
+        let frames = frames.clone();
+        self.ask_page(view, frame, &format!("br.point({index})"), move |app, place| app.place_outside(view, &frames, frame, place, Box::new(then)));
+    }
+
+    /// Only the document around a frame knows where that is.
+    fn place_outside(&mut self, view: ViewId, frames: &Rc<Vec<Frame>>, frame: usize, place: Option<String>, then: Placed) {
+        let place = read(place);
+        let (Some(x), Some(y)) = (place["x"].as_f64(), place["y"].as_f64()) else { return then(self, None) };
+        if frame == 0 {
+            return then(self, Some((x, y)));
+        }
+        let Frame { parent, place, .. } = frames[frame];
+        let count = frames.iter().skip(1).filter(|f| f.parent == parent).count();
+        let frames = frames.clone();
+        self.ask_page(view, parent, &format!("br.within({place}, {count}, {x}, {y})"), move |app, place| app.place_outside(view, &frames, parent, place, then));
     }
 
     fn focus_field(&mut self, window: WindowId, view: ViewId, frame: usize, code: &str) {
@@ -300,7 +314,7 @@ impl App {
             let score = |v: &Value| (v["focus"] == true, v["password"] == true, v["fields"].as_u64().unwrap_or(0) > 0);
             let best = (0..found.len()).filter(|i| found[*i].is_object()).max_by_key(|i| (score(&found[*i]), std::cmp::Reverse(*i)));
             match best {
-                Some(i) => then(app, i, frames[i].clone()),
+                Some(i) => then(app, i, frames[i].url.clone()),
                 None => app.message("There is no form on this page."),
             }
         });
@@ -308,7 +322,7 @@ impl App {
 
     /// Whether the same document is still there. Numbers of frames are only valid until then.
     fn is_same_frame(&self, view: ViewId, frame: usize, url: &str) -> bool {
-        self.tabs.contains_key(&view) && self.backend.frames(view).get(frame).is_some_and(|u| u == url)
+        self.tabs.contains_key(&view) && self.backend.frames(view).get(frame).is_some_and(|f| f.url == url)
     }
 
     pub fn fill(&mut self, window: WindowId) -> Result<(), String> {
@@ -371,7 +385,7 @@ impl App {
         } else {
             format!("This entry is for {entry}, and not for this site. Fill it in here?")
         };
-        let who = guard::origin(&self.backend.frames(view).get(frame).cloned().unwrap_or_default()).unwrap_or_default();
+        let who = guard::origin(&self.backend.frames(view).get(frame).cloned().unwrap_or_default().url).unwrap_or_default();
         self.ask(Ok(view), &who, &question, super::line::choice(&[('n', "no", "no"), ('y', "yes", "")]), "", move |app, answer| {
             if answer.is_some_and(|a| a != "no") {
                 fill(app);
@@ -432,7 +446,7 @@ impl App {
         let frames = self.backend.frames(view);
         self.ask_frames(view, frames.len(), "document.hasFocus() ? br.text() : null", move |app, found| {
             match found.into_iter().map(read).enumerate().find(|(_, v)| v.is_string()) {
-                Some((i, v)) => then(app, i, frames[i].clone(), text(&v)),
+                Some((i, v)) => then(app, i, frames[i].url.clone(), text(&v)),
                 None => app.message("The cursor is not in a text field."),
             }
         });

@@ -8,14 +8,19 @@
     const ask = (...parts) => {
         const request = new XMLHttpRequest();
         request.open('POST', '@SCHEME@:ask', false);
-        request.send(stringify([parts[0], @VIEW@, ...parts.slice(1)]));
+        request.send(stringify(parts));
         return request.responseText;
     };
+    const top = () => {
+        const all = location.ancestorOrigins;
+        return all.length ? all[all.length - 1] : '';
+    };
+    const note = (what, data) => ask('note', location.href, top(), what, data);
     window['@BRIDGE@'] = {
         frame: (token, href, origin, top) => ask('frame', href, origin, top),
         generic: (token, href, origin, top, names) => ask('generic', href, origin, top, names),
-        blocked: (token, url) => parse(ask('blocked', url)),
-        report: (token, report) => ask('report', report),
+        blocked: (token, url) => parse(ask('blocked', location.href, top(), url)),
+        report: (token, report) => ask('report', location.href, top(), report),
     };
 
     // ---- Text fields ----
@@ -34,10 +39,10 @@
         if (!event.isTrusted || event.button) return;
         const target = event.composedPath()[0];
         const label = target.closest?.('label');
-        ask('note', 'click', isEditable(target) || isEditable(label?.control));
+        note('click', isEditable(target) || isEditable(label?.control));
     }, true);
     addEventListener('focusin', event => {
-        if (isEditable(event.composedPath()[0])) ask('note', 'focus', true);
+        if (document.hasFocus() && isEditable(event.composedPath()[0])) note('focus', true);
     }, true);
 
     // ---- Hints ----
@@ -259,7 +264,7 @@
         const result = {};
         if (root) {
             for (const [key, e] of named(root)) {
-                const value = e.type === 'checkbox' ? (e.checked ? 'on' : '') : e.value;
+                const value = e.type === 'checkbox' ? (e.checked ? e.value : '') : e.value;
                 if (value) result[key] = value;
             }
         }
@@ -365,6 +370,16 @@
         hints, label, typed, clear, scroll, form, contents, fill, text, setText, selection, address,
         point: i => found[i] && found[i].e.isConnected ? point(found[i].e) : null,
         focus: i => found[i] ? focus(found[i].e) : false,
+        // Where a place in the nth of these frames is in this document, unless something covers it.
+        within: (n, count, x, y) => {
+            const inner = window.length === count ? window[n] : null;
+            const e = inner && all('iframe, frame, object, embed').find(e => e.contentWindow === inner);
+            if (!e) return null;
+            const r = e.getBoundingClientRect(), style = getComputedStyle(e);
+            const left = r.left + (e.clientLeft + parseFloat(style.paddingLeft) + x) * (r.width / e.offsetWidth);
+            const top = r.top + (e.clientTop + parseFloat(style.paddingTop) + y) * (r.height / e.offsetHeight);
+            return at(left, top) === e ? { x: left, y: top } : null;
+        },
         activate: i => {
             const e = found[i]?.e;
             if (!e) return;

@@ -54,7 +54,6 @@ pub struct Tab {
     /// An address that could not be loaded, and why.
     failed: Option<(String, String)>,
     /// The address without encryption that was replaced by one with it.
-    instead_of: Option<String>,
     /// To be loaded when the tab is shown for the first time.
     later: Option<String>,
     scroll: Option<i32>,
@@ -160,7 +159,7 @@ pub struct App {
     replies: HashMap<u64, Replied>,
     gathers: HashMap<u64, Gather>,
     timers: HashMap<u64, Then>,
-    clearing: HashMap<u64, BTreeSet<String>>,
+    clearing: HashMap<u64, (BTreeSet<String>, bool)>,
     work: (mpsc::Sender<Done>, mpsc::Receiver<Done>),
     downloads: Vec<Download>,
     closed: Vec<(String, String)>,
@@ -483,7 +482,11 @@ impl App {
         let view = self.id();
         let private = self.windows[&window].private;
         let profile = if private { Profile::Private } else { Profile::Normal };
-        self.backend.open_view(view, window, profile, &self.scripts(view));
+        // The names of private pages change when the last one was closed, like everything else.
+        if !self.tabs.values().any(|t| t.private == private) {
+            self.backend.scripts(profile, &self.scripts());
+        }
+        self.backend.open_view(view, window, profile);
         self.tabs.insert(view, Tab { window, private, opener, zoom: 100, ..Tab::default() });
         let is_next = self.set("tab.position") == "next";
         let tabs = &self.tabs;
@@ -500,11 +503,12 @@ impl App {
         view
     }
 
-    fn scripts(&self, view: ViewId) -> Vec<Script> {
-        let random = || format!("x{}", crate::random_hex());
-        let (bridge, token) = (random(), random());
-        let (page, own) = browser_core::engine::Engine::page_scripts(&bridge, &token);
-        let ours = include_str!("page.js").replace("@SCHEME@", &self.guard.scheme).replace("@VIEW@", &view.to_string()).replace("@BRIDGE@", &bridge);
+    fn scripts(&self) -> Vec<Script> {
+        let bridge = format!("x{}", crate::random_hex());
+        let key = crate::random_hex();
+        let part = |i: usize| u32::from_str_radix(&key[i * 8..][..8], 16).expect("these are digits");
+        let (page, own) = browser_core::engine::Engine::page_scripts(&bridge, [part(0), part(1)]);
+        let ours = include_str!("page.js").replace("@SCHEME@", &self.guard.scheme).replace("@BRIDGE@", &bridge);
         // What is for the page has to listen before the other one speaks.
         vec![Script { code: page, world: World::Page }, Script { code: format!("{ours}\n{own}"), world: World::Own }]
     }
@@ -537,8 +541,6 @@ impl App {
     fn load(&mut self, view: ViewId, url: &str) {
         let Some(tab) = self.tabs.get_mut(&view) else { return };
         tab.failed = None;
-        tab.instead_of = None;
-        tab.title.clear();
         tab.loading = true;
         tab.progress = 0;
         if tab.url.is_empty() {
@@ -698,8 +700,10 @@ impl App {
         }
         for note in self.guard.take_notes() {
             let on = note.data.as_bool().unwrap_or(false);
-            let Some(window) = self.tabs.get(&note.view).map(|t| t.window) else { continue };
-            let is_current = self.windows.get(&window).is_some_and(|w| w.current == note.view);
+            // Only what someone can type into can have done that.
+            let window = self.active;
+            let Some(view) = self.windows.get(&window).map(|w| w.current) else { continue };
+            let is_current = guard::origin(&self.guard.shown(view)) == guard::origin(&note.page);
             let setting = if note.what == "click" { "insert.on-click" } else { "insert.on-focus" };
             if !is_current || !self.config.settings.is(setting) {
                 continue;
@@ -722,17 +726,13 @@ impl App {
                 tab.progress = 0;
             }
             ViewEvent::Progress(p) => tab.progress = p,
-            ViewEvent::Finished(_) => {
-                tab.loading = false;
-                if tab.failed.is_none() {
-                    tab.instead_of = None;
-                }
-            }
+            ViewEvent::Finished(_) => tab.loading = false,
             ViewEvent::Url(url) => self.moved(view, url),
             ViewEvent::Title(title) => {
                 let url = tab.url.clone();
                 // Until there is a title, the engine says the address.
-                if tab.failed.is_none() && !url.ends_with(&title) {
+                let is_address = url == title || url.split_once("://").is_some_and(|(_, rest)| rest == title);
+                if tab.failed.is_none() && !is_address {
                     tab.title = title.clone();
                     if !tab.private {
                         self.visit(&url, &title);
@@ -805,7 +805,13 @@ impl App {
             tab.loading = false;
             return;
         }
-        let without = tab.instead_of.take().filter(|from| guard::encrypted(from) == url);
+        let without = self.guard.instead_of(&url);
+        if kind == Failure::Unseen {
+            return match without {
+                Some(from) => self.ask_insecure(view, from, false),
+                None => self.message(format!("{url} was not loaded")),
+            };
+        }
         if let Some(from) = without
             && matches!(kind, Failure::Connection | Failure::Certificate | Failure::Other)
         {
@@ -921,6 +927,7 @@ pub struct Shell {
     jobs: RefCell<VecDeque<Job>>,
     guard: Arc<Guard>,
     backend: Rc<dyn Backend>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 enum Job {
@@ -930,7 +937,7 @@ enum Job {
 
 impl Shell {
     pub fn new(app: App) -> Self {
-        Self { jobs: RefCell::default(), guard: app.guard.clone(), backend: app.backend.clone(), app: RefCell::new(app) }
+        Self { jobs: RefCell::default(), guard: app.guard.clone(), backend: app.backend.clone(), wake: app.backend.waker(), app: RefCell::new(app) }
     }
 
     fn add(&self, job: Job) {
@@ -940,6 +947,16 @@ impl Shell {
 
     pub fn act(&self, then: impl FnOnce(&mut App) + 'static) {
         self.add(Job::Do(Box::new(then)));
+    }
+
+    /// For when the engine is in the middle of something. Nothing may happen to its pages then.
+    fn later(&self, job: Job) {
+        self.jobs.borrow_mut().push_back(job);
+        (self.wake)();
+    }
+
+    fn act_later(&self, then: impl FnOnce(&mut App) + 'static) {
+        self.later(Job::Do(Box::new(then)));
     }
 
     /// Does everything that is waiting, unless something is being done already.
@@ -968,7 +985,10 @@ impl Handler for Shell {
         if let Event::View(view, ViewEvent::Url(url)) = &event {
             self.guard.shows(*view, url);
         }
-        self.add(Job::Event(event));
+        match event {
+            Event::View(..) | Event::Reply { .. } | Event::Question { .. } | Event::Download { .. } | Event::DownloadChanged { .. } | Event::Cleared { .. } => self.later(Job::Event(event)),
+            _ => self.add(Job::Event(event)),
+        }
     }
 
     fn key(&self, window: WindowId, key: &Key) -> bool {
@@ -990,21 +1010,12 @@ impl Handler for Shell {
             }
             Step::GoOn => true,
             Step::Refuse => false,
-            Step::Encrypt(instead) => {
-                self.act(move |app| {
-                    app.load(view, &instead);
-                    if let Some(tab) = app.tabs.get_mut(&view) {
-                        tab.instead_of = Some(url);
-                    }
-                });
-                false
-            }
             Step::Insecure => {
-                self.act(move |app| app.ask_insecure(view, url, true));
+                self.act_later(move |app| app.ask_insecure(view, url, true));
                 false
             }
             Step::External => {
-                self.act(move |app| app.external(view, &url));
+                self.act_later(move |app| app.external(view, &url));
                 false
             }
         }
@@ -1014,7 +1025,7 @@ impl Handler for Shell {
         let opener = self.guard.shown(view);
         if let Err(reason) = self.guard.popup(&opener, url) {
             let text = format!("blocked a new window: {url} ({reason})");
-            self.act(move |app| app.message(text));
+            self.act_later(move |app| app.message(text));
             return None;
         }
         let mut app = self.app.try_borrow_mut().ok()?;
@@ -1027,7 +1038,7 @@ impl Handler for Shell {
         };
         let new = app.open_tab(window, Some(view), target == Target::Background);
         drop(app);
-        self.work();
+        (self.wake)();
         Some(new)
     }
 

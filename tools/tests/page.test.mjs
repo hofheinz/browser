@@ -13,7 +13,7 @@ const { chromium } = (() => {
 })();
 
 const SCRIPT = readFileSync(new URL('../../core/browser-core/resources/page.js', import.meta.url), 'utf8')
-    .replaceAll('@BRIDGE@', 'theBridge').replaceAll('@TOKEN@', 'secret')
+    .replaceAll('@BRIDGE@', 'theBridge').replaceAll('@TOKEN@', 'secret').replace('@PART@', 'all').replace('@KEY0@', '1').replace('@KEY1@', '2')
     .replace('@SCRIPTLETS@', () => 'function setX(v){window.x=v} function bad(){throw 1} return {setX,bad};');
 
 let server, browser, origin, other;

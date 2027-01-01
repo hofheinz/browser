@@ -21,7 +21,7 @@ impl App {
     /// Deletes what sites have stored that are not open any more, unless it may stay.
     pub fn forget_closed_sites(&mut self) {
         let open: BTreeSet<&String> = self.tabs.values().filter(|t| !t.private).flat_map(|t| &t.sites).collect();
-        let closed: BTreeSet<String> = self.guard.stored_sites().into_iter().filter(|s| !open.contains(s)).collect();
+        let closed: BTreeSet<String> = self.guard.stored_sites(false).into_iter().filter(|s| !open.contains(s)).collect();
         if !closed.is_empty() {
             self.clear_sites(closed, false);
         }
@@ -38,19 +38,19 @@ impl App {
             }
         }
         if origins.is_empty() {
-            return self.guard.forget(&sites);
+            return self.guard.forget(&sites, all);
         }
         let id = self.number();
-        self.clearing.insert(id, sites);
+        self.clearing.insert(id, (sites, all));
         self.backend.clear(Profile::Normal, &origins, id);
     }
 
     pub fn cleared(&mut self, id: u64, done: bool) {
-        let Some(mut sites) = self.clearing.remove(&id) else { return };
+        let Some((mut sites, all)) = self.clearing.remove(&id) else { return };
         if done {
             // A site that was opened again in the meantime can have stored something new.
             sites.retain(|s| !self.tabs.values().any(|t| !t.private && t.sites.contains(s)));
-            self.guard.forget(&sites);
+            self.guard.forget(&sites, all);
         } else if !self.quitting {
             self.error("The data of a site could not be deleted. This is tried again later.");
         }
@@ -80,7 +80,7 @@ impl App {
                 self.clear_sites(BTreeSet::from([site]), true);
             }
             "all" => {
-                let mut sites: BTreeSet<String> = self.guard.stored_sites().into_iter().collect();
+                let mut sites: BTreeSet<String> = self.guard.stored_sites(true).into_iter().collect();
                 // Cookies that may stay are not in that list.
                 for c in self.backend.cookies(Profile::Normal) {
                     sites.insert(guard::site(&format!("https://{}/", c.domain.trim_start_matches('.'))));

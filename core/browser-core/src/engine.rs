@@ -407,13 +407,13 @@ impl Engine {
 
     /// The script to register in every WebView, under names that pages cannot guess.
     pub fn page_script(bridge: &str, token: &str) -> String {
-        page_script("all", bridge, token, scriptlet_library())
+        page_script("all", bridge, token, [0; 2], scriptlet_library())
     }
 
     /// The same in two parts, for engines where scripts can run apart from those of the page. The
-    /// first one has to run among the scripts of the page, and before the second one.
-    pub fn page_scripts(bridge: &str, token: &str) -> (String, String) {
-        (page_script("page", bridge, token, scriptlet_library()), page_script("own", bridge, token, ""))
+    /// first one has to run among the scripts of the page, and before the second one. The key is random.
+    pub fn page_scripts(bridge: &str, key: [u32; 2]) -> (String, String) {
+        (page_script("page", "", "", key, scriptlet_library()), page_script("own", bridge, "", key, ""))
     }
 
     // ---- Filter lists ----
@@ -941,11 +941,13 @@ fn fetch(http: &dyn Http, url: &str, tag: &str) -> Result<Option<(String, String
     Err("too many redirects".into())
 }
 
-fn page_script(part: &str, bridge: &str, token: &str, scriptlets: &str) -> String {
+fn page_script(part: &str, bridge: &str, token: &str, key: [u32; 2], scriptlets: &str) -> String {
     include_str!("../resources/page.js")
         .replace("@PART@", part)
         .replace("@BRIDGE@", bridge)
         .replace("@TOKEN@", token)
+        .replace("@KEY0@", &key[0].to_string())
+        .replace("@KEY1@", &key[1].to_string())
         .replace("@SCRIPTLETS@", scriptlets)
 }
 
@@ -1313,9 +1315,9 @@ mod tests {
 
     #[test]
     fn page_scripts_are_two_halves() {
-        let (page, own) = Engine::page_scripts("b1", "t1");
+        let (page, own) = Engine::page_scripts("b1", [7, 8]);
         for s in [&page, &own] {
-            assert!(!s.contains('@') || !["@PART@", "@BRIDGE@", "@TOKEN@", "@SCRIPTLETS@"].iter().any(|n| s.contains(n)));
+            assert!(!s.contains('@') || !["@PART@", "@BRIDGE@", "@TOKEN@", "@KEY0@", "@KEY1@", "@SCRIPTLETS@"].iter().any(|n| s.contains(n)));
         }
         assert!(page.len() > 100_000 && own.len() < 50_000);
         assert!(page.contains("const part = 'page'") && own.contains("const part = 'own'"));

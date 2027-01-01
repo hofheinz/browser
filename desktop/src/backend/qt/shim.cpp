@@ -49,7 +49,9 @@
 
 #include <map>
 #include <memory>
+#include <set>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
@@ -401,6 +403,8 @@ class Page : public QWebEnginePage {
 public:
     Page(QWebEngineProfile *p, QObject *parent, uint32_t view) : QWebEnginePage(p, parent), view(view) {}
     uint32_t view;
+    // What it is about to show.
+    QUrl next;
 
 protected:
     static QByteArray origin(const QUrl &u) { return utf8(u.adjusted(QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment | QUrl::RemoveUserInfo)); }
@@ -436,6 +440,7 @@ struct View {
     Page *page;
     QWebEngineView *widget;
     QList<QWebEngineFrame> frames;
+    QList<std::pair<size_t, size_t>> places;
 };
 std::unordered_map<uint32_t, View> views;
 
@@ -461,10 +466,20 @@ void connectPage(Page *p) {
         emitEvent(EventFinished, id, ok);
         reportScroll(id);
     });
-    QObject::connect(p, &P::loadingChanged, p, [id](const QWebEngineLoadingInfo &i) {
+    QObject::connect(p, &P::loadingChanged, p, [id, p](const QWebEngineLoadingInfo &i) {
+        if (i.status() == QWebEngineLoadingInfo::LoadStartedStatus) return;
+        // If a page has still been loading, its end hides that the next one could not be loaded.
+        const QUrl next = std::exchange(p->next, {});
+        const auto same = [&](const QUrl &u) { return u.matches(next, QUrl::RemoveFragment); };
+        if (next.isValid() && i.status() == QWebEngineLoadingInfo::LoadSucceededStatus && !same(i.url()) && !same(p->url()) && !i.isDownload()) {
+            emitEvent(EventFailed, id, -1, 0, {}, utf8(next));
+        }
         if (i.status() == QWebEngineLoadingInfo::LoadFailedStatus) emitEvent(EventFailed, id, i.errorDomain(), i.errorCode(), i.errorString().toUtf8(), utf8(i.url()));
     });
-    QObject::connect(p, &P::urlChanged, p, [id](const QUrl &u) { emitEvent(EventUrl, id, 0, 0, utf8(u)); });
+    QObject::connect(p, &P::urlChanged, p, [id, p](const QUrl &u) {
+        if (u.matches(p->next, QUrl::RemoveFragment)) p->next.clear();
+        emitEvent(EventUrl, id, 0, 0, utf8(u));
+    });
     QObject::connect(p, &P::titleChanged, p, [id](const QString &t) { emitEvent(EventTitle, id, 0, 0, t.toUtf8()); });
     QObject::connect(p, &P::linkHovered, p, [id](const QString &u) { emitEvent(EventHover, id, 0, 0, u.toUtf8()); });
     QObject::connect(p, &P::scrollPositionChanged, p, [id] { reportScroll(id); });
@@ -480,9 +495,11 @@ void connectPage(Page *p) {
     QObject::connect(p, &P::windowCloseRequested, p, [id] { emitEvent(EventCloseView, id); });
     QObject::connect(p, &P::printRequested, p, [id] { emitEvent(EventPrint, id); });
     QObject::connect(p, &P::pdfPrintingFinished, p, [id](const QString &path, bool ok) { emitEvent(EventPrinted, id, ok, 0, path.toUtf8()); });
-    QObject::connect(p, &P::navigationRequested, p, [id](QWebEngineNavigationRequest &r) {
+    QObject::connect(p, &P::navigationRequested, p, [id, p](QWebEngineNavigationRequest &r) {
         const QByteArray target = utf8(r.url());
-        if (call.navigate(id, text(target), r.navigationType(), r.isMainFrame(), r.isUserInitiated())) r.accept(); else r.reject();
+        if (!call.navigate(id, text(target), r.navigationType(), r.isMainFrame(), r.isUserInitiated())) return r.reject();
+        if (r.isMainFrame() && !r.url().matches(p->url(), QUrl::RemoveFragment)) p->next = r.url();
+        r.accept();
     });
     QObject::connect(p, &P::newWindowRequested, p, [id](QWebEngineNewWindowRequest &r) {
         const QByteArray target = utf8(r.requestedUrl());
@@ -607,7 +624,9 @@ void sendMouse(const View *v, QEvent::Type type, QPointF at, Qt::MouseButton b) 
 // opens them, invisibly, for an empty page.
 class Cleaner : public QObject {
 public:
+    static inline std::set<Cleaner *> all;
     Cleaner(QWebEngineProfile *p, const QStringList &origins, uint64_t id) : QObject(qApp), id(id), total(int(origins.size())) {
+        all.insert(this);
         // Not a `Page`: nothing here belongs to a tab.
         subject = new QWebEnginePage(p, this);
         tools = new QWebEnginePage(p, this);
@@ -635,6 +654,7 @@ public:
         connect(&poll, &QTimer::timeout, this, &Cleaner::look);
         poll.start();
     }
+    ~Cleaner() override { all.erase(this); }
 
 private:
     void look() {
@@ -709,6 +729,7 @@ int32_t br_run(Text name, const Setup *setup, const Callbacks *callbacks) {
     const int result = app.exec();
     app.removeEventFilter(keys);
     // In this order: pages need their profile, and profiles the application.
+    while (!Cleaner::all.empty()) delete *Cleaner::all.begin();
     for (auto &[id, v] : views) delete v.widget; // with its page
     views.clear();
     for (auto &[id, w] : windows) delete w;
@@ -784,6 +805,9 @@ void br_window_open(uint32_t id) {
 }
 void br_window_close(uint32_t id) {
     if (Window *w = window(id)) {
+        std::vector<uint32_t> inside;
+        for (const auto &[viewId, v] : views) if (v.window == id) inside.push_back(viewId);
+        for (uint32_t v : inside) br_view_close(v);
         windows.erase(id);
         w->closing = true;
         w->close();
@@ -856,13 +880,10 @@ void br_input_hide(uint32_t id) {
     }
 }
 
-void br_view_open(uint32_t id, uint32_t windowId, uint32_t profileId, const Script *scripts, size_t count) {
-    Window *w = window(windowId);
-    if (!w) return;
-    Profile &p = profile(profileId);
-    p.views++;
-    auto *widget = new QWebEngineView(w);
-    auto *page = new Page(p.engine, widget, id);
+// The scripts of a single page would not run in frames that have a process of their own.
+void br_scripts(uint32_t profileId, const Script *scripts, size_t count) {
+    QWebEngineScriptCollection *all = profile(profileId).engine->scripts();
+    all->clear();
     for (size_t i = 0; i < count; i++) {
         QWebEngineScript s;
         s.setName(QString::number(i));
@@ -870,9 +891,17 @@ void br_view_open(uint32_t id, uint32_t windowId, uint32_t profileId, const Scri
         s.setWorldId(scripts[i].world);
         s.setInjectionPoint(QWebEngineScript::DocumentCreation);
         s.setRunsOnSubFrames(true);
-        page->scripts().insert(s);
+        all->insert(s);
     }
-    views[id] = {id, windowId, profileId, page, widget, {}};
+}
+void br_view_open(uint32_t id, uint32_t windowId, uint32_t profileId) {
+    Window *w = window(windowId);
+    if (!w) return;
+    Profile &p = profile(profileId);
+    p.views++;
+    auto *widget = new QWebEngineView(w);
+    auto *page = new Page(p.engine, widget, id);
+    views[id] = {id, windowId, profileId, page, widget, {}, {}};
     connectPage(page);
     widget->setPage(page);
     widget->setContextMenuPolicy(Qt::NoContextMenu);
@@ -979,8 +1008,18 @@ size_t br_frames(uint32_t id) {
     View *v = find(id);
     if (!v) return 0;
     v->frames = {v->page->mainFrame()};
-    for (qsizetype i = 0; i < v->frames.size() && i < 200; i++) v->frames += v->frames[i].children();
+    v->places = {{0, 0}};
+    for (qsizetype i = 0; i < v->frames.size() && i < 200; i++) {
+        const QList<QWebEngineFrame> inner = v->frames[i].children();
+        for (size_t n = 0; n < size_t(inner.size()); n++) v->places.append({size_t(i), n});
+        v->frames += inner;
+    }
     return size_t(v->frames.size());
+}
+size_t br_frame_place(uint32_t id, size_t frame, bool parent) {
+    View *v = find(id);
+    if (!v || frame >= size_t(v->places.size())) return 0;
+    return parent ? v->places[qsizetype(frame)].first : v->places[qsizetype(frame)].second;
 }
 void br_frame_url(uint32_t id, size_t frame, void *to, Sink sink) {
     View *v = find(id);
@@ -991,7 +1030,7 @@ void br_script(uint32_t id, size_t frame, uint32_t world, Text code, uint64_t re
     if (!v) return;
     const auto answer = [reply, frame](const QVariant &r) {
         if (!reply) return;
-        const QByteArray json = r.typeId() == QMetaType::QString ? r.toString().toUtf8() : QJsonDocument(QJsonArray{QJsonValue::fromVariant(r)}).toJson(QJsonDocument::Compact).slice(1).chopped(1);
+        const QByteArray json = QJsonDocument(QJsonArray{QJsonValue::fromVariant(r)}).toJson(QJsonDocument::Compact).slice(1).chopped(1);
         emitEvent(EventReply, reply, int64_t(frame), r.isValid(), json);
     };
     if (frame == 0) return v->page->runJavaScript(string(code), world, answer);

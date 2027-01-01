@@ -105,7 +105,8 @@ unsafe extern "C" {
     safe fn br_input_show(window: u32, area: u8, line: i32, x: i32, width: i32, secret: bool, foreground: u32, background: u32);
     fn br_input_set(window: u32, text: Text, cursor: i32, selected: i32);
     safe fn br_input_hide(window: u32);
-    fn br_view_open(view: u32, window: u32, profile: u32, scripts: *const RawScript, count: usize);
+    fn br_scripts(profile: u32, scripts: *const RawScript, count: usize);
+    safe fn br_view_open(view: u32, window: u32, profile: u32);
     safe fn br_view_move(view: u32, window: u32);
     safe fn br_view_close(view: u32);
     safe fn br_view_show(window: u32, view: u32);
@@ -121,6 +122,7 @@ unsafe extern "C" {
     safe fn br_mute(view: u32, on: bool);
     safe fn br_frames(view: u32) -> usize;
     fn br_frame_url(view: u32, frame: usize, to: *mut c_void, sink: Sink);
+    safe fn br_frame_place(view: u32, frame: usize, parent: bool) -> usize;
     fn br_script(view: u32, frame: usize, world: u32, code: Text, reply: u64);
     fn br_find(view: u32, text: Text, backward: bool, exact: bool);
     safe fn br_click(view: u32, x: f64, y: f64);
@@ -342,6 +344,7 @@ extern "C" fn on_event(kind: i32, id: u64, a: i64, b: i64, s: Text, t: Text) {
 /// From `QWebEngineLoadingInfo::ErrorDomain` and Chromium's error codes.
 fn failure(domain: i64, code: i64) -> Failure {
     match (domain, code) {
+        (-1, _) => Failure::Unseen,
         (_, -3) => Failure::Stopped,
         (_, -20 | -27..=-25 | -30) => Failure::Blocked,
         (7, _) => Failure::Status,
@@ -454,7 +457,8 @@ pub fn run(setup: Setup, guard: Arc<dyn Guard>, start: Start) -> i32 {
     let mut flags = vec!["--site-per-process".to_string()];
     flags.extend(setup.flags);
     // SAFETY: no other threads have been started yet that could read the environment.
-    unsafe { std::env::set_var("QTWEBENGINE_CHROMIUM_FLAGS", flags.join(" ")) };
+    let quoted: Vec<String> = flags.iter().map(|f| format!("\"{}\"", f.replace('"', "\"\"\""))).collect();
+    unsafe { std::env::set_var("QTWEBENGINE_CHROMIUM_FLAGS", quoted.join(" ")) };
     START.set(Some(start));
     let _ = GUARD.set(guard);
     let (storage, cache) = (setup.storage.to_string_lossy(), setup.cache.to_string_lossy());
@@ -567,9 +571,12 @@ impl Backend for Qt {
         br_input_hide(window);
     }
 
-    fn open_view(&self, view: ViewId, window: WindowId, p: Profile, scripts: &[Script]) {
+    fn scripts(&self, p: Profile, scripts: &[Script]) {
         let raw: Vec<RawScript> = scripts.iter().map(|s| RawScript { code: Text::new(&s.code), world: world(s.world) }).collect();
-        unsafe { br_view_open(view, window, profile(p), raw.as_ptr(), raw.len()) }
+        unsafe { br_scripts(profile(p), raw.as_ptr(), raw.len()) }
+    }
+    fn open_view(&self, view: ViewId, window: WindowId, p: Profile) {
+        br_view_open(view, window, profile(p));
     }
     fn move_view(&self, view: ViewId, window: WindowId) {
         br_view_move(view, window);
@@ -614,8 +621,13 @@ impl Backend for Qt {
     fn mute(&self, view: ViewId, on: bool) {
         br_mute(view, on);
     }
-    fn frames(&self, view: ViewId) -> Vec<String> {
-        (0..br_frames(view)).map(|i| collect(|to, sink| unsafe { br_frame_url(view, i, to, sink) })).collect()
+    fn frames(&self, view: ViewId) -> Vec<Frame> {
+        let frame = |i| Frame {
+            url: collect(|to, sink| unsafe { br_frame_url(view, i, to, sink) }),
+            parent: br_frame_place(view, i, true),
+            place: br_frame_place(view, i, false),
+        };
+        (0..br_frames(view)).map(frame).collect()
     }
     fn script(&self, view: ViewId, frame: usize, w: World, code: &str, reply: u64) {
         unsafe { br_script(view, frame, world(w), Text::new(code), reply) }
