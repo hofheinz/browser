@@ -1,0 +1,11 @@
+[package]
+name = "browser-bookmarks"
+description = "Shows and changes the bookmarks of the browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+browser-core = { path = "../../core/browser-core" }
+serde_json = { version = "1", features = ["preserve_order"] }

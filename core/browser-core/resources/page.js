@@ -7,6 +7,10 @@
 // Page scripts share the global object with this one. Whatever is needed later is therefore
 // captured now, and nothing is left behind on `window`.
 //
+// Engines that can keep scripts apart get it twice: the part "own" runs where the page can neither see
+// nor change it, asks the app, and does most of the work. The part "page" does what needs the objects
+// of the page, and learns from the other one what that is, still before any script of the page.
+//
 // There is one exception. If a page creates a frame, the frame first contains an empty document,
 // whose `window` stays the same when a document of the same site is loaded. The page can have
 // changed everything there before this script runs, and even get the token. So the app does not
@@ -17,10 +21,18 @@ const scriptlets = () => {
 };
 (() => {
     'use strict';
+    const part = '@PART@';
+    const { parse, stringify } = JSON;
+    if (part === 'page') {
+        document.addEventListener('@TOKEN@', event => {
+            event.stopImmediatePropagation();
+            inPage(parse(event.detail));
+        }, { once: true, capture: true });
+        return;
+    }
     const bridge = window['@BRIDGE@'];
     delete window['@BRIDGE@'];
     if (!bridge) return;
-    const { parse, stringify } = JSON;
 
     const ancestors = location.ancestorOrigins;
     const depth = ancestors ? ancestors.length : 0;
@@ -33,13 +45,21 @@ const scriptlets = () => {
         return;
     }
 
-    if (plan.noStorage) denyStorage();
+    if (part === 'all') {
+        inPage(plan);
+    } else {
+        document.dispatchEvent(new CustomEvent('@TOKEN@', { detail: stringify({ noStorage: plan.noStorage, calls: plan.calls }) }));
+    }
     addPolicies(plan.csp);
-    if (plan.calls.length) runScriptlets(plan.calls);
     if (plan.invert) invert();
     if (plan.filter) {
         hideElements();
         hideBlocked();
+    }
+
+    function inPage({ noStorage, calls }) {
+        if (noStorage) denyStorage();
+        if (calls.length) runScriptlets(calls);
     }
 
     // The page behaves as if the user had blocked storage in Chrome: access throws.

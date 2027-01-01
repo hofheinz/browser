@@ -1,0 +1,554 @@
+//! Decides what pages may load, run and store, by asking the rules and filters of the shared core.
+//!
+//! The engine asks from several threads, so nothing here refers to windows or tabs.
+
+use crate::backend::{self, Going, Navigation, PageSettings, Profile, Reply, Request, RequestType, Verdict, ViewId};
+use crate::config;
+use browser_core::engine::Engine;
+use browser_core::filters::Replacement;
+use browser_core::host;
+use browser_core::policy::{Incoming, Location, PagePlan, Reason};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// The registrable domain of an address, or its whole host.
+pub fn site(url: &str) -> String {
+    host::site(host::of_url(url).unwrap_or("")).to_string()
+}
+
+/// Scheme, host and port.
+pub fn origin(url: &str) -> Option<String> {
+    if !is_web(url) {
+        return None;
+    }
+    let (_, host, _) = crate::bars::parts(url);
+    let (scheme, usual) = if url.starts_with("https") { ("https", ":443") } else { ("http", ":80") };
+    Some(format!("{scheme}://{}", host.strip_suffix(usual).unwrap_or(host).to_ascii_lowercase()))
+}
+
+/// Whether the address is this computer, which needs no encryption.
+fn is_local(url: &str) -> bool {
+    let name = host::of_url(url).unwrap_or("");
+    name == "localhost" || name.ends_with(".localhost") || name.starts_with("127.") || name == "::1" || name == "[::1]"
+}
+
+/// What happened to a request.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub url: String,
+    pub kind: RequestType,
+    pub blocked: bool,
+    pub reason: String,
+}
+
+#[derive(Default)]
+struct PageLog {
+    blocked: usize,
+    entries: VecDeque<Entry>,
+}
+
+const MAX_PAGES: usize = 60;
+const MAX_ENTRIES: usize = 500;
+
+/// Requests by page, the latest pages last.
+#[derive(Default)]
+struct Log(Vec<(String, PageLog)>);
+
+fn page_key(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+impl Log {
+    fn begin(&mut self, page: &str) {
+        let key = page_key(page);
+        self.0.retain(|(p, _)| p != key);
+        if self.0.len() >= MAX_PAGES {
+            self.0.remove(0);
+        }
+        self.0.push((key.into(), PageLog::default()));
+    }
+
+    fn add(&mut self, page: &str, entry: Entry) {
+        let key = page_key(page);
+        if !self.0.iter().any(|(p, _)| p == key) {
+            self.begin(page);
+        }
+        if let Some((_, log)) = self.0.iter_mut().find(|(p, _)| p == key) {
+            log.blocked += usize::from(entry.blocked);
+            if log.entries.len() >= MAX_ENTRIES {
+                log.entries.pop_front();
+            }
+            log.entries.push_back(entry);
+        }
+    }
+}
+
+/// Origins that may have stored something, by the site of the page where they did. A copy is on
+/// the disk while the browser runs, so that the data can still be deleted after a crash.
+struct Stored {
+    path: PathBuf,
+    sites: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Stored {
+    fn load(path: PathBuf) -> Self {
+        let mut stored = Self { path, sites: BTreeMap::new() };
+        for line in std::fs::read_to_string(&stored.path).unwrap_or_default().lines() {
+            if let Some((site, origin)) = line.split_once(' ') {
+                stored.sites.entry(site.into()).or_default().insert(origin.into());
+            }
+        }
+        stored
+    }
+
+    fn save(&self) {
+        if self.sites.is_empty() {
+            let _ = std::fs::remove_file(&self.path);
+            return;
+        }
+        let text: String = self.sites.iter().flat_map(|(s, all)| all.iter().map(move |o| format!("{s} {o}\n"))).collect();
+        if let Err(e) = config::write(&self.path, text.as_bytes()) {
+            eprintln!("{}: {e}", self.path.display());
+        }
+    }
+}
+
+/// Something a script of ours has to say to the browser.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub view: ViewId,
+    pub what: String,
+    pub data: Value,
+}
+
+/// What to do with a page that is about to load.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    Go(PageSettings),
+    /// A frame: nothing to change.
+    GoOn,
+    Refuse,
+    /// First try this address, which is encrypted.
+    Encrypt(String),
+    /// Form data would be sent without encryption.
+    Insecure,
+    /// For another program.
+    External,
+}
+
+pub struct Guard {
+    pub engine: Engine,
+    /// Scheme of the address of our scripts' questions.
+    pub scheme: String,
+    /// What each view shows or is about to show.
+    views: Mutex<HashMap<ViewId, String>>,
+    log: Mutex<Log>,
+    stored: Mutex<Stored>,
+    notes: Mutex<Vec<Note>>,
+    waker: OnceLock<Arc<dyn Fn() + Send + Sync>>,
+    /// Hosts that may be used without encryption until the browser ends.
+    insecure: Mutex<HashSet<String>>,
+    replacements: Mutex<HashMap<String, Replacement>>,
+    encrypted_first: AtomicBool,
+    images: AtomicBool,
+}
+
+impl Guard {
+    /// `rules` is the directory of the core, `state` the one for files that only matter here.
+    pub fn open(rules: &Path, state: &Path, languages: &[String], scheme: &str) -> std::io::Result<Self> {
+        Ok(Self {
+            engine: Engine::open(rules, languages)?,
+            scheme: scheme.into(),
+            views: Mutex::default(),
+            log: Mutex::default(),
+            stored: Mutex::new(Stored::load(state.join("stored"))),
+            notes: Mutex::default(),
+            waker: OnceLock::new(),
+            insecure: Mutex::default(),
+            replacements: Mutex::default(),
+            encrypted_first: AtomicBool::new(true),
+            images: AtomicBool::new(true),
+        })
+    }
+
+    pub fn set_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.waker.set(waker);
+    }
+
+    pub fn configure(&self, encrypted_first: bool, images: bool) {
+        self.encrypted_first.store(encrypted_first, Ordering::Relaxed);
+        self.images.store(images, Ordering::Relaxed);
+    }
+
+    // ---- Pages ----
+
+    pub fn plan(&self, url: &str) -> PagePlan {
+        self.engine.plan(url)
+    }
+
+    fn page_settings(&self, url: &str) -> PageSettings {
+        let plan = self.plan(url);
+        PageSettings { javascript: plan.javascript, images: self.images.load(Ordering::Relaxed), autoplay: plan.autoplay, force_dark: plan.dark == "force" }
+    }
+
+    pub fn decide(&self, going: &Going) -> Step {
+        let url = going.url;
+        let scheme = url.split(':').next().unwrap_or("");
+        if !going.main {
+            return match scheme {
+                "http" | "https" | "about" | "data" | "blob" | "chrome-extension" | "devtools" => Step::GoOn,
+                _ => Step::Refuse,
+            };
+        }
+        match scheme {
+            "http" => {
+                let may = self.plan(url).allow_http || is_local(url) || lock(&self.insecure).contains(host::of_url(url).unwrap_or(""));
+                if may || !self.encrypted_first.load(Ordering::Relaxed) {
+                    return Step::Go(self.page_settings(url));
+                }
+                if going.how == Navigation::Form { Step::Insecure } else { Step::Encrypt(encrypted(url)) }
+            }
+            "https" | "about" | "data" | "blob" | "file" | "view-source" | "browser" | "devtools" | "chrome-extension" => Step::Go(self.page_settings(url)),
+            "javascript" => Step::Refuse,
+            s if s == self.scheme => Step::Refuse,
+            _ => Step::External,
+        }
+    }
+
+    pub fn allow_insecure(&self, url: &str) {
+        lock(&self.insecure).insert(host::of_url(url).unwrap_or("").into());
+    }
+
+    /// Called as soon as a page begins to load, and when its address changes.
+    pub fn shows(&self, view: ViewId, url: &str) {
+        lock(&self.views).insert(view, url.into());
+    }
+
+    pub fn closed(&self, view: ViewId) {
+        lock(&self.views).remove(&view);
+    }
+
+    pub fn take_notes(&self) -> Vec<Note> {
+        std::mem::take(&mut lock(&self.notes))
+    }
+
+    // ---- Requests ----
+
+    /// How many requests of a page were blocked.
+    pub fn blocked(&self, page: &str) -> usize {
+        let key = page_key(page);
+        lock(&self.log).0.iter().find(|(p, _)| p == key).map_or(0, |(_, l)| l.blocked)
+    }
+
+    pub fn requests(&self, page: &str) -> Vec<Entry> {
+        let key = page_key(page);
+        lock(&self.log).0.iter().find(|(p, _)| p == key).map_or(Vec::new(), |(_, l)| l.entries.iter().cloned().collect())
+    }
+
+    pub fn forget_requests(&self) {
+        lock(&self.log).0.clear();
+    }
+
+    /// Whether a page may open a window.
+    pub fn popup(&self, opener: &str, url: &str) -> Result<(), String> {
+        if !self.plan(opener).popups {
+            return Err("no-popups".into());
+        }
+        let answer = self.engine.check_popup(opener, url);
+        if answer.block { Err(reason(answer.reason.as_ref())) } else { Ok(()) }
+    }
+
+    // ---- Stored data ----
+
+    /// Sites that may have stored something that is not to be kept.
+    pub fn stored_sites(&self) -> Vec<String> {
+        lock(&self.stored).sites.keys().cloned().collect()
+    }
+
+    fn remember(&self, page: &str, origin: &str) {
+        let site = site(page);
+        let mut stored = lock(&self.stored);
+        if stored.sites.get(&site).is_some_and(|all| all.contains(origin)) {
+            return;
+        }
+        stored.sites.entry(site).or_default().insert(origin.into());
+        stored.save();
+    }
+
+    /// Origins whose storage is to be deleted now that these sites are closed. They count as
+    /// deleted after `forget`.
+    pub fn origins_to_clear(&self, sites: &BTreeSet<String>) -> Vec<String> {
+        let stored = lock(&self.stored);
+        let origins: BTreeSet<&String> = stored.sites.iter().filter(|(s, _)| sites.contains(*s)).flat_map(|(_, o)| o).collect();
+        origins.into_iter().filter(|o| self.plan(&format!("{o}/")).storage != "allow").cloned().collect()
+    }
+
+    pub fn forget(&self, sites: &BTreeSet<String>) {
+        let mut stored = lock(&self.stored);
+        stored.sites.retain(|s, _| !sites.contains(s));
+        stored.save();
+    }
+
+    /// Whether a cookie of this domain stays after its site was closed.
+    pub fn keeps_cookies(&self, domain: &str) -> bool {
+        self.plan(&format!("https://{}/", domain.trim_start_matches('.'))).cookies == "allow"
+    }
+
+    // ---- Our scripts ----
+
+    fn frame(&self, location: &Location, view: ViewId) -> Value {
+        if !is_web(location.tab) && !is_web(location.origin) {
+            return json!({"noStorage": false, "invert": false, "csp": [], "calls": [], "filter": false, "hide": [], "style": [], "procedural": [], "generic": false});
+        }
+        let _ = view;
+        let mut plan = self.engine.frame(location);
+        // The engine refuses everything else by itself.
+        let page = self.plan(&location.page());
+        plan.no_storage = page.storage == "block" && page.cookies != "block";
+        json!(plan)
+    }
+
+    fn answer(&self, origin: &str, message: &str) -> Value {
+        let Ok(Value::Array(parts)) = serde_json::from_str(message) else { return Value::Null };
+        let text = |i: usize| parts.get(i).and_then(Value::as_str).unwrap_or("");
+        let view = parts.get(1).and_then(Value::as_u64).unwrap_or(0) as ViewId;
+        let tab = lock(&self.views).get(&view).cloned().unwrap_or_default();
+        match text(0) {
+            what @ ("frame" | "generic") => {
+                let (mut href, mut claimed) = (text(2).to_string(), text(3));
+                // What the engine says counts more than what the document says.
+                if is_web(origin) && self::origin(origin).as_deref() != Some(claimed) {
+                    claimed = origin;
+                    href = format!("{origin}/");
+                }
+                let location = Location { tab: &tab, href: &href, origin: claimed, top: text(4) };
+                if what == "frame" {
+                    return self.frame(&location, view);
+                }
+                let names: (Vec<String>, Vec<String>) = serde_json::from_str(text(5)).unwrap_or_default();
+                json!(self.engine.generic(&location, &names.0, &names.1))
+            }
+            "blocked" => json!(self.requests(&tab).iter().any(|e| e.blocked && e.url == text(2))),
+            "report" => {
+                let report: Value = serde_json::from_str(text(2)).unwrap_or_default();
+                let part = |name: &str| report[name].as_str().unwrap_or("").to_string();
+                let kind = if part("directive").starts_with("script") { RequestType::InlineScript } else { RequestType::Other };
+                // Requests are in the log already.
+                if !is_web(&part("url")) {
+                    lock(&self.log).add(&tab, Entry { url: part("url"), kind, blocked: true, reason: part("directive") });
+                }
+                Value::Null
+            }
+            "note" => {
+                lock(&self.notes).push(Note { view, what: text(2).into(), data: parts.get(3).cloned().unwrap_or_default() });
+                if let Some(wake) = self.waker.get() {
+                    wake();
+                }
+                Value::Null
+            }
+            _ => Value::Null,
+        }
+    }
+}
+
+/// The encrypted address instead of an unencrypted one.
+pub fn encrypted(url: &str) -> String {
+    let url = format!("https{}", url.strip_prefix("http").unwrap_or(url));
+    let (scheme, host, after) = crate::bars::parts(&url);
+    format!("{scheme}{}{}", host.strip_suffix(":80").unwrap_or(host), if after.is_empty() { "/" } else { after })
+}
+
+fn reason(reason: Option<&Reason>) -> String {
+    match reason {
+        Some(Reason::Rule(rule)) => rule.clone(),
+        Some(Reason::Trusted(rule)) => format!("trusted: {rule}"),
+        Some(Reason::Filter(f)) => {
+            let v = json!(f);
+            let part = |name: &str| v[name].as_str().unwrap_or("").to_string();
+            format!("{} ({})", part("filter"), part("list"))
+        }
+        None => String::new(),
+    }
+}
+
+impl backend::Guard for Guard {
+    fn request(&self, r: &Request) -> Verdict {
+        if !is_web(r.url) && !r.url.starts_with("ws") {
+            return Verdict::Allow;
+        }
+        let page = if r.main { r.url } else { r.page };
+        if r.main {
+            lock(&self.log).begin(page);
+        }
+        let incoming = Incoming { page, url: r.url, method: r.method, main_frame: r.main, headers: "" };
+        let answer = self.engine.check_known(&incoming, r.initiator, r.kind);
+        if !page.is_empty() {
+            let entry = Entry { url: r.url.into(), kind: r.kind, blocked: answer.block, reason: reason(answer.reason.as_ref()) };
+            lock(&self.log).add(page, entry);
+        }
+        if !answer.block {
+            return answer.rewritten.filter(|u| u != r.url).map_or(Verdict::Allow, Verdict::Instead);
+        }
+        // Some filters replace scripts by harmless ones, so that pages still work.
+        let Some(replacement) = answer.replacement else { return Verdict::Block };
+        let mut all = lock(&self.replacements);
+        let name = format!("{}-{}", replacement.mime.replace('/', "-"), replacement.body.len());
+        let url = format!("{}:{name}", self.scheme);
+        all.insert(name, replacement);
+        Verdict::Instead(url)
+    }
+
+    fn cookie(&self, profile: Profile, page: &str, origin: &str, third_party: bool) -> bool {
+        let page = if is_web(page) { page } else { origin };
+        if !is_web(page) {
+            return true;
+        }
+        let plan = self.plan(page);
+        if plan.cookies == "block" || (third_party && !plan.third_party_cookies) {
+            return false;
+        }
+        if profile == Profile::Normal && (plan.cookies != "allow" || plan.storage != "allow")
+            && let Some(origin) = self::origin(origin)
+        {
+            self.remember(page, &origin);
+        }
+        true
+    }
+
+    fn ask(&self, _: Profile, origin: &str, url: &str, message: &str) -> Reply {
+        let name = url.split_once(':').map_or("", |(_, n)| n);
+        if name != "ask" {
+            return match lock(&self.replacements).get(name) {
+                Some(r) => Reply { mime: r.mime.clone(), body: r.body.clone() },
+                None => Reply::default(),
+            };
+        }
+        Reply { mime: "application/json".into(), body: self.answer(origin, message).to_string().into_bytes() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::Guard as _;
+
+    fn guard(rules: &str) -> (Guard, PathBuf) {
+        let directory = std::env::temp_dir().join(format!("browser-guard-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let g = Guard::open(&directory.join("rules"), &directory, &[], "xq").unwrap();
+        g.engine.set_rules_text(rules).unwrap();
+        (g, directory)
+    }
+
+    fn going(url: &str) -> Going<'_> {
+        Going { view: 1, url, how: Navigation::Link, main: true, user: true }
+    }
+
+    const PAGE: &str = "https://www.page.example/x";
+
+    fn request<'a>(url: &'a str, kind: RequestType) -> Request<'a> {
+        Request { profile: Profile::Normal, kind, main: kind == RequestType::Document, method: "GET", url, page: PAGE, initiator: "https://www.page.example" }
+    }
+
+    #[test]
+    fn origins() {
+        assert_eq!(origin("https://A.example:443/x?y").as_deref(), Some("https://a.example"));
+        assert_eq!(origin("http://u:p@a.example:8080#z").as_deref(), Some("http://a.example:8080"));
+        assert_eq!((origin("about:blank"), origin("file:///x")), (None, None));
+        assert_eq!(encrypted("http://a.example:80/x"), "https://a.example/x");
+        assert_eq!(encrypted("http://a.example"), "https://a.example/");
+        assert_eq!(encrypted("http://a.example:8080/?q"), "https://a.example:8080/?q");
+    }
+
+    #[test]
+    fn pages() {
+        let (g, d) = guard("no-scripting: js.example true\nallow-http: old.example true\ndark: js.example force");
+        let Step::Go(s) = g.decide(&going("https://js.example/")) else { panic!() };
+        assert!(!s.javascript && s.images && !s.autoplay && s.force_dark);
+        assert!(matches!(g.decide(&going("https://a.example/")), Step::Go(s) if s.javascript && !s.force_dark));
+        assert_eq!(g.decide(&going("http://a.example/x")), Step::Encrypt("https://a.example/x".into()));
+        for url in ["http://old.example/", "http://localhost:1/", "http://127.0.0.1/", "browser:help", "about:blank"] {
+            assert!(matches!(g.decide(&going(url)), Step::Go(_)), "{url}");
+        }
+        g.allow_insecure("http://a.example/y");
+        assert!(matches!(g.decide(&going("http://a.example/x")), Step::Go(_)));
+        assert_eq!(g.decide(&Going { how: Navigation::Form, ..going("http://b.example/") }), Step::Insecure);
+        assert_eq!(g.decide(&going("mailto:a@b.example")), Step::External);
+        assert_eq!((g.decide(&going("xq:ask")), g.decide(&going("javascript:1"))), (Step::Refuse, Step::Refuse));
+        assert_eq!(g.decide(&Going { main: false, ..going("mailto:a@b.example") }), Step::Refuse);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn requests_are_checked_and_logged() {
+        let (g, d) = guard("* * 3p-frame block");
+        g.engine.set_user_filters("||ads.example^\n||r.example^$script,redirect=noopjs\n||clean.example^$removeparam=utm");
+        g.engine.compile_if_needed();
+        assert_eq!(g.request(&request(PAGE, RequestType::Document)), Verdict::Allow);
+        assert_eq!(g.request(&request("https://ads.example/x.png", RequestType::Image)), Verdict::Block);
+        assert_eq!(g.request(&request("https://f.example/", RequestType::Frame)), Verdict::Block);
+        assert_eq!(g.request(&request("https://f.example/", RequestType::Image)), Verdict::Allow);
+        assert_eq!((g.blocked(PAGE), g.requests(PAGE).len()), (2, 4));
+        assert!(g.requests(PAGE)[1].reason.contains("||ads.example^"), "{:?}", g.requests(PAGE));
+        let Verdict::Instead(url) = g.request(&request("https://r.example/x.js", RequestType::Script)) else { panic!() };
+        let reply = g.ask(Profile::Normal, "", &url, "");
+        assert!(reply.mime.contains("javascript") && !reply.body.is_empty());
+        assert_eq!(g.request(&request("https://clean.example/?utm=1&a=2", RequestType::Document)), Verdict::Instead("https://clean.example/?a=2".into()));
+        // A new visit begins at zero.
+        g.request(&request(PAGE, RequestType::Document));
+        assert_eq!(g.blocked(&format!("{PAGE}#part")), 0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn cookies_and_what_is_left_behind() {
+        let (g, d) = guard("cookies: no.example block\ncookies: keep.example allow\nstorage: keep.example allow\n3p-cookies: open.example allow");
+        let may = |page: &str, origin: &str| g.cookie(Profile::Normal, page, origin, site(page) != site(origin));
+        assert!(may("https://a.example/", "https://a.example/") && !may("https://a.example/", "https://b.example/"));
+        assert!(!may("https://no.example/", "https://no.example/") && may("https://keep.example/", "https://keep.example/"));
+        assert!(may("https://open.example/", "https://b.example/"));
+        g.cookie(Profile::Private, "https://p.example/", "https://p.example/", false);
+        assert_eq!(g.stored_sites(), ["a.example", "open.example"]);
+        // The same after a crash.
+        drop(g);
+        let g = Guard::open(&d.join("rules"), &d, &[], "xq").unwrap();
+        let sites = BTreeSet::from(["a.example".to_string(), "open.example".into()]);
+        assert_eq!(g.origins_to_clear(&sites), ["https://a.example", "https://b.example"]);
+        g.forget(&sites);
+        assert!(g.stored_sites().is_empty() && !d.join("stored").exists());
+        assert!(!g.keeps_cookies(".a.example"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn questions_of_scripts() {
+        let (g, d) = guard("storage: page.example block");
+        g.engine.set_user_filters("page.example##.ad\nother.example##.other");
+        g.engine.compile_if_needed();
+        g.shows(7, PAGE);
+        let ask = |origin: &str, message: Value| -> Value { serde_json::from_slice(&g.ask(Profile::Normal, origin, "xq:ask", &message.to_string()).body).unwrap() };
+        let own = json!(["frame", 7, PAGE, "https://www.page.example", ""]);
+        let plan = ask("https://www.page.example/", own.clone());
+        assert_eq!((&plan["hide"], &plan["noStorage"]), (&json!([".ad"]), &json!(true)));
+        // A document that lies about its origin gets what belongs to its real one.
+        assert_eq!(ask("https://other.example/", json!(["frame", 7, PAGE, "https://www.page.example", "https://www.page.example"]))["hide"], json!([".other"]));
+        assert_eq!(ask("", json!(["note", 7, "focus", true])), Value::Null);
+        assert_eq!(g.take_notes(), [Note { view: 7, what: "focus".into(), data: json!(true) }]);
+        assert_eq!(ask("", json!("nonsense")), Value::Null);
+        g.shows(7, "browser:help");
+        assert_eq!(ask("", json!(["frame", 7, "browser:help", "null", ""]))["filter"], json!(false));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

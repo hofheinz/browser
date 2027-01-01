@@ -385,16 +385,23 @@ pub struct Answer {
 
 pub fn check(store: &Store, filters: &Filters, request: &Incoming) -> Answer {
     let kinds = request.kinds();
-    check_as(store, filters, request, &kinds)
+    check_as(store, filters, request, request.document(), &kinds)
+}
+
+/// The same if the engine says what it is, and which document it comes from: its URL, or at least
+/// its origin.
+pub fn check_known(store: &Store, filters: &Filters, request: &Incoming, document: &str, kind: RequestType) -> Answer {
+    let document = if request.main_frame || host::of_url(document).is_none_or(str::is_empty) { request.document() } else { document };
+    check_as(store, filters, request, document, &[kind])
 }
 
 /// Whether a page may open `url` in a new tab.
 pub fn check_popup(store: &Store, filters: &Filters, opener: &str, url: &str) -> Answer {
     let request = Incoming { page: opener, url, method: "get", main_frame: false, headers: "" };
-    check_as(store, filters, &request, &[RequestType::Popup])
+    check_as(store, filters, &request, opener, &[RequestType::Popup])
 }
 
-fn check_as(store: &Store, filters: &Filters, request: &Incoming, kinds: &[RequestType]) -> Answer {
+fn check_as(store: &Store, filters: &Filters, request: &Incoming, document: &str, kinds: &[RequestType]) -> Answer {
     let page = if request.main_frame { request.url } else { request.page };
     let page_host = host::of_url(page).unwrap_or("");
     let likely = kinds[0];
@@ -437,7 +444,7 @@ fn check_as(store: &Store, filters: &Filters, request: &Incoming, kinds: &[Reque
         answer.reason = Some(Reason::Rule(m.rule));
         return answer;
     }
-    let mut v = filters.check(request.document(), request.url, &open, request.method);
+    let mut v = filters.check(document, request.url, &open, request.method);
     if request.main_frame && store.switches().is_on("no-strict-blocking", page_host) {
         v.block = false;
     }
@@ -502,6 +509,22 @@ mod tests {
         assert!(p.javascript && p.csp.is_empty() && p.trusted.is_some());
         assert_eq!(p.cookies, "block");
         assert!(!check(&s, &filters("||ads.example^"), &get("https://ads.example/x.js", "")).block);
+    }
+
+    #[test]
+    fn types_known_to_the_engine() {
+        let ask = |rules: &str, list: &str, url: &str, document: &str, kind| {
+            check_known(&store(rules), &filters(list), &get(url, ""), document, kind).block
+        };
+        // From the headers alone, this could be a script as well.
+        let url = "https://cdn.example/x";
+        assert!(ask("", "||cdn.example^$script", url, "", Script) && !ask("", "||cdn.example^$script", url, "", Xhr));
+        assert!(ask("* * 3p-frame block", "", url, "", Frame) && !ask("* * 3p-frame block", "", url, "", Image));
+        // Filters for a frame ask for its own origin, rules for the page.
+        let filter = "||cdn.example^$domain=frame.example";
+        assert!(ask("", filter, url, "https://frame.example/", Xhr) && !ask("", filter, url, "https://www.page.example/", Xhr));
+        assert!(!ask("", filter, url, "", Xhr) && !ask("", filter, url, "null", Xhr));
+        assert!(ask("", "||cdn.example^$websocket", "wss://cdn.example/x", "", WebSocket));
     }
 
     #[test]

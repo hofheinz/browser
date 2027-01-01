@@ -10,14 +10,14 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Distance between neighbours. Leaves room to put others between them.
-const STEP: i64 = 1 << 20;
+pub(crate) const STEP: i64 = 1 << 20;
 /// Integers up to here survive in every implementation of JSON.
 const MAX_ORDER: i64 = (1 << 53) - 1;
 /// Deeper folders in imported files are not separated from the one they are in.
-const MAX_DEPTH: usize = 50;
+pub(crate) const MAX_DEPTH: usize = 50;
 /// Longer addresses are not worth being kept on every device.
-const MAX_URL: usize = 1 << 16;
-const MAX_TITLE: usize = 1000;
+pub(crate) const MAX_URL: usize = 1 << 16;
+pub(crate) const MAX_TITLE: usize = 1000;
 
 /// A bookmark or, without URL, a folder.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -33,17 +33,17 @@ pub struct Item {
     pub added: Option<i64>,
 }
 
-struct Node<'a> {
-    value: &'a Map<String, Value>,
-    parent: Option<&'a str>,
+pub(crate) struct Node<'a> {
+    pub value: &'a Map<String, Value>,
+    pub parent: Option<&'a str>,
 }
 
 impl Node<'_> {
-    fn text(&self, name: &str) -> &str {
+    pub fn text(&self, name: &str) -> &str {
         self.value.get(name).and_then(Value::as_str).unwrap_or("")
     }
 
-    fn is_folder(&self) -> bool {
+    pub fn is_folder(&self) -> bool {
         self.value.get("url").is_none_or(Value::is_null)
     }
 
@@ -53,14 +53,14 @@ impl Node<'_> {
     }
 }
 
-struct Tree<'a> {
-    nodes: BTreeMap<&'a str, Node<'a>>,
+pub(crate) struct Tree<'a> {
+    pub nodes: BTreeMap<&'a str, Node<'a>>,
     /// In order, by folder. The top level is "".
     children: BTreeMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Tree<'a> {
-    fn new(store: &'a Store) -> Self {
+    pub fn new(store: &'a Store) -> Self {
         let mut nodes: BTreeMap<&str, Node> = store
             .records()
             .list(BOOKMARK)
@@ -102,12 +102,12 @@ impl<'a> Tree<'a> {
         Self { nodes, children }
     }
 
-    fn children(&self, parent: Option<&str>) -> &[&'a str] {
+    pub fn children(&self, parent: Option<&str>) -> &[&'a str] {
         self.children.get(parent.unwrap_or("")).map_or(&[], Vec::as_slice)
     }
 
     /// A folder with everything in it, or a bookmark, each with its depth.
-    fn walk(&self, start: &[&'a str]) -> Vec<(&'a str, usize)> {
+    pub fn walk(&self, start: &[&'a str]) -> Vec<(&'a str, usize)> {
         let mut found = Vec::new();
         let mut open: Vec<(&str, usize)> = start.iter().rev().map(|id| (*id, 0)).collect();
         while let Some((id, depth)) = open.pop() {
@@ -128,7 +128,7 @@ impl<'a> Tree<'a> {
     }
 
     /// Changes that put entries at a place of a folder: before `before`, or at the end.
-    fn place(&self, entries: Vec<(String, Map<String, Value>)>, parent: Option<&str>, before: Option<&str>) -> Vec<Change> {
+    pub fn place(&self, entries: Vec<(String, Map<String, Value>)>, parent: Option<&str>, before: Option<&str>) -> Vec<Change> {
         let moved: BTreeSet<&str> = entries.iter().map(|(id, _)| id.as_str()).collect();
         let others: Vec<&str> = self.children(parent).iter().copied().filter(|id| !moved.contains(id)).collect();
         let at = before.and_then(|b| others.iter().position(|id| *id == b)).unwrap_or(others.len());
@@ -180,7 +180,7 @@ fn between(low: Option<i64>, high: Option<i64>, n: usize) -> Option<Vec<i64>> {
     fits.then(|| (0..n).map(|i| first + i * step).collect())
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).expect("the system provides random numbers");
     format!("{:016x}", u64::from_be_bytes(bytes))

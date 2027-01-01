@@ -1,0 +1,5 @@
+# For those who use rustup. Distributions build with their own version.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy"]
+profile = "minimal"

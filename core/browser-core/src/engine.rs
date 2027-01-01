@@ -11,10 +11,12 @@
 //! | `lists/` | Downloaded filter lists, `state.json`, `catalogue.json` |
 //! | `filters.bin` | The compiled lists |
 
+use crate::bookmark_text::Outline;
 use crate::bookmarks;
 use crate::calendar;
 use crate::filters::{Filters, PageFilters, Source, scriptlet_library};
 use crate::lists::{self, Expanded, ListInfo};
+use crate::rules::RequestType;
 use crate::policy::{self, Answer, FramePlan, Incoming, Location, PagePlan};
 use crate::records::FormatError;
 use crate::store::{Change, ImportSummary, LIST, LineError, Store, USER_FILTER};
@@ -289,6 +291,16 @@ impl Engine {
         })
     }
 
+    /// Makes the bookmarks the same as in a text that was edited.
+    pub fn set_bookmarks_text(&self, text: &str) -> Result<(), Vec<LineError>> {
+        let outline = Outline::parse(text)?;
+        let _ = self.edit(|store| {
+            let now = now_ms();
+            store.apply(&outline.changes(store, now), now)
+        });
+        Ok(())
+    }
+
     /// Valid until the browser is closed.
     pub fn apply_temporarily(&self, changes: &[Change]) -> Result<(), String> {
         self.store_mut().apply_temporarily(changes)
@@ -357,6 +369,10 @@ impl Engine {
         policy::check(&self.store(), &self.filters(), request)
     }
 
+    pub fn check_known(&self, request: &Incoming, document: &str, kind: RequestType) -> Answer {
+        policy::check_known(&self.store(), &self.filters(), request, document, kind)
+    }
+
     pub fn check_popup(&self, opener: &str, url: &str) -> Answer {
         policy::check_popup(&self.store(), &self.filters(), opener, url)
     }
@@ -391,10 +407,13 @@ impl Engine {
 
     /// The script to register in every WebView, under names that pages cannot guess.
     pub fn page_script(bridge: &str, token: &str) -> String {
-        include_str!("../resources/page.js")
-            .replace("@BRIDGE@", bridge)
-            .replace("@TOKEN@", token)
-            .replace("@SCRIPTLETS@", scriptlet_library())
+        page_script("all", bridge, token, scriptlet_library())
+    }
+
+    /// The same in two parts, for engines where scripts can run apart from those of the page. The
+    /// first one has to run among the scripts of the page, and before the second one.
+    pub fn page_scripts(bridge: &str, token: &str) -> (String, String) {
+        (page_script("page", bridge, token, scriptlet_library()), page_script("own", bridge, token, ""))
     }
 
     // ---- Filter lists ----
@@ -922,6 +941,14 @@ fn fetch(http: &dyn Http, url: &str, tag: &str) -> Result<Option<(String, String
     Err("too many redirects".into())
 }
 
+fn page_script(part: &str, bridge: &str, token: &str, scriptlets: &str) -> String {
+    include_str!("../resources/page.js")
+        .replace("@PART@", part)
+        .replace("@BRIDGE@", bridge)
+        .replace("@TOKEN@", token)
+        .replace("@SCRIPTLETS@", scriptlets)
+}
+
 /// Whether a changed collection means that the filters have to be compiled again.
 pub fn affects_filters(collections: &[String]) -> bool {
     collections.iter().any(|c| c == LIST || c == USER_FILTER)
@@ -1282,5 +1309,15 @@ mod tests {
         let s = Engine::page_script("b1", "t1");
         assert!(!s.contains("@BRIDGE@") && !s.contains("@TOKEN@") && !s.contains("@SCRIPTLETS@"));
         assert!(s.contains("function setConstant(") && s.contains("window['b1']"));
+    }
+
+    #[test]
+    fn page_scripts_are_two_halves() {
+        let (page, own) = Engine::page_scripts("b1", "t1");
+        for s in [&page, &own] {
+            assert!(!s.contains('@') || !["@PART@", "@BRIDGE@", "@TOKEN@", "@SCRIPTLETS@"].iter().any(|n| s.contains(n)));
+        }
+        assert!(page.len() > 100_000 && own.len() < 50_000);
+        assert!(page.contains("const part = 'page'") && own.contains("const part = 'own'"));
     }
 }

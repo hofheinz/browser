@@ -1,0 +1,346 @@
+//! The configuration: what is set, bound and shown, and the file it comes from.
+
+pub use browser_core::files::write;
+use crate::bars::{self, Bar};
+use crate::keys::{self, Bindings, Mode};
+use crate::language::{self, Ready, quote};
+use crate::settings::{self, Settings};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+const DEFAULT: &str = include_str!("default.conf");
+
+#[derive(Clone, Debug, Default)]
+pub struct Config {
+    pub settings: Settings,
+    pub bindings: Bindings,
+    pub aliases: BTreeMap<String, String>,
+    pub bars: Vec<Bar>,
+    /// Whether `bars` are still the built-in ones.
+    default_bars: bool,
+}
+
+/// A mistake in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mistake {
+    pub file: PathBuf,
+    pub line: usize,
+    pub text: String,
+}
+
+impl std::fmt::Display for Mistake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}: {}", self.file.display(), self.line, self.text)
+    }
+}
+
+impl Config {
+    /// The state before any file is read.
+    pub fn new() -> Self {
+        let mut config = Self::default();
+        let mut mistakes = Vec::new();
+        config.run(DEFAULT, Path::new("default.conf"), 0, &mut mistakes);
+        debug_assert!(mistakes.is_empty(), "{mistakes:?}");
+        config.default_bars = true;
+        config
+    }
+
+    pub fn load(path: &Path) -> (Self, Vec<Mistake>) {
+        let mut config = Self::new();
+        let mut mistakes = Vec::new();
+        match fs::read_to_string(path) {
+            Ok(text) => config.run(&text, path, 0, &mut mistakes),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => mistakes.push(Mistake { file: path.into(), line: 0, text: e.to_string() }),
+        }
+        (config, mistakes)
+    }
+
+    fn run(&mut self, text: &str, path: &Path, depth: usize, mistakes: &mut Vec<Mistake>) {
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mistake = |text: String| Mistake { file: path.into(), line: i + 1, text };
+            let calls = match language::parse(line, &self.aliases) {
+                Ok(calls) => calls,
+                Err(e) => {
+                    mistakes.push(mistake(e));
+                    continue;
+                }
+            };
+            for call in calls {
+                let ready = call.expand(&|_| None, None);
+                if ready.name == "source" {
+                    let other = resolve(&ready.rest, path.parent());
+                    if depth > 10 {
+                        mistakes.push(mistake("files include each other".into()));
+                    } else {
+                        match fs::read_to_string(&other) {
+                            Ok(text) => self.run(&text, &other, depth + 1, mistakes),
+                            Err(e) => mistakes.push(mistake(format!("{}: {e}", other.display()))),
+                        }
+                    }
+                } else if let Err(e) = self.apply(&ready).unwrap_or_else(|| Err(format!("{} does not belong into a configuration file", ready.name))) {
+                    mistakes.push(mistake(e));
+                }
+            }
+        }
+    }
+
+    /// Runs one of the commands that change the configuration, or returns nothing.
+    pub fn apply(&mut self, call: &Ready) -> Option<Result<(), String>> {
+        let first = call.argument(0).unwrap_or("");
+        Some(match call.name {
+            "set" => self.settings.set(first, &unquoted(&call.rest)),
+            "reset" => settings::check(first, self.settings.get_or_empty(first)).map(|_| self.settings.reset(first)),
+            "toggle" => match settings::find(first).map(|d| d.kind) {
+                Some(settings::Kind::Bool) => {
+                    let value = if self.settings.is(first) { "false" } else { "true" };
+                    self.settings.set(first, value)
+                }
+                Some(_) => Err(format!("{first} is not true or false")),
+                None => settings::check(first, "").map(|_| ()),
+            },
+            "cycle" => match (settings::find(first), language::words(&call.rest)) {
+                (Some(_), Ok(values)) => {
+                    let values: Vec<String> = values.iter().map(|w| w.expand(&|_| None)).collect();
+                    let now = self.settings.get(first);
+                    let next = values.iter().position(|v| v == now).map_or(0, |i| (i + 1) % values.len());
+                    self.settings.set(first, &values[next])
+                }
+                (None, _) => settings::check(first, "").map(|_| ()),
+                (_, Err(e)) => Err(e),
+            },
+            "bind" => mode(call).and_then(|mode| {
+                let keys = keys::parse(first)?;
+                // Mistakes are noticed now, not when the key is pressed.
+                language::parse(&call.rest, &self.aliases)?;
+                self.bindings.bind(mode, keys, &call.rest);
+                Ok(())
+            }),
+            "unbind" if call.is("all") => mode(call).map(|mode| self.bindings.clear(call.option("mode").map(|_| mode))),
+            "unbind" => mode(call).and_then(|mode| {
+                let keys = keys::parse(first)?;
+                if self.bindings.unbind(mode, &keys) { Ok(()) } else { Err(format!("{first} is not bound")) }
+            }),
+            "alias" => {
+                if call.rest.is_empty() {
+                    self.aliases.remove(first);
+                } else {
+                    self.aliases.insert(first.into(), call.rest.clone());
+                }
+                Ok(())
+            }
+            "bar" => self.bar(call),
+            _ => return None,
+        })
+    }
+
+    fn bar(&mut self, call: &Ready) -> Result<(), String> {
+        let bar = match call.argument(0) {
+            Some(edge) => Some(bars::parse(edge, call.option("tabs"), &call.rest)?),
+            None if call.is("none") => None,
+            None => return Err("top or bottom is missing".into()),
+        };
+        if std::mem::take(&mut self.default_bars) {
+            self.bars.clear();
+        }
+        self.bars.extend(bar);
+        Ok(())
+    }
+
+    /// Bars added later replace the ones so far. For changes while the browser runs.
+    pub fn restart_bars(&mut self) {
+        self.default_bars = true;
+    }
+}
+
+impl Settings {
+    fn get_or_empty(&self, name: &str) -> &str {
+        if settings::find(name).is_some() { self.get(name) } else { "" }
+    }
+}
+
+fn mode(call: &Ready) -> Result<Mode, String> {
+    let name = call.option("mode").unwrap_or("normal");
+    Mode::from_name(name).ok_or_else(|| format!("unknown mode \"{name}\""))
+}
+
+/// A value that is one word in quotes, without them. Values can contain spaces either way.
+fn unquoted(text: &str) -> String {
+    match language::words(text).as_deref() {
+        Ok([one]) if text.starts_with(['\'', '"']) => one.expand(&|_| None),
+        _ => text.into(),
+    }
+}
+
+/// A path, relative to a directory or the home directory.
+pub fn resolve(path: &str, base: Option<&Path>) -> PathBuf {
+    let path = path.trim();
+    if let Some(rest) = path.strip_prefix("~/").or((path == "~").then_some(""))
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return Path::new(&home).join(rest);
+    }
+    base.unwrap_or(Path::new("")).join(path)
+}
+
+/// Writes a command into the file, in place of an older one for the same thing. Without a command,
+/// only removes that.
+pub fn save(path: &Path, call: &Ready) -> Result<(), String> {
+    // A link stays a link.
+    let path = fs::canonicalize(path).unwrap_or(path.into());
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let text = edited(&text, call);
+    write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// What a command is about: two of them with the same subject exclude each other.
+fn subject(call: &Ready) -> Option<(&'static str, String)> {
+    let first = call.argument(0).unwrap_or("").to_string();
+    match call.name {
+        "set" | "toggle" | "cycle" | "reset" => Some(("set", first)),
+        "bind" | "unbind" => {
+            let keys = keys::parse(&first).ok()?;
+            Some(("bind", format!("{} {}", mode(call).ok()?.name(), keys::show(&keys))))
+        }
+        "alias" => Some(("alias", first)),
+        _ => None,
+    }
+}
+
+fn edited(text: &str, call: &Ready) -> String {
+    let wanted = subject(call);
+    let first = call.argument(0).unwrap_or("");
+    let line = match call.name {
+        "reset" => None,
+        "bind" | "unbind" => {
+            let mode = call.option("mode").filter(|m| *m != "normal").map_or(String::new(), |m| format!("--mode={m} "));
+            Some(format!("{} {mode}{} {}", call.name, quote(first), call.rest).trim_end().to_string())
+        }
+        name => Some(format!("{name} {} {}", quote(first), call.rest).trim_end().to_string()),
+    };
+    let same = |l: &str| {
+        // Only lines with a single command can be replaced.
+        let Ok(calls) = language::parse(l, &BTreeMap::new()) else { return false };
+        let [one] = calls.as_slice() else { return false };
+        !l.trim_start().starts_with('#') && subject(&one.expand(&|_| None, None)) == wanted
+    };
+    let mut lines: Vec<&str> = text.lines().collect();
+    // The last one counts. Earlier ones stay, as comments may refer to them.
+    let at = lines.iter().rposition(|l| same(l));
+    match (at, line.as_deref()) {
+        (Some(i), Some(new)) => lines[i] = new,
+        (Some(_), None) => lines.retain(|l| !same(l)),
+        (None, Some(new)) => lines.push(new),
+        (None, None) => {}
+    }
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready(line: &str) -> Ready {
+        language::parse(line, &BTreeMap::new()).unwrap().remove(0).expand(&|_| None, None)
+    }
+
+    fn with(text: &str) -> (Config, Vec<String>) {
+        let mut config = Config::new();
+        let mut mistakes = Vec::new();
+        config.run(text, Path::new("c"), 0, &mut mistakes);
+        (config, mistakes.iter().map(Mistake::to_string).collect())
+    }
+
+    fn bound(config: &Config, mode: Mode, keys: &str) -> Option<String> {
+        config.bindings.get(mode, &keys::parse(keys).unwrap()).map(str::to_string)
+    }
+
+    #[test]
+    fn defaults() {
+        let c = Config::new();
+        assert!(c.bars.len() == 2 && c.bindings.list(Mode::Normal).count() > 80);
+        assert_eq!(bound(&c, Mode::Normal, "o").as_deref(), Some("prompt open"));
+        assert_eq!(bound(&c, Mode::Normal, "go").as_deref(), Some("prompt open {url}"));
+        assert_eq!(bound(&c, Mode::Normal, ":").as_deref(), Some("prompt"));
+        // No binding is the beginning of another one, which would make it slow.
+        for mode in Mode::ALL {
+            let all: Vec<_> = c.bindings.list(mode).map(|(k, _)| k.to_vec()).collect();
+            for a in &all {
+                assert!(!all.iter().any(|b| b.len() > a.len() && b.starts_with(a)), "{}", keys::show(a));
+            }
+        }
+    }
+
+    #[test]
+    fn a_mistake_does_not_stop_the_rest() {
+        let (c, mistakes) = with("# comment\n\nset fnt x\nbind q\nbind <Hyper-x> back\nset scroll.step 99\n  bind q scrol up\nback\nbind q back");
+        assert_eq!(c.settings.get("scroll.step"), "99");
+        assert_eq!(bound(&c, Mode::Normal, "q").as_deref(), Some("back"));
+        assert_eq!(
+            mistakes,
+            [
+                "c:3: unknown setting \"fnt\"; maybe you meant \"font\"",
+                "c:4: bind: command is missing",
+                "c:5: unknown modifier \"hyper\" in <Hyper-x>",
+                "c:7: unknown command \"scrol\"; maybe you meant \"scroll\"",
+                "c:8: back does not belong into a configuration file",
+            ]
+        );
+    }
+
+    #[test]
+    fn commands_of_the_configuration() {
+        let (c, mistakes) = with(
+            "set start-page 'https://a.example/'\nset font DejaVu Sans Mono 11\nset form.query pass-menu --url '{url}'\nset editor foot vi {file}\n\
+             cycle tab.position next last\nbar bottom url* scroll\nalias n open --tab\nbind gw n https://w.example/\nunbind d\nbind --mode=insert <Ctrl-w> press <Ctrl-Backspace>\ntoggle images",
+        );
+        assert!(mistakes.is_empty(), "{mistakes:?}");
+        let s = &c.settings;
+        assert_eq!((s.get("start-page"), s.get("font")), ("https://a.example/", "DejaVu Sans Mono 11"));
+        assert_eq!((s.get("form.query"), s.get("editor")), ("pass-menu --url '{url}'", "foot vi {file}"));
+        assert_eq!((s.get("tab.position"), s.is("images")), ("last", false));
+        assert_eq!(c.bars.len(), 1);
+        assert_eq!((bound(&c, Mode::Normal, "d"), bound(&c, Mode::Normal, "gw").as_deref()), (None, Some("n https://w.example/")));
+        assert!(with("unbind --all\nbar --none").0.bars.is_empty());
+        assert_eq!(with("unbind --all").0.bindings.list(Mode::Normal).count(), 0);
+        assert!(with("unbind --all --mode=hint").0.bindings.list(Mode::Normal).count() > 0);
+    }
+
+    #[test]
+    fn saving_keeps_everything_else() {
+        let text = "# My settings\nset font monospace 9\n\n# Keys\nbind x stop\nbind --mode=insert x back\n#set images false\n";
+        assert_eq!(edited(text, &ready("set font monospace 12")), text.replace("monospace 9", "monospace 12"));
+        assert_eq!(edited(text, &ready("bind x tab-close ;; back")), text.replace("bind x stop", "bind x tab-close ;; back"));
+        assert_eq!(edited(text, &ready("bind --mode=insert x stop")), text.replace("=insert x back", "=insert x stop"));
+        assert_eq!(edited(text, &ready("set images true")), format!("{text}set images true\n"));
+        assert_eq!(edited(text, &ready("reset font")), text.replace("set font monospace 9\n", ""));
+        assert_eq!(edited(text, &ready("unbind x")), text.replace("bind x stop", "unbind x"));
+        assert_eq!(edited("a", &ready("set images no")), "a\nset images no\n");
+    }
+
+    #[test]
+    fn files() {
+        let directory = std::env::temp_dir().join(format!("browser-config-{}", std::process::id()));
+        let path = directory.join("sub/config");
+        write(&path, b"source more\nset images no\n").unwrap();
+        write(&path.with_file_name("more"), b"set scroll.step 7\nsource config\n").unwrap();
+        let (c, mistakes) = Config::load(&path);
+        assert_eq!((c.settings.get("scroll.step"), c.settings.is("images")), ("7", false));
+        assert!(mistakes.iter().any(|m| m.text == "files include each other"));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        save(&path, &ready("set images yes")).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "source more\nset images yes\n");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+}
