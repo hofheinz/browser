@@ -10,7 +10,7 @@ configurable, minimal.
 | Engine | Android WebView, limitations accepted |
 | Android version | 13 (API 33) and newer, phones and tablets |
 | Built-in defaults | JavaScript on, filter lists on, third-party cookies blocked, first-party cookies and web storage deleted when the last tab of a site closes. Every default can be changed by the user |
-| First sync backend | WebDAV |
+| Sync backends | WebDAV, CalDAV, CardDAV, folder on the device |
 | License | GPL-3.0 (uBO's scriptlets are GPL-3.0) |
 | Distribution | Signed APK. To be revisited once the rules for apps from outside the Play Store are final |
 
@@ -338,7 +338,8 @@ A change is uploaded about 30 seconds after it is made, or when the app goes to 
 Checking for changes happens when the app is opened, but at most every 15 minutes, a few times per
 day in the background, and on demand. Starting and quitting often therefore costs nothing extra.
 
-Synchronisation is tested with several simulated devices against a real WebDAV server (WsgiDAV).
+Synchronisation is tested with several simulated devices against real servers: WsgiDAV for WebDAV,
+Radicale (and by hand SabreDAV) for CalDAV and CardDAV.
 
 ### 6.2 Encryption
 
@@ -356,22 +357,35 @@ updates.
 
 ### 6.3 Backends
 
-| Backend | Cost of "anything new?" | Credential stored on the phone | Assessment |
+| Backend | Cost of "anything new?" | Credential stored on the device | |
 |---|---|---|---|
-| **WebDAV** (Nextcloud and similar) | 1 request | Usually a revocable app password | First choice, built |
-| **Local folder** (synced by Syncthing, Nextcloud app, ...) | None | None | Cheap, no network code, second |
-| **CalDAV** (mail providers without file storage) | 1 request | **Full mail password** | Third. Reuses the WebDAV code; data sits in calendar entries of a dedicated calendar |
-| **IMAP folder** (any mail provider) | 1 login, about 4 commands | **Full mail password** | Possible, last |
+| **WebDAV** (Nextcloud and similar) | 1 request | Usually a revocable app password | First choice |
+| **Folder on the device** (copied by another app) | None | None | No network at all |
+| **CalDAV**, **CardDAV** (mail providers without file storage) | 1 request | **Full mail password** | Entries of a calendar or address book that is made only for this |
+| **IMAP folder** (any mail provider) | 1 login, about 4 commands | **Full mail password** | Not built |
 
-On IMAP: load is not the problem. With the interval above it means at most four short logins per
-hour, less than an ordinary mail client. IDLE is only useful while the browser is open, and optional.
-The disadvantages are different: the folder cannot truly be hidden (only unsubscribed, which most
-clients respect), other clients can modify it, and above all the browser must store a credential that
-opens the whole mailbox, and with it password resets for other accounts.
+All of them are the same few operations on a directory (`storage.rs`); calendars and address books are
+WebDAV with other content (`calendar.rs`, format in FORMAT.md, 5.4). Folders are chosen with
+Android's own dialog, so the app needs no permission for files, and folders of other apps that offer
+documents work as well.
 
-CalDAV gives the same reach on such providers with a single stateless request instead of a session.
-It has the same credential problem. The clean solution for either is a separate mail account used only for
-sync. Not yet verified: size limits for calendar entries at individual providers.
+With a mail provider, the browser has to store a credential that opens the whole mailbox, and with it
+password resets for other accounts. Therefore use a password for apps if the provider has them, or a
+separate account used only for sync. IMAP has the same problem, needs a session instead of single
+requests, and its folder could not be hidden from mail programs, so CalDAV and CardDAV were built
+instead.
+
+**Setting up.** Servers differ in how they answer, so the app assumes as little as possible: it first
+looks whether the folder is there, creates only what is missing (also folders above), looks for the
+vault itself and not only in the listing, and falls back to unconditional requests if a server does
+not know conditions. An account is saved before it is tried, and can be corrected afterwards. The
+password for encryption is entered once and can be shown instead of being entered twice; once
+connected, only the key is kept. If something does not work, the app shows all requests with the
+status of the answers.
+
+**Choice.** The user chooses for bookmarks, rules of sites, filters, settings, view of sites and
+toolbars whether they are shared with all devices, only with phones or tablets, or not at all
+(FORMAT.md, 5.5).
 
 Cookie sync is opt-in per site and off by default: it copies logins between devices, and sites that
 rotate session tokens may log one device out. Web storage sync is **not** planned: WebView can only
@@ -397,7 +411,7 @@ read it while a page of that site is open, so it could never be complete.
 ## 8. Structure
 
 ```
-core/browser-core/   Rust: rules, filter engine, records, merge, encryption, WebDAV (no Android code)
+core/browser-core/   Rust: rules, filter engine, records, merge, encryption, storage (no Android code)
 core/browser-jni/    Interface to Java
 app/                 Kotlin: WebViews (web/), interface (ui/), everything else
 tools/               ubo_import.py, tests, development scripts
@@ -412,8 +426,7 @@ Robolectric; enforcement, the interface and the self-test on emulators.
 
 ## 9. Not built yet
 
-- Sync: other backends than WebDAV (local folder, CalDAV, IMAP), cookies of selected sites, joining
-  by QR code, removing a device by rotating the key
+- Sync: IMAP, cookies of selected sites, joining by QR code, removing a device by rotating the key
 - Element picker ("block this"), reader view
 - Layouts for landscape, bars that appear only by a swipe from the edge
 - Reproducible builds

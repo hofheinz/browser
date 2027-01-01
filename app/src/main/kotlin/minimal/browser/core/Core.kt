@@ -213,17 +213,28 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
     fun syncDevices(): Map<String, Long> =
         list("sync-devices").let { a -> List(a.length()) { a.getJSONObject(it) } }.associate { it.getString("id") to it.optLong("written_ms") } - device
 
-    /** Information about the vault, or `null` if there is none. */
-    @Throws(CoreException::class)
-    fun syncProbe(account: Account): JSONObject? =
-        text("sync-probe", argument(account), true).let { if (it == "null") null else JSONObject(it) }
+    /** A connection to encrypted storage: its [key], whether it was [created] just now, and the [url] to use from now on. */
+    class Connection(val key: String, val created: Boolean, val url: String)
 
-    /** Creates a vault and returns its key. */
+    /** Connects to the storage of an account, which is created if there is none. */
     @Throws(CoreException::class)
-    fun syncCreate(account: Account, password: String?) = text("sync-create", argument(account, password = password), true)
+    fun syncConnect(account: Account, password: String): Connection =
+        JSONObject(text("sync-connect", argument(account, password = password), true)).let { Connection(it.getString("key"), it.getBoolean("created"), it.getString("url")) }
 
+    /** Names and addresses of the calendars or address books of an account. */
     @Throws(CoreException::class)
-    fun syncJoin(account: Account, password: String) = text("sync-join", argument(account, password = password), true)
+    fun syncPlaces(account: Account): List<Pair<String, String>> =
+        JSONArray(text("sync-places", argument(account), true)).let { a -> List(a.length()) { a.getJSONObject(it) } }.map { it.getString("name") to it.getString("url") }
+
+    /** What was requested the last time, and the answers. */
+    fun syncRequests(): List<String> = list("sync-requests").let { a -> List(a.length()) { a.getString(it) } }
+
+    /** Tells once whether this is a phone or a tablet. */
+    fun setKind(kind: String) { bytes("set-kind", kind) }
+
+    /** The `kind` of this device and the `groups` of settings, each with `share`: `all`, `kind` or `off`. */
+    fun sharing() = json("sharing")
+    fun share(group: String, share: String) { bytes("share", "$group\n$share"); changed() }
 
     @Throws(CoreException::class)
     fun syncChangePassword(account: Account, key: String, password: String?) {
@@ -238,12 +249,14 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
     }
 
     private fun argument(account: Account, key: String = "", password: String? = null) = JSONObject()
-        .put("account", JSONObject().put("url", account.url).put("user", account.user).put("password", account.password))
+        .put("account", JSONObject().put("kind", account.kind.name.lowercase()).put("url", account.url).put("user", account.user).put("password", account.password))
         .put("key", key).put("password", password ?: JSONObject.NULL).toString()
 }
 
 /** Where to synchronise. */
-class Account(val url: String, val user: String, val password: String)
+class Account(val url: String, val user: String, val password: String, val kind: Kind = Kind.WEBDAV) {
+    enum class Kind { WEBDAV, CALDAV, CARDDAV, FOLDER }
+}
 
 /** Arguments are separated by lines, so none may contain a line break. */
 private fun String.line() = if (any { it == '\n' || it == '\r' }) replace('\n', ' ').replace('\r', ' ') else this

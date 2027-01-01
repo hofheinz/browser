@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.Executors
 import minimal.browser.core.Core
+import minimal.browser.core.Folder
 import minimal.browser.core.Http
 import minimal.browser.core.HttpClient
 import minimal.browser.ui.Bookmarks
@@ -22,7 +23,8 @@ open class App : Application() {
 
     val core: Core by lazy {
         val languages = Resources.getSystem().configuration.locales.let { l -> List(l.size()) { l[it].language } }
-        Core(filesDir, languages.distinct(), http()).apply {
+        Core(filesDir, languages.distinct(), Folder(contentResolver, http())).apply {
+            setKind(if (Resources.getSystem().configuration.smallestScreenWidthDp >= 600) "android-tablet" else "android-phone")
             listeners += {
                 bookmarks.refresh()
                 applyTheme()

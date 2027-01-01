@@ -1,8 +1,8 @@
 # Data format
 
-Version 1.0. This document is normative: any client (Android, desktop, scripts) can be written from
+Version 1.1. This document is normative: any client (Android, desktop, scripts) can be written from
 it without looking at the Android app. The reference implementation is `core/browser-core`, and
-`core/testdata/` holds test vectors.
+`core/testdata/` holds test vectors. Version 1.1 adds sections 3.12, 5.4 and 5.5.
 
 ## 1. Snapshot
 
@@ -14,7 +14,7 @@ non-empty line is one record, both as a JSON object. The same format is used for
 - the plaintext of an encrypted sync file.
 
 ```
-{"format":"browser-records","major":1,"minor":0}
+{"format":"browser-records","major":1,"minor":1}
 {"c":"rule","k":"* * 3p-frame","v":"block","t":"2026-12-31T18:00:00.000Z-0000","d":"9f3a61c2"}
 {"c":"switch","k":"cookies: example.com","v":"allow","t":"2026-12-31T18:05:00.000Z-0000","d":"9f3a61c2"}
 ```
@@ -234,6 +234,11 @@ Key: ID of a device (see 5.2). Value `{"name": ..., "client": "android"}`, only 
 
 For data only one client understands, for example `ext/ubo/settings` from the uBO importer.
 
+### 3.12 `only/<kind>/<collection>`
+
+Records of `<collection>` that only devices of one kind use, see 5.5. This occurs only in
+synchronised files.
+
 ## 4. Text form of rules
 
 `rule`, `url-rule` and `switch` records can be written as lines of text (`key`, space, `value`), in
@@ -242,8 +247,9 @@ contents of uBO's "My rules" are valid in this form.
 
 ## 5. Synchronised files
 
-Devices exchange snapshots (section 1) through a directory on a server that is trusted neither to
-keep them secret nor to leave them unchanged. The directory contains
+Devices exchange snapshots (section 1) through a directory that is trusted neither to keep them
+secret nor to leave them unchanged. It can be on a WebDAV server, a folder of the device that
+something else copies to the others, or a calendar or address book (5.4). The directory contains
 
 | File | Written by | Content |
 |---|---|---|
@@ -303,8 +309,10 @@ The header line of the snapshot has the additional field `written`, a time stamp
 
 ### 5.3 Rules for devices
 
+- To join, a device looks for `vault.json` itself, and not only in the listing, which some servers
+  update late. It creates a new vault only if there is none, and then reads it again.
 - A device writes only its own file. It contains everything the device knows, including what it got
-  from others, except for collections that start with `local/`.
+  from others, except for collections that start with `local/` and what it does not share (5.5).
 - To find out what has changed, devices compare ETags, or modification times and sizes. Many servers
   derive these from seconds and sizes, and many files have the same size because of the padding. A
   device therefore waits at least 3 seconds between two versions of its file.
@@ -316,8 +324,70 @@ The header line of the snapshot has the additional field `written`, a time stamp
   file, after having written their own, and ignore it if it comes back. This is shorter than the time
   for which deletions are remembered (2.3), so an abandoned device cannot bring back deleted records.
 
+- If `vault.json` has another ID or epoch than before, the device stops and asks the user for the
+  password.
+
 A malicious server can withhold files or updates of a device, and it sees when each device writes, from
 which address, and roughly how much. It cannot read or change anything, or pass off old data as new to
 a device that has seen the newer data.
 
 `core/testdata/vault.json` is a test vector.
+
+### 5.4 Calendars and address books
+
+Servers with CalDAV or CardDAV, but without storage for files, can hold the directory as a calendar
+or an address book that is used for nothing else. Clients find it in this order:
+
+1. The address that the user has entered, if it is a calendar or address book itself.
+2. One of the user whose last path segment is `browser-sync` (calendar) or `browser-sync-contacts`
+   (address book), or whose name is `browser-sync`. The user's calendars and address books are found
+   as in RFC 6764, 4791 and 6352: `current-user-principal` at the given address, `/.well-known/caldav`
+   or `/.well-known/carddav`, or `/`; then `calendar-home-set` or `addressbook-home-set`.
+3. One that contains `vault.json`.
+4. A new one with the path segment and name from 2, made with `MKCALENDAR` or extended `MKCOL`.
+
+A file with the name *N* is an entry *N*`.ics` or *N*`.vcf` with *N* as `UID`: an all-day `VEVENT` on
+2000-01-01, or a `VTODO` if the calendar refuses events; or a vCard 3.0. Its `DESCRIPTION` or `NOTE`
+is
+
+```
+browser-sync.1.<number of parts>.<version>.<data>
+```
+
+with the content as base64url without padding. As many servers limit the size of entries, each holds
+at most 45,000 bytes of the file. `version` consists of 16 random hexadecimal digits, new each time
+the file is written. Further parts are entries with the names *N*`-<version>-1`, *N*`-<version>-2` and
+so on, and the same number and version in their text. They are written before the entry *N*, which
+refers to them, and those of older versions are deleted after it.
+
+Servers may write entries anew. Readers therefore accept folded and unfolded lines, parameters and
+groups of the property, other properties in any order, and white space in the text, and writers read
+what they have written and report an error if it has changed.
+
+### 5.5 What is shared with whom
+
+For each group of records the user chooses, separately on each device, whether it is shared with
+**all** devices, only with those of the same **kind**, or **not** at all. Kinds are names like
+`android-phone` and `android-tablet`; a device keeps its kind forever.
+
+| Group | Records | If the user has not chosen |
+|---|---|---|
+| `bookmarks` | `bookmark` | all |
+| `sites` | `rule`, `url-rule`, `trusted`, and `switch` except for those of `view` | all |
+| `filters` | `list`, `userfilter` | all |
+| `settings` | `setting` | all |
+| `view` | the switches `zoom` and `desktop-site` | kind |
+| `toolbars` | `toolbar/<form factor>` | kind |
+
+Everything else, such as `device`, is always shared with all.
+
+- In files, records that are shared with the same kind are in `only/<kind>/<collection>` instead of
+  `<collection>`. Toolbars keep their name, as they already have a collection for each kind.
+- A device uses the records of a file that are in the collection into which it would write them
+  itself. All others it keeps without using them, and passes them on unchanged in its own file.
+- If the user changes the choice for a group, what was shared so far stays in the files for the
+  others, as far as it had been uploaded. What the files contain for the new choice is merged into
+  the device's own records (2.2).
+
+The choices are not shared. The reference implementation stores them in `local/sharing`, and what it
+keeps for others in `local/others/<collection>`.

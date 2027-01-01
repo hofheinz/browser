@@ -147,8 +147,8 @@ tasks.withType<Test>().configureEach {
     setForkEvery(1)
     systemProperty("java.library.path", rootProject.file("core/target/release").path)
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
-    // Address of a server for tests of synchronisation, see SyncTest.
-    systemProperty("webdav", providers.gradleProperty("webdav").getOrElse(""))
+    // Addresses of servers for tests of synchronisation, see SyncTest.
+    for (name in listOf("webdav", "caldav")) systemProperty(name, providers.gradleProperty(name).getOrElse(""))
     // Robolectric reaches into the JDK.
     jvmArgs("--add-opens=java.base/java.lang=ALL-UNNAMED", "--add-opens=java.base/java.util=ALL-UNNAMED", "--add-opens=java.base/java.io=ALL-UNNAMED")
 }

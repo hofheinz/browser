@@ -3,6 +3,8 @@
 use crate::host;
 use crate::records::{Entry, FormatError, Records, Stamp, Unstamped, order};
 use crate::rules::{Action, Match, RequestType, Rule, RuleSet, RuleType};
+use crate::sharing::{self, Share, Sharing};
+use crate::sync::LOCAL_PREFIX;
 use crate::switches::{self, Switch, SwitchSet, Value as SwitchValue};
 use crate::trusted::{Directive, TrustedSites};
 use serde::{Deserialize, Serialize};
@@ -268,6 +270,29 @@ impl Store {
         changed
     }
 
+    /// Changes with which devices a group of records is shared. `uploaded_ms` is the time of the last
+    /// upload. Returns what changed.
+    pub fn share(&mut self, sharing: &Sharing, group: &str, share: Share, now_ms: u64, uploaded_ms: u64) -> Vec<String> {
+        let old = Sharing::of(&self.records);
+        // If nothing was uploaded since the last choice, it has not had an effect yet.
+        let chosen = self.records.entry(sharing::CHOICES, group).map_or(0, |e| e.stamp.ms);
+        let uploaded_ms = if chosen > uploaded_ms { 0 } else { uploaded_ms };
+        self.write(&Change::new(sharing::CHOICES, group, serde_json::to_value(share).unwrap_or_default()), now_ms);
+        let changed = sharing.replace(&old, &mut self.records, uploaded_ms);
+        self.rebuild();
+        changed
+    }
+
+    /// Forgets what this device only keeps for others.
+    pub fn forget_others(&mut self) {
+        self.records.retain(|c, _| !sharing::is_aside(c));
+    }
+
+    /// For the user. What only concerns this device, and what it keeps for others, is left out.
+    pub fn export(&self) -> String {
+        self.records.to_snapshot_filtered(|c| !c.starts_with(LOCAL_PREFIX))
+    }
+
     pub fn expire_tombstones(&mut self, now_ms: u64) {
         self.records.expire_tombstones(now_ms);
     }
@@ -294,6 +319,9 @@ impl Store {
         let mut changes: Vec<Change> = Vec::new();
         let mut lists: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
         for r in incoming {
+            if r.collection.starts_with(LOCAL_PREFIX) {
+                continue;
+            }
             let change = Change { collection: r.collection, key: r.key, value: r.value };
             match change.validated() {
                 Ok(c) if ORDERED.contains(&c.collection.as_str()) => {

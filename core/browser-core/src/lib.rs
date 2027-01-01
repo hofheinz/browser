@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod bookmarks;
+pub mod calendar;
 pub mod engine;
 pub mod filters;
 pub mod host;
@@ -11,6 +12,8 @@ pub mod lists;
 pub mod policy;
 pub mod records;
 pub mod rules;
+pub mod sharing;
+pub mod storage;
 pub mod store;
 pub mod switches;
 pub mod sync;

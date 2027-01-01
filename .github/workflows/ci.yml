@@ -72,11 +72,12 @@ jobs:
       - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:assembleRelease
       - if: matrix.name == 'android-37'
         run: |
-          pip install --only-binary=:all: wsgidav==4.4.1 cheroot==11.1.2
-          mkdir "$RUNNER_TEMP/dav"
+          pip install --only-binary=:all: wsgidav==4.4.1 cheroot==11.1.2 radicale==3.9.4
+          mkdir "$RUNNER_TEMP/dav" "$RUNNER_TEMP/calendars"
           wsgidav --config tools/tests/webdav.yaml --root "$RUNNER_TEMP/dav" >"$RUNNER_TEMP/dav.log" 2>&1 &
-          timeout 30 sh -c 'until curl -s -o /dev/null http://localhost:8099/; do sleep 1; done'
-          ./gradlew --console=plain -Pabis=x86_64 -Pwebdav=http://localhost:8099/ :app:testDebugUnitTest
+          radicale --config tools/tests/calendar.ini --storage-filesystem-folder "$RUNNER_TEMP/calendars" >"$RUNNER_TEMP/calendars.log" 2>&1 &
+          timeout 30 sh -c 'until curl -s -o /dev/null http://localhost:8099/ && curl -s -o /dev/null http://localhost:8098/; do sleep 1; done'
+          ./gradlew --console=plain -Pabis=x86_64 -Pwebdav=http://localhost:8099/ -Pcaldav=http://localhost:8098/ :app:testDebugUnitTest
       - env:
           # WebView 109 cannot do everything that the app needs.
           COMPLETE: ${{ matrix.name != 'android-33' && 1 || 0 }}

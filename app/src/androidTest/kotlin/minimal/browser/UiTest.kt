@@ -584,29 +584,40 @@ class UiTest {
         }
     }
 
-    private fun writeInto(hint: String, text: String) = wait("field $hint") {
-        nodes().firstOrNull { it.isEditable && it.hintText?.toString() == hint }
+    private fun writeInto(name: String, text: String) = wait("field $name") {
+        nodes().firstOrNull { it.isEditable && it.labeledBy?.text?.toString() == name }
             ?.performAction(ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })?.takeIf { it }
     }
+
+    private fun synchronised() = wait("end of synchronisation", 60) { true.takeIf { onMain { app.sync.lastSuccess > 0 && !app.sync.running } } }
 
     @Test fun synchronisation() {
         val files = java.util.TreeMap<String, ByteArray>()
         webdav(files)
         val activity = start()
-        core.set("switch", "zoom: x.example", "120")
+        core.set("switch", "cookies: x.example", "allow")
         onMain { activity.open(minimal.browser.ui.SyncScreen(activity)) }
+        see("What is synchronised")
         tap("Set up")
         writeInto("Address", "http://localhost:${server.port}/dav/")
         writeInto("User name", "user")
-        writeInto("Password", "secret")
-        screenshot("sync-account")
-        tap("Next")
-        see("New encrypted storage")
+        writeInto("Password", "wrong")
+        // Nothing has to be entered twice, but it can be looked at.
         writeInto("Password for encryption", "correct horse")
-        writeInto("Once more", "correct horse")
-        tap("Next")
-        see("Devices")
-        wait("end of synchronisation", 60) { true.takeIf { onMain { app.sync.lastSuccess > 0 && !app.sync.running } } }
+        screenshot("sync-account")
+        tap("Save and connect")
+        // The account stays, and only what is wrong has to be entered again.
+        see("Not connected so far")
+        see("the server refused the user name or password")
+        screenshot("sync-refused")
+        tap("the server refused the user name or password")
+        see("PROPFIND")
+        screenshot("sync-details")
+        tap("Change account")
+        writeInto("Password", "secret")
+        tap("Save and connect")
+        see("Synchronise now")
+        synchronised()
         assertNull(onMain { app.sync.lastError })
         screenshot("sync")
         assertEquals(setOf("dev-${core.device}.bin", "vault.json"), synchronized(files) { files.keys.toSet() })
@@ -616,14 +627,52 @@ class UiTest {
         // Another device with the password gets the settings.
         val other = minimal.browser.core.Core(Bench.freshDirectory(), emptyList(), minimal.browser.core.HttpClient())
         val account = minimal.browser.core.Account("http://localhost:${server.port}/dav/", "user", "secret")
-        val key = other.syncJoin(account, "correct horse")
-        assertEquals("[]", other.sync(account, key).getJSONArray("errors").toString())
-        assertEquals("zoom: x.example 120", other.rulesText().trim())
+        val connection = other.syncConnect(account, "correct horse")
+        assertTrue(!connection.created)
+        assertEquals("[]", other.sync(account, connection.key).getJSONArray("errors").toString())
+        assertEquals("cookies: x.example allow", other.rulesText().trim())
         assertEquals(1, other.get("device").size)
+
+        tap("Rules and permissions of websites")
+        tap("Not synchronised")
+        wait("the choice") { true.takeIf { "\"group\":\"sites\",\"share\":\"off\"" in core.sharing().toString() } }
+        act("Turn off", android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         tap("Turn off")
         wait("question") { nodes().filter { it.says("Turn off") && it.className == "android.widget.Button" }.firstOrNull()?.performAction(ACTION_CLICK)?.takeIf { it } }
         see("Set up")
         assertNull(onMain { app.sync.account })
+    }
+
+    /** With Android's own dialog to choose a folder. */
+    @Test fun synchronisationWithFolder() {
+        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { String(it.readBytes()) }
+        shell("rm -rf /sdcard/Documents/sync-test")
+        shell("mkdir -p /sdcard/Documents/sync-test")
+        val activity = start()
+        val place = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/sync-test")
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, place)
+        // Images for tests do not have all apps.
+        org.junit.Assume.assumeTrue(intent.resolveActivity(app.packageManager) != null)
+        var chosen: Uri? = null
+        onMain { activity.start(intent) { _, data -> chosen = data?.data } }
+        tap("Use this folder")
+        tap("Allow")
+        val folder = wait("the folder") { chosen }
+        val account = minimal.browser.core.Account(folder.toString(), "", "", minimal.browser.core.Account.Kind.FOLDER)
+        onMain {
+            activity.open(minimal.browser.ui.SyncScreen(activity))
+            app.sync.setUp(account, "correct horse")
+            app.sync.run()
+        }
+        synchronised()
+        assertNull(onMain { app.sync.lastError })
+        see("Documents/sync-test")
+        screenshot("sync-folder")
+        assertEquals(setOf("dev-${core.device}.bin", "vault.json"), shell("ls /sdcard/Documents/sync-test").trim().lines().toSet())
+        assertEquals(1, app.contentResolver.persistedUriPermissions.size)
+        onMain { app.sync.turnOff() }
+        assertEquals(0, app.contentResolver.persistedUriPermissions.size)
+        shell("rm -rf /sdcard/Documents/sync-test")
     }
 
     @Test fun selfTest() {

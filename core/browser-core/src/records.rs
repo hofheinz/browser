@@ -11,7 +11,7 @@ use std::fmt;
 
 pub const FORMAT_NAME: &str = "browser-records";
 pub const MAJOR: u64 = 1;
-pub const MINOR: u64 = 0;
+pub const MINOR: u64 = 1;
 
 /// Deleted records are remembered this long, so that a device that was offline in the meantime
 /// learns about the deletion.
@@ -280,8 +280,20 @@ impl Records {
         changed
     }
 
-    pub fn remove_collections(&mut self, remove: impl Fn(&str) -> bool) {
-        self.map.retain(|(c, _), _| !remove(c));
+    /// Keeps only some records, given by collection and key.
+    pub fn retain(&mut self, keep: impl Fn(&str, &str) -> bool) {
+        self.map.retain(|(c, k), _| keep(c, k));
+    }
+
+    /// The same records in other collections, without those for which there is none.
+    pub fn moved(&self, to: impl Fn(&str, &str, &Entry) -> Option<String>) -> Self {
+        let mut result = Self::default();
+        for ((c, k), e) in &self.map {
+            if let Some(to) = to(c, k, e) {
+                result.insert(&to, k, e.clone());
+            }
+        }
+        result
     }
 
     /// Forgets deletions older than [`TOMBSTONE_LIFETIME_MS`].
