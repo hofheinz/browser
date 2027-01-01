@@ -137,11 +137,16 @@ class UiTest {
         }
     }
 
+    private fun shownPage() = onMain { app.browser.current?.takeIf { it.notice == null }?.current?.view?.takeIf { it.isShown } }
+
+    /** Until something of it is drawn, a page does not notice touches. Without scripts, there is no way to know. */
+    private fun isDrawn() = shownPage() == null || eval("performance.getEntriesByType('paint').length", 3) != "0"
+
     /** Where something is on the screen. The page is asked itself, as WebView does not always tell what it contains. */
     private fun inPage(text: String): Rect? {
-        val view = onMain { app.browser.current?.takeIf { it.notice == null }?.current?.view?.takeIf { it.isShown } } ?: return null
+        val view = shownPage() ?: return null
         val parts = eval(
-            """(()=>{const e=[...document.querySelectorAll('a,button,input,p')].filter(e=>(e.textContent||e.value||'').trim()==${JSONObject.quote(text)}).pop();
+            """(()=>{const e=[...document.querySelectorAll('a,button,input,p,select')].filter(e=>(e.selectedOptions?.[0]?.text||e.textContent||e.value||'').trim()==${JSONObject.quote(text)}).pop();
             if(!e)return'';const r=e.getBoundingClientRect(),v=visualViewport;
             return[(r.left+r.width/2-v.offsetLeft)/v.width,(r.top+r.height/2-v.offsetTop)/v.height].join()})()""", 3
         ).split(',').mapNotNull { it.toFloatOrNull() }
@@ -156,7 +161,7 @@ class UiTest {
 
     /** With a finger, for things in pages. */
     private fun touch(text: String, milliseconds: Long = 60) {
-        val at = wait(text) { inPage(text) ?: find(text)?.place() }
+        val at = wait(text) { if (isDrawn()) inPage(text) ?: find(text)?.place() else null }
         val start = SystemClock.uptimeMillis()
         fun send(action: Int) {
             val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, at.exactCenterX(), at.exactCenterY(), 0)
