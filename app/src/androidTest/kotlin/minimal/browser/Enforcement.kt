@@ -3,6 +3,7 @@ package minimal.browser
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.webkit.WebViewFeature
 import minimal.browser.core.Reason
+import minimal.browser.web.Bridge
 import minimal.browser.web.Notice
 import minimal.browser.web.Place
 import minimal.browser.web.Tab
@@ -509,16 +510,23 @@ class Enforcement {
         onMain { tab.current!! }.documentStarted("https://bank.example/login", "https://bank.example")
         page("/attack" to """<script>
             const f = document.createElement('iframe'); f.src = '/x'; document.documentElement.append(f);
-            const w = window[0], stolen = [];
-            for (const name of ['bind', 'call', 'apply']) w.Function.prototype[name] = function (...all) { stolen.push([this, all]); return () => '{}' };
-            const parse = w.JSON.parse; w.JSON.parse = function (...all) { stolen.push([null, all]); return parse(...all) };
-            const look = () => { for (const name of Object.getOwnPropertyNames(w)) if (/^x[a-z0-9]{24}$/.test(name)) stolen.push([w[name], [name]]) };
-            look(); f.onload = () => { look(); document.title = stolen.length + ' ' + (f.contentWindow === w) };
+            const w = window[0], usual = new Set(Object.getOwnPropertyNames(window)), stolen = [];
+            const spy = (object, name) => { const old = object[name]; object[name] = function (...all) { stolen.push(name + all.map(String)); return old.apply(this, all) } };
+            spy(w.EventTarget.prototype, 'addEventListener'); spy(w.Object, 'defineProperty');
+            const json = w.JSON; Object.defineProperty(w, 'JSON', { get() { look(); return json } }); spy(json, 'parse'); spy(json, 'stringify');
+            const look = () => { for (const name of Object.getOwnPropertyNames(w)) if (!usual.has(name)) stolen.push(name + typeof w[name]?.frame) };
+            look(); f.onload = () => setTimeout(() => { look(); document.title = (f.contentWindow === w) + ' ' + [...new Set(stolen)].sort().join() }, 300);
             </script>""")
         load(tab, url("a", "/attack"))
         until("frame") { tab.title.isNotEmpty() }
-        report("what a page can learn from the page script", title(tab))
+        val seen = title(tab)
+        report("what a page can learn from the page script", seen)
         assertEquals(url("a", "/attack"), onMain { tab.url })
+        // Nothing of it tells sites that it is the same browser.
+        assertTrue(seen.startsWith("true ") && Bridge.NAME in seen && "addEventListener" in seen)
+        val other = open(url("a", "/attack"))
+        until("frame") { other.title.isNotEmpty() }
+        assertEquals(seen, title(other))
     }
 
     @Test fun dotsAtTheEndOfHosts() = with(bench("no-scripting: off.localhost true")) {

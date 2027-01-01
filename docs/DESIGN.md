@@ -66,9 +66,10 @@ before any script of the page, asks the app synchronously what applies to this f
 all traces of itself. It adds Content-Security-Policies, denies storage, runs scriptlets, and hides
 elements.
 
-The object it uses to ask has a random name and requires a random token. This keeps ordinary pages
-away, but it is no barrier: a page can prepare the window of an empty frame before `page.js` runs
-there, and so learn the token. Therefore the app believes nothing it is told this way. What the
+Ordinary pages never see the object it uses to ask. But this is no barrier: a page can prepare the
+window of an empty frame before `page.js` runs there, and use the object itself. Therefore the app
+believes nothing it is told this way. Its name is the same everywhere, as sites could otherwise
+recognise a tab by it. What the
 address bar shows, and which rules apply to requests, depends only on what WebView itself reports.
 What a page could find out like this is which rules and filters would apply to another site.
 

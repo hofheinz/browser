@@ -4,15 +4,16 @@ use super::{App, Replied};
 use crate::backend::{Kind, ViewId, WindowId};
 use crate::commands::{self, Hint, Rest};
 use crate::guard::{self, is_web};
-use crate::keys::{Key, Name};
+use crate::keys::{Key, Mode, Name};
+use crate::language;
 use crate::settings;
 use browser_core::store::Change;
 use browser_core::{bookmarks, switches};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-/// Keys typed so soon after a question has appeared were meant for something else.
-const GRACE: Duration = Duration::from_millis(400);
+/// Keys typed so soon after a question has appeared, or after other keys, were meant for something else.
+const GRACE: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Proposal {
@@ -48,6 +49,10 @@ pub struct Ask {
     pub form: Form,
     /// Answer typed so far.
     pub line: String,
+    /// Whether it does not wait until the user has finished typing into the page. Only for questions
+    /// of the page itself, for which the page waits, too.
+    pub at_once: bool,
+    /// Since when it has been possible to answer, without any keys that are no answer.
     pub since: Option<Instant>,
     pub then: Replied,
 }
@@ -91,14 +96,21 @@ impl App {
         if self.windows.get(&window)?.prompt.is_some() { None } else { self.current_ask(window) }
     }
 
+    /// The same, if keys are meant for it. While somebody types into the page, they are not: a page
+    /// could otherwise choose the moment of a question so that the next letter is the answer.
+    pub fn active_ask(&self, window: WindowId) -> Option<&Ask> {
+        let is_in_page = matches!(self.windows.get(&window)?.mode, Mode::Insert | Mode::Pass);
+        self.visible_ask(window).filter(|a| a.at_once || !is_in_page)
+    }
+
     /// Whether the line for typing has the focus.
     pub fn is_typing(&self, window: WindowId) -> bool {
-        self.windows.get(&window).is_some_and(|w| w.prompt.is_some()) || self.visible_ask(window).is_some_and(|a| matches!(a.form, Form::Line { .. }))
+        self.windows.get(&window).is_some_and(|w| w.prompt.is_some()) || self.active_ask(window).is_some_and(|a| matches!(a.form, Form::Line { .. }))
     }
 
     /// Possible answers by key, if there is such a question.
     pub fn choices(&self, window: WindowId) -> Option<&[(char, String, String)]> {
-        match &self.visible_ask(window)?.form {
+        match &self.active_ask(window)?.form {
             Form::Choice(all) => Some(all),
             Form::Line { .. } => None,
         }
@@ -107,7 +119,7 @@ impl App {
     /// Asks in a window, or only while a tab is visible.
     pub fn ask(&mut self, place: Result<ViewId, WindowId>, who: &str, text: &str, form: Form, initial: &str, then: impl FnOnce(&mut App, Option<String>) + 'static) {
         let id = self.number();
-        let ask = Ask { id, who: who.into(), text: text.into(), form, line: initial.into(), since: None, then: Box::new(then) };
+        let ask = Ask { id, who: who.into(), text: text.into(), form, line: initial.into(), at_once: false, since: None, then: Box::new(then) };
         let asks = match place {
             Ok(view) => self.tabs.get_mut(&view).map(|t| &mut t.asks),
             Err(window) => self.windows.get_mut(&window).map(|w| &mut w.asks),
@@ -130,8 +142,11 @@ impl App {
     }
 
     pub fn choose(&mut self, window: WindowId, key: Key) {
-        let is_new = self.visible_ask(window).is_none_or(|a| a.since.is_none_or(|s| s.elapsed() < GRACE));
-        if is_new {
+        let Some(ask) = self.active_ask(window) else { return };
+        if ask.since.is_none_or(|s| s.elapsed() < GRACE) {
+            if let Some(ask) = self.current_ask_mut(window).filter(|a| a.since.is_some()) {
+                ask.since = Some(Instant::now());
+            }
             return;
         }
         let Some(all) = self.choices(window) else { return };
@@ -148,9 +163,17 @@ impl App {
         self.answer(window, answer);
     }
 
+    /// Who is behind a question that has come from a page. Never nothing, as this is how the
+    /// browser's own questions look.
+    fn who(&self, view: ViewId, url: &str) -> String {
+        guard::origin(url.strip_prefix("blob:").unwrap_or(url)).unwrap_or_else(|| {
+            let page = self.tabs.get(&view).and_then(|t| guard::origin(&t.url));
+            format!("a page without an address of its own{}", page.map_or(String::new(), |p| format!(", in {p}")))
+        })
+    }
+
     pub fn ask_question(&mut self, id: u64, view: ViewId, kind: Kind, text: &str, details: &str) {
         let reply = move |app: &mut App, answer: Option<String>| app.backend.answer(id, answer.as_deref());
-        let who = |url: &str| guard::origin(url).unwrap_or_else(|| url.into());
         match kind {
             Kind::Alert | Kind::Confirm | Kind::Prompt => {
                 let (origin, initial) = details.split_once('\n').unwrap_or((details, ""));
@@ -160,24 +183,27 @@ impl App {
                     _ => Form::Line { secret: false, files: false },
                 };
                 let text = if text.is_empty() { "(nothing)" } else { text };
-                self.ask(Ok(view), &who(origin), text, form, initial, move |app, answer| {
+                self.ask(Ok(view), &self.who(view, origin), text, form, initial, move |app, answer| {
                     reply(app, answer.filter(|a| kind == Kind::Prompt || a != "no"));
                 });
+                if let Some(ask) = self.tabs.get_mut(&view).and_then(|t| t.asks.back_mut()) {
+                    ask.at_once = true;
+                }
             }
             Kind::Permission(kind) => self.ask_permission(id, view, kind, text),
             Kind::Certificate { overridable: false } => {
                 // For the page itself, loading has failed, which is reported as well.
-                self.error(format!("{}: {details}", who(text)));
+                self.error(format!("{}: {details}", guard::origin(text).unwrap_or_else(|| text.into())));
             }
             Kind::Certificate { .. } => {
-                let text = format!("This server cannot prove that it is {}: {details}. Someone could be reading and changing everything. Go on, just this once?", guard::site(text));
+                let text = format!("This server cannot prove that it is {}: {details}. Someone could be reading and changing everything. Go on, until the browser ends?", guard::site(text));
                 self.ask(Ok(view), "", &text, choice(&[('n', "no", "no"), ('Y', "yes, I know what I am doing", "")]), "", move |app, answer| {
                     reply(app, answer.filter(|a| a != "no"));
                 });
             }
             Kind::Files { several, directory, new } => self.ask_files(id, view, several, directory, new, text),
             Kind::Login { proxy } => {
-                let from = if proxy { format!("the proxy {text}") } else { who(text) };
+                let from = if proxy { format!("the proxy {text}") } else { self.who(view, text) };
                 let first = if details.is_empty() { "user name".to_string() } else { format!("\"{details}\" - user name") };
                 let line = |secret| Form::Line { secret, files: false };
                 self.ask(Ok(view), &from.clone(), &first, line(false), "", move |app, user| {
@@ -212,8 +238,7 @@ impl App {
             all.extend([('a', "always", "allow"), ('N', "never", "block")]);
         }
         let question = format!("May this site {what}?{}{file}", if file.is_empty() { "" } else { " " });
-        let who = guard::origin(origin).unwrap_or_else(|| origin.into());
-        self.ask(Ok(view), &who, &question, choice(&all), "", move |app, answer| {
+        self.ask(Ok(view), &self.who(view, origin), &question, choice(&all), "", move |app, answer| {
             let answer = answer.unwrap_or("no".into());
             if matches!(answer.as_str(), "allow" | "block") {
                 let changes: Vec<Change> = names.iter().map(|n| Change::new("switch", format!("{n}: {host}"), answer.as_str())).collect();
@@ -248,7 +273,9 @@ impl App {
             (_, _, true) => "files to upload, separated by spaces",
             _ => "file to upload",
         };
-        let who = self.tabs.get(&view).and_then(|t| guard::origin(&t.url)).unwrap_or_default();
+        // The engine does not say which part of the page it is.
+        let page = self.tabs.get(&view).map_or(String::new(), |t| t.url.clone());
+        let who = format!("{}, or another site that is a part of the page", self.who(view, &page));
         self.ask(Ok(view), &who, what, Form::Line { secret: false, files: true }, "", move |app, answer| {
             let Some(answer) = answer.filter(|a| !a.trim().is_empty()) else { return app.backend.answer(id, None) };
             // One path can contain spaces, unless there are quotes.
@@ -334,7 +361,7 @@ impl App {
             return;
         }
         let Some(w) = self.windows.get(&window) else { return };
-        let mut text = w.prompt.as_ref().map(|p| p.text.clone()).or_else(|| self.visible_ask(window).map(|a| a.line.clone())).unwrap_or_default();
+        let mut text = w.prompt.as_ref().map(|p| p.text.clone()).or_else(|| self.active_ask(window).map(|a| a.line.clone())).unwrap_or_default();
         match key.name {
             Name::Char(c) => text.push(c),
             Name::Backspace => drop(text.pop()),
@@ -363,7 +390,9 @@ impl App {
     pub fn accept(&mut self, window: WindowId) {
         let Some(w) = self.windows.get_mut(&window) else { return };
         if w.prompt.is_none() {
-            if let Some(ask) = self.visible_ask(window).filter(|a| matches!(a.form, Form::Line { .. })) {
+            // A question can appear right before somebody presses Return in the page.
+            let is_ready = |a: &&Ask| matches!(a.form, Form::Line { .. }) && a.since.is_some_and(|s| s.elapsed() >= GRACE);
+            if let Some(ask) = self.active_ask(window).filter(is_ready) {
                 let line = ask.line.clone();
                 self.answer(window, Some(line));
             }
@@ -574,9 +603,9 @@ impl App {
                 let mut all = self.bookmarks();
                 let is_private = w_is_private(self, window);
                 let tabs = self.tabs.values().filter(|t| t.private == is_private && !t.address().is_empty());
-                let open = tabs.map(|t| (t.address().to_string(), t.title.clone()));
-                let visited = self.visited.iter().rev().filter(|_| !is_private).map(|(_, u, t)| (u.clone(), t.clone()));
-                for (text, more) in open.chain(visited) {
+                let open = tabs.map(|t| (t.address(), t.title.clone()));
+                let visited = self.visited.iter().rev().filter(|_| !is_private).map(|(_, u, t)| (u.as_str(), t.clone()));
+                for (text, more) in open.chain(visited).filter_map(|(u, t)| Some((language::address(u)?, t))) {
                     if !all.iter().any(|p| p.text == text) {
                         all.push(Proposal { text, more });
                     }
@@ -589,13 +618,14 @@ impl App {
                 }
                 found
             }
-            Hint::File => files(typed),
+            // These names can be from elsewhere, and there is no way to write them here.
+            Hint::File => files(typed).into_iter().filter(|p| language::is_harmless(&p.text)).collect(),
         }
     }
 
     fn bookmarks(&self) -> Vec<Proposal> {
         let all = bookmarks::list(&self.guard.engine.store());
-        all.into_iter().filter_map(|b| Some(Proposal { text: b.url?, more: b.title })).collect()
+        all.into_iter().filter_map(|b| Some(Proposal { text: language::address(&b.url?)?, more: b.title })).collect()
     }
 
     pub fn visit(&mut self, url: &str, title: &str) {

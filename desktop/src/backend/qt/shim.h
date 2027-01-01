@@ -170,4 +170,5 @@ void br_cookies(uint32_t profile, void *to, Sink); // domain, tab, path, tab, na
 void br_cookie_delete(uint32_t profile, Text domain, Text path, Text name);
 void br_clear(uint32_t profile, Text origins, uint64_t id); // one per line
 void br_clear_cache(uint32_t profile);
+void br_clear_visited(uint32_t profile);
 }

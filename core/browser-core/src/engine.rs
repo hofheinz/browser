@@ -405,15 +405,16 @@ impl Engine {
         self.filters().generic(classes, ids, &found.exceptions)
     }
 
-    /// The script to register in every WebView, under names that pages cannot guess.
-    pub fn page_script(bridge: &str, token: &str) -> String {
-        page_script("all", bridge, token, [0; 2], scriptlet_library())
+    /// The script to register in every WebView. Pages can see the name of the object that answers it, so
+    /// it has to be the same everywhere.
+    pub fn page_script(bridge: &str) -> String {
+        page_script("all", bridge, scriptlet_library())
     }
 
     /// The same in two parts, for engines where scripts can run apart from those of the page. The
-    /// first one has to run among the scripts of the page, and before the second one. The key is random.
-    pub fn page_scripts(bridge: &str, key: [u32; 2]) -> (String, String) {
-        (page_script("page", "", "", key, scriptlet_library()), page_script("own", bridge, "", key, ""))
+    /// first one has to run among the scripts of the page, and before the second one.
+    pub fn page_scripts(bridge: &str) -> (String, String) {
+        (page_script("page", "", scriptlet_library()), page_script("own", bridge, ""))
     }
 
     // ---- Filter lists ----
@@ -941,13 +942,10 @@ fn fetch(http: &dyn Http, url: &str, tag: &str) -> Result<Option<(String, String
     Err("too many redirects".into())
 }
 
-fn page_script(part: &str, bridge: &str, token: &str, key: [u32; 2], scriptlets: &str) -> String {
+fn page_script(part: &str, bridge: &str, scriptlets: &str) -> String {
     include_str!("../resources/page.js")
         .replace("@PART@", part)
         .replace("@BRIDGE@", bridge)
-        .replace("@TOKEN@", token)
-        .replace("@KEY0@", &key[0].to_string())
-        .replace("@KEY1@", &key[1].to_string())
         .replace("@SCRIPTLETS@", scriptlets)
 }
 
@@ -1308,18 +1306,20 @@ mod tests {
 
     #[test]
     fn page_script_is_complete() {
-        let s = Engine::page_script("b1", "t1");
+        let s = Engine::page_script("b1");
         assert!(!s.contains("@BRIDGE@") && !s.contains("@TOKEN@") && !s.contains("@SCRIPTLETS@"));
         assert!(s.contains("function setConstant(") && s.contains("window['b1']"));
     }
 
     #[test]
     fn page_scripts_are_two_halves() {
-        let (page, own) = Engine::page_scripts("b1", [7, 8]);
+        let (page, own) = Engine::page_scripts("b1");
         for s in [&page, &own] {
-            assert!(!s.contains('@') || !["@PART@", "@BRIDGE@", "@TOKEN@", "@KEY0@", "@KEY1@", "@SCRIPTLETS@"].iter().any(|n| s.contains(n)));
+            assert!(!s.contains('@') || !["@PART@", "@BRIDGE@", "@SCRIPTLETS@"].iter().any(|n| s.contains(n)));
         }
         assert!(page.len() > 100_000 && own.len() < 50_000);
         assert!(page.contains("const part = 'page'") && own.contains("const part = 'own'"));
+        // Pages can get hold of the first one.
+        assert!(!page.contains("b1") && own.contains("b1") && page == Engine::page_scripts("other").0);
     }
 }

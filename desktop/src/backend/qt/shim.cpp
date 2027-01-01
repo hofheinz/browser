@@ -63,6 +63,8 @@ QByteArray utf8(const QUrl &u) { return u.toEncoded(); }
 
 Callbacks call;
 QByteArray askScheme;
+// What filters put in the place of something else (`RESOURCES` in guard.rs).
+constexpr char resourceScheme[] = "browser-resource";
 QByteArray storagePath, cachePath, userAgent, languages;
 QFont barFont;
 
@@ -264,7 +266,8 @@ class Answers : public QWebEngineUrlSchemeHandler {
 public:
     Answers(QObject *parent, uint32_t profile) : QWebEngineUrlSchemeHandler(parent), profile(profile) {}
     void requestStarted(QWebEngineUrlRequestJob *job) override {
-        const bool ours = job->requestUrl().scheme().toLatin1() == askScheme;
+        const QByteArray scheme = job->requestUrl().scheme().toLatin1();
+        const bool ours = scheme == askScheme || scheme == resourceScheme;
         QByteArray answer, type = "text/html; charset=utf-8";
         if (ours) {
             QByteArray message;
@@ -274,7 +277,7 @@ public:
             const QByteArray from = utf8(job->initiator()), target = utf8(job->requestUrl());
             answer = collected([&](void *to, Sink sink) { call.ask(profile, text(from), text(target), text(message), to, sink); });
             const qsizetype end = answer.indexOf('\n');
-            if (end <= 0) return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+            if (end <= 0) return job->fail(QWebEngineUrlRequestJob::RequestFailed);
             type = answer.first(end);
             answer.remove(0, end + 1);
             job->setAdditionalResponseHeaders({{"Access-Control-Allow-Origin", "*"}, {"Cache-Control", "no-store"}});
@@ -378,6 +381,7 @@ Profile &profile(uint32_t id) {
     e->setUrlRequestInterceptor(new Interceptor(e));
     auto *answers = new Answers(e, id);
     e->installUrlSchemeHandler(askScheme, answers);
+    e->installUrlSchemeHandler(resourceScheme, answers);
     e->installUrlSchemeHandler("browser", answers);
     QWebEngineCookieStore *store = e->cookieStore();
     store->setCookieFilter([id](const QWebEngineCookieStore::FilterRequest &r) {
@@ -705,10 +709,12 @@ int32_t br_run(Text name, const Setup *setup, const Callbacks *callbacks) {
     userAgent = bytes(setup->user_agent);
     languages = bytes(setup->languages);
     using S = QWebEngineUrlScheme;
-    S questions(askScheme);
-    questions.setSyntax(S::Syntax::Path);
-    questions.setFlags(S::SecureScheme | S::ContentSecurityPolicyIgnored | S::CorsEnabled | S::FetchApiAllowed);
-    S::registerScheme(questions);
+    for (const QByteArray &name : {askScheme, QByteArray(resourceScheme)}) {
+        S questions(name);
+        questions.setSyntax(S::Syntax::Path);
+        questions.setFlags(S::SecureScheme | S::ContentSecurityPolicyIgnored | S::CorsEnabled | S::FetchApiAllowed);
+        S::registerScheme(questions);
+    }
     S pages("browser");
     pages.setSyntax(S::Syntax::Path);
     // Web pages can neither link to it nor read it.
@@ -1126,6 +1132,5 @@ void br_cookie_delete(uint32_t id, Text domain, Text path, Text name) {
 void br_clear(uint32_t id, Text origins, uint64_t request) {
     new Cleaner(profile(id).engine, string(origins).split(QLatin1Char('\n'), Qt::SkipEmptyParts), request);
 }
-void br_clear_cache(uint32_t id) {
-    profile(id).engine->clearHttpCache();
-}
+void br_clear_cache(uint32_t id) { profile(id).engine->clearHttpCache(); }
+void br_clear_visited(uint32_t id) { profile(id).engine->clearAllVisitedLinks(); }

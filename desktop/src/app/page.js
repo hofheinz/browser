@@ -17,10 +17,10 @@
     };
     const note = (what, data) => ask('note', location.href, top(), what, data);
     window['@BRIDGE@'] = {
-        frame: (token, href, origin, top) => ask('frame', href, origin, top),
-        generic: (token, href, origin, top, names) => ask('generic', href, origin, top, names),
-        blocked: (token, url) => parse(ask('blocked', location.href, top(), url)),
-        report: (token, report) => ask('report', location.href, top(), report),
+        frame: (href, origin, top) => ask('frame', href, origin, top),
+        generic: (href, origin, top, names) => ask('generic', href, origin, top, names),
+        blocked: url => parse(ask('blocked', location.href, top(), url)),
+        report: report => ask('report', location.href, top(), report),
     };
 
     // ---- Text fields ----
@@ -84,7 +84,8 @@
     };
     const address = e => {
         const link = e.closest('a[href], area[href]');
-        if (link) return String(link.href?.baseVal ?? link.href);
+        // In pictures, it is as it was written.
+        if (link) return URL.parse(link.href?.baseVal ?? link.href, link.baseURI)?.href ?? '';
         return e.currentSrc || (typeof e.src === 'string' ? e.src : '');
     };
 

@@ -100,7 +100,7 @@ impl App {
     }
 
     fn show_window(&mut self, window: WindowId) {
-        let asked = self.visible_ask(window).map(|a| (a.id, matches!(a.form, Form::Line { .. }).then(|| a.line.clone())));
+        let asked = self.active_ask(window).map(|a| (a.id, matches!(a.form, Form::Line { .. }).then(|| a.line.clone())));
         let w = self.windows.get_mut(&window).expect("listed");
         if w.shown != asked.as_ref().map(|(id, _)| *id) {
             w.shown = asked.as_ref().map(|(id, _)| *id);
@@ -196,6 +196,9 @@ impl App {
         let mut rows = Rows { app: self, width, gap, items: Vec::new(), lines: 0, places: Vec::new() };
         let mut input = None;
         let (foreground, background) = (self.colour("color.prompt.foreground"), self.colour("color.prompt.background"));
+        if let Some((text, _)) = &w.notice {
+            rows.text(text, 3, self.colour("color.question.foreground"), self.colour("color.question.background"));
+        }
         if let Some(m) = &w.message {
             let background = self.colour(if m.is_error { "color.error.background" } else { "color.message.background" });
             rows.text(&m.text, 12, self.colour("color.message.foreground"), background);
@@ -229,6 +232,15 @@ impl App {
                 rows.write(line, gap, width - 2 * gap, &ask.who, f, true);
             }
             match &ask.form {
+                _ if self.active_ask(window).is_none() => {
+                    rows.text(&ask.text, 15, f, b);
+                    let keys = self.config.bindings.list(w.mode).find(|(_, c)| matches!(*c, "mode normal" | "escape")).map(|(k, _)| keys::show(k));
+                    let text = format!("{}answer", keys.map_or(String::new(), |k| format!("{k} to ")));
+                    let line = rows.line(b);
+                    let wide = rows.measure(&text, true);
+                    rows.write(line, gap, wide, &text, f, true);
+                    rows.places.push((line, gap, gap + wide, Over::Answer));
+                }
                 Form::Choice(all) => {
                     rows.text(&ask.text, 15, f, b);
                     let mut line = rows.line(b);
@@ -280,6 +292,7 @@ impl App {
                 (Some(Over::Proposal(_)), 4) => self.complete(window, -1),
                 (Some(Over::Proposal(_)), 5) => self.complete(window, 1),
                 (Some(Over::Choice(c)), 1) => self.choose(window, Key::plain(Name::Char(c))),
+                (Some(Over::Answer), 1) => self.set_mode(window, Mode::Normal),
                 _ => {}
             };
         }

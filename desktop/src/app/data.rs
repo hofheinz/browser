@@ -1,7 +1,7 @@
 //! What is kept: data of sites, downloads, files that can be edited, filter lists, the session.
 
 use super::{App, Download, Paths, now};
-use crate::backend::{DownloadState, Profile, ViewId};
+use crate::backend::{DownloadState, Profile, ViewId, WindowId};
 use crate::config;
 use crate::guard;
 use crate::http::Network;
@@ -69,6 +69,9 @@ impl App {
                 self.backend.clear_cache(Profile::Private);
             }
             "history" => {
+                for profile in [Profile::Normal, Profile::Private] {
+                    self.backend.clear_visited(profile);
+                }
                 self.visited.clear();
                 self.closed.clear();
                 self.lines.clear();
@@ -105,22 +108,35 @@ impl App {
         if !self.config.settings.is("download.ask") {
             return self.start_download(id, &path);
         }
+        // Of `blob:` and `data:`, only the page says where they are from.
+        let page = self.tabs.get(&view).and_then(|t| guard::origin(&t.url)).or_else(|| self.tabs.get(&view).and_then(|t| guard::origin(&self.tabs.get(&t.opener?)?.url)));
+        let from = guard::origin(url.strip_prefix("blob:").unwrap_or(url)).or(page).unwrap_or_else(|| "a page without an address of its own".into());
         // A tab that was only opened for it is closed, so the question is for the window.
         self.close_empty_tab(view);
         let size = size.map_or(String::new(), |s| format!(" ({})", bytes(s)));
-        let from = guard::origin(url).unwrap_or_default();
+        self.ask_path(window, &from, &format!("save{size} as"), &path, move |app, path| match path {
+            Some(path) => app.start_download(id, &path),
+            None => app.cancel_download(id),
+        });
+    }
+
+    /// Asks where to write a file, and whether to replace one. `proposal` contains a safe name.
+    pub fn ask_path(&mut self, window: WindowId, who: &str, what: &str, proposal: &Path, then: impl FnOnce(&mut App, Option<PathBuf>) + 'static) {
         let form = super::line::Form::Line { secret: false, files: true };
-        self.ask(Err(window), &from, &format!("save{size} as"), form, &path.display().to_string(), move |app, answer| {
-            let Some(answer) = answer.filter(|a| !a.trim().is_empty()) else { return app.cancel_download(id) };
+        let name = proposal.file_name().unwrap_or_default().to_os_string();
+        self.ask(Err(window), who, what, form, &proposal.display().to_string(), move |app, answer| {
+            let Some(answer) = answer.filter(|a| !a.trim().is_empty()) else { return then(app, None) };
             let path = config::resolve(&answer, None);
-            let path = if path.is_dir() { path.join(app.downloads.iter().find(|d| d.id == id).map_or("download".into(), |d| d.name.clone())) } else { path };
-            if path.exists() {
-                let choice = super::line::choice(&[('y', "yes", ""), ('n', "no", "no")]);
-                return app.ask(Err(window), "", &format!("{} exists already. Replace it?", path.display()), choice, "", move |app, answer| {
-                    if answer.is_some_and(|a| a != "no") { app.start_download(id, &path) } else { app.cancel_download(id) }
-                });
+            let path = if path.is_dir() { path.join(name) } else { path };
+            let path = std::path::absolute(&path).unwrap_or(path);
+            // Also if it only leads to something that does not exist.
+            if path.symlink_metadata().is_err() {
+                return then(app, Some(path));
             }
-            app.start_download(id, &path);
+            let choice = super::line::choice(&[('y', "yes", ""), ('n', "no", "no")]);
+            app.ask(Err(window), "", &format!("{} exists already. Replace it?", path.display()), choice, "", move |app, answer| {
+                then(app, answer.filter(|a| a != "no").map(|_| path));
+            });
         });
     }
 
@@ -465,9 +481,37 @@ impl App {
     }
 }
 
+/// Deletes what the engine writes down apart from what sites have stored: links that were visited,
+/// servers and how to reach them, and remains in databases. Only while the engine is not running.
+pub fn tidy(directory: &Path, keeps_storage: bool) -> std::io::Result<()> {
+    const STORAGE: [&str; 6] = ["Local Storage", "IndexedDB", "WebStorage", "Service Worker", "File System", "databases"];
+    let entries = match fs::read_dir(directory) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        all => all?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        // Cookies are deleted one by one, and nothing remains of them.
+        if name.to_str().is_some_and(|n| n.starts_with("Cookies") || (keeps_storage && STORAGE.contains(&n))) {
+            continue;
+        }
+        if entry.file_type()?.is_dir() { fs::remove_dir_all(entry.path())? } else { fs::remove_file(entry.path())? }
+    }
+    Ok(())
+}
+
+/// Keeps the engine from writing down visited links, for which it has no setting: there is a
+/// directory where it wants to have a file.
+pub fn refuse_visited_links(directory: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(directory.join("Visited Links"))
+}
+
 /// A name that cannot lead to another directory, and is not hidden.
-fn file_name(name: &str) -> String {
-    let name: String = name.chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).collect();
+pub fn file_name(name: &str) -> String {
+    // Some characters are invisible, or change the order of the others: "exe.pdf" could be "fdp.exe".
+    let bad = |c: char| c == '/' || c.is_control() || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}');
+    let name = name.replace(bad, "_");
     let name = name.trim().trim_start_matches('.');
     if name.is_empty() { "download".into() } else { name.chars().take(150).collect() }
 }
@@ -477,7 +521,7 @@ fn unused(path: &Path) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let end = path.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
     let others = (2..).map(|n| path.with_file_name(format!("{stem}-{n}{end}")));
-    std::iter::once(path.to_path_buf()).chain(others).find(|p| !p.exists()).expect("there are enough numbers")
+    std::iter::once(path.to_path_buf()).chain(others).find(|p| p.symlink_metadata().is_err()).expect("there are enough numbers")
 }
 
 pub fn bytes(n: u64) -> String {
@@ -690,6 +734,35 @@ mod tests {
         fs::write(directory.join("b"), "").unwrap();
         assert_eq!(unused(&directory.join("a.tar.gz")), directory.join("a.tar-2.gz"));
         assert_eq!((unused(&directory.join("b")), unused(&directory.join("c"))), (directory.join("b-2"), directory.join("c")));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn engine_leaves_no_traces() {
+        let directory = std::env::temp_dir().join(format!("browser-tidy-{}", std::process::id()));
+        tidy(&directory, false).unwrap();
+        refuse_visited_links(&directory).unwrap();
+        let fill = || {
+            for d in ["Local Storage", "IndexedDB", "blob_storage"] {
+                fs::create_dir_all(directory.join(d)).unwrap();
+                fs::write(directory.join(d).join("x"), "").unwrap();
+            }
+            for f in ["Cookies", "Cookies-journal", "TransportSecurity", "Network Persistent State"] {
+                fs::write(directory.join(f), "").unwrap();
+            }
+            std::os::unix::fs::symlink("/etc", directory.join("link")).unwrap();
+        };
+        let left = || {
+            let mut all: Vec<_> = fs::read_dir(&directory).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+            all.sort();
+            all
+        };
+        fill();
+        tidy(&directory, true).unwrap();
+        assert_eq!(left(), ["Cookies", "Cookies-journal", "IndexedDB", "Local Storage"]);
+        fill();
+        tidy(&directory, false).unwrap();
+        assert_eq!(left(), ["Cookies", "Cookies-journal"]);
         fs::remove_dir_all(directory).unwrap();
     }
 

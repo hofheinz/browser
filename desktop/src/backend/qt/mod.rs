@@ -139,6 +139,7 @@ unsafe extern "C" {
     fn br_cookie_delete(profile: u32, domain: Text, path: Text, name: Text);
     fn br_clear(profile: u32, origins: Text, id: u64);
     safe fn br_clear_cache(profile: u32);
+    safe fn br_clear_visited(profile: u32);
 }
 
 // In all blocks below, texts live as long as the calls that get them.
@@ -684,6 +685,9 @@ impl Backend for Qt {
     }
     fn clear_cache(&self, p: Profile) {
         br_clear_cache(profile(p));
+    }
+    fn clear_visited(&self, p: Profile) {
+        br_clear_visited(profile(p));
     }
 }
 

@@ -118,10 +118,8 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         }
         data.cookies.setAcceptThirdPartyCookies(view, config.thirdPartyCookies)
 
-        val name = randomName()
-        val token = randomName()
-        view.addJavascriptInterface(Bridge(core, token, this), name)
-        WebViewCompat.addDocumentStartJavaScript(view, core.pageScript(name, token), setOf("*"))
+        view.addJavascriptInterface(Bridge(core, this), Bridge.NAME)
+        WebViewCompat.addDocumentStartJavaScript(view, core.pageScript(Bridge.NAME), setOf("*"))
 
         view.webViewClient = Client()
         view.webChromeClient = Chrome()

@@ -264,6 +264,8 @@ pub trait Backend {
     /// Deletes everything the origins have stored, and then causes [`Event::Cleared`].
     fn clear(&self, profile: Profile, origins: &[String], id: u64);
     fn clear_cache(&self, profile: Profile);
+    /// Forgets which links were visited.
+    fn clear_visited(&self, profile: Profile);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

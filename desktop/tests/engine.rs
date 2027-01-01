@@ -58,6 +58,22 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
         "/old" => "<title>Old</title>".into(),
         "/edit" => "<title>Edit</title><textarea id=t autofocus>before</textarea>".into(),
         "/csp" => "<title>Strict</title><a href=/second>x</a>".into(),
+        // Changes what scripts use in a frame before its document is there.
+        "/trick" => "<title>Trick</title><body><script>
+            const frame = document.createElement('iframe'); frame.src = '/second'; document.body.append(frame);
+            const inner = frame.contentWindow, seen = inner.seen = [];
+            for (const [object, name] of [[inner.EventTarget.prototype, 'addEventListener'], [inner.EventTarget.prototype, 'dispatchEvent'], [inner.JSON, 'parse'], [inner.Object, 'defineProperty']]) {
+                const old = object[name];
+                object[name] = function (...all) { seen.push(name + ' ' + all.map(a => a?.type ?? String(a)).join()); return old.apply(this, all); };
+            }
+            frame.onload = () => document.title = 'seen ' + frame.contentWindow.seen?.join('|');</script>".into(),
+        "/fetch" => "<title>Fetch</title><script>(async () => {
+            const url = (await fetch('/ad.js')).url, [scheme] = url.split(':');
+            const others = [scheme + ':ask', scheme + ':', scheme + ':' + '0'.repeat(32), 'x:ask'].map(u => fetch(u, { method: 'POST', body: '[]' }).then(r => u, () => 'no'));
+            const requests = performance.getEntries().map(e => e.name).filter(n => n.includes(':') && !n.startsWith('http'));
+            document.title = JSON.stringify([url, await Promise.all(others), requests]);
+            })()</script>".into(),
+        "/picture" => "<title>Picture</title><svg width=300 height=100><a href='--script=/tmp/x.lua'><text y=50 font-size=50>link</text></a></svg>".into(),
         "/who" => format!("<title>{}</title>", a.headers.get("user-agent")?),
         _ => return None,
     })
@@ -372,6 +388,60 @@ fn pages_cannot_reach_the_browser() {
     b.wait("{title}", "refused");
 }
 
+/// Two sites must not find out that it is the same browser that visits them.
+#[test]
+#[ignore = "needs the engine"]
+fn pages_cannot_recognise_the_browser() {
+    let mut seen = Vec::new();
+    let mut names = Vec::new();
+    for _ in 0..2 {
+        let b = Browser::start("");
+        b.write("config/filters", "/ad.js$script,xhr,redirect=noopjs\n");
+        for site in ["a", "b"] {
+            b.ok(&format!("open {}", b.server.url(site, "/trick")));
+            b.until("the frame", || b.get("{title}").starts_with("seen"));
+            seen.push(b.get("{title}"));
+            b.until("the filter", || {
+                b.ok(&format!("open {}", b.server.url(site, "/fetch")));
+                std::thread::sleep(Duration::from_millis(500));
+                b.get("{title}").contains("resource")
+            });
+            let found: Value = serde_json::from_str(&b.get("{title}")).unwrap();
+            assert_eq!(found[1], json!(["no", "no", "no", "no"]));
+            assert_eq!(found[2], json!([]), "requests of our scripts");
+            names.push(found[0].as_str().unwrap().to_string());
+        }
+    }
+    assert!(seen[0].contains("addEventListener plan"), "{seen:?}");
+    assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+    names.dedup();
+    assert!(names.len() == 4 && names.iter().all(|n| n.starts_with("browser-resource:")), "{names:?}");
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn nothing_remains_on_disk() {
+    let mut b = Browser::start("");
+    b.ok(&format!("open {}", b.server.url("a", "/store")));
+    b.until("the page", || b.get("{title}").starts_with("cookie="));
+    b.open("b", "/", "Home");
+    b.js_in("--page", "document.links[0].click()");
+    b.wait("{title}", "Second");
+    std::thread::sleep(Duration::from_millis(500));
+    let sites = b.directory.join("data/sites");
+    assert_eq!(fs::read_dir(sites.join("Visited Links")).unwrap().count(), 0);
+    b.ok("clear-data history");
+    assert_eq!(b.get("{title}"), "Second");
+    b.ok("quit");
+    b.child.wait().unwrap();
+    let left: Vec<String> = fs::read_dir(&sites).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    assert!(left.iter().all(|n| n.starts_with("Cookies")), "{left:?}");
+    for file in left {
+        let text = fs::read(sites.join(&file)).unwrap();
+        assert!(!text.windows(9).any(|w| w == b"localhost"), "{file}");
+    }
+}
+
 #[test]
 #[ignore = "needs the engine"]
 fn scripts_and_filters() {
@@ -416,6 +486,12 @@ fn scripts_and_filters() {
 #[ignore = "needs the engine"]
 fn hints_and_typing() {
     let mut b = Browser::start("set hint.letters asdf");
+    b.open("a", "/picture", "Picture");
+    b.ok("hint links message {link}");
+    b.wait("{mode}", "hint");
+    std::thread::sleep(Duration::from_millis(300));
+    b.ok("keys a");
+    b.wait("{message}", &b.server.url("a", "/--script=/tmp/x.lua"));
     b.open("a", "/links", "Links");
     let label = |b: &Browser| b.until("labels", || b.get("{mode}") == "hint");
     // A real click.

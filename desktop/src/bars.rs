@@ -48,7 +48,7 @@ pub const ELEMENTS: &[(&str, &str)] = &[
     ("host", "Host of the page"),
     ("mode", "Mode of the keyboard, if it is not normal"),
     ("keys", "Keys typed so far"),
-    ("hover", "Address of the link under the mouse"),
+    ("hover", "Address of the link under the mouse, after an arrow"),
     ("scroll", "Position in the page"),
     ("zoom", "Size of the page, if it is not normal"),
     ("progress", "How much of the page is loaded"),
@@ -233,6 +233,8 @@ struct Placed<'a> {
     element: &'a Element,
     text: String,
     width: i32,
+    /// What it gets before others get more.
+    least: i32,
 }
 
 impl Draw<'_> {
@@ -291,6 +293,8 @@ impl Draw<'_> {
         let text = match element.name.as_str() {
             "tabs" | "space" => String::new(),
             "url" if element.text.is_none() => content.url.into(),
+            // Not to be confused with the address of the page.
+            "hover" if element.text.is_none() => (content.values)("hover").filter(|t| !t.is_empty()).map_or(String::new(), |t| format!("→ {t}")),
             _ => language::expand(&element.template(), content.values),
         };
         let needed = matches!(element.name.as_str(), "tabs" | "space") || element.weight.is_some() || element.min.is_some();
@@ -300,22 +304,40 @@ impl Draw<'_> {
         let natural = if text.is_empty() { 0 } else { (self.measure)(&text, element.bold) + 2 * gap };
         let min = element.min.map_or(0, |n| self.characters(n));
         let max = element.max.map_or(i32::MAX, |n| self.characters(n));
-        Some(Placed { element, text, width: natural.min(max).max(min) })
+        let width = natural.min(max).max(min);
+        // Long texts from the page must not hide where it is from.
+        let least = match parts(content.url) {
+            (before, host, _) if element.name == "url" && element.text.is_none() && !host.is_empty() => {
+                let wide = (self.measure)(before, element.bold) + (self.measure)(host, element.bold) + 2 * gap;
+                wide.min(self.width * 2 / 3).min(max)
+            }
+            _ => min,
+        };
+        Some(Placed { element, text, width, least })
     }
 
     /// Widths, so that the sum is at most that of the bar.
     fn share(&self, placed: &[Placed]) -> Vec<i32> {
-        let fixed: i32 = placed.iter().filter(|p| p.element.weight.is_none()).map(|p| p.width).sum();
+        let mut widths: Vec<i32> = placed.iter().map(|p| if p.element.weight.is_none() { p.width } else { p.least }).collect();
+        // If there is not enough space, the widest ones get less.
+        let is_fixed = |i: &usize| placed[*i].element.weight.is_none();
+        loop {
+            let excess = widths.iter().fold(0_i32, |a, w| a.saturating_add(*w)) - self.width;
+            let larger = (0..placed.len()).filter(|i| is_fixed(i) && widths[*i] > placed[*i].least).max_by_key(|i| widths[*i]);
+            let (Some(i), 1..) = (larger, excess) else { break };
+            let next = (0..placed.len()).filter(|o| is_fixed(o) && widths[*o] < widths[i]).map(|o| widths[o]).max().unwrap_or(0);
+            widths[i] = (widths[i] - excess).max(next).max(placed[i].least).min(widths[i] - 1);
+        }
+        let fixed: i32 = (0..placed.len()).filter(is_fixed).map(|i| widths[i]).sum();
         let mut free = f64::from((self.width - fixed).max(0));
         let mut weight: f64 = placed.iter().filter_map(|p| p.element.weight).sum();
-        let mut widths: Vec<i32> = placed.iter().map(|p| if p.element.weight.is_none() { p.width } else { 0 }).collect();
         // Elements that reach a limit leave the rest to the others.
         let mut open: Vec<usize> = (0..placed.len()).filter(|i| placed[*i].element.weight.is_some()).collect();
         loop {
             let limited = open.iter().copied().find_map(|i| {
                 let e = placed[i].element;
                 let share = free * e.weight.unwrap_or(1.0) / weight;
-                let min = e.min.map_or(0.0, |n| f64::from(self.characters(n)));
+                let min = f64::from(placed[i].least);
                 let max = e.max.map_or(f64::MAX, |n| f64::from(self.characters(n)));
                 (share < min || share > max).then_some((i, share.min(max).max(min)))
             });
@@ -466,8 +488,27 @@ mod tests {
         assert_eq!(show("title*3 scroll*", 400, &[], "").0, ["5+290 A page", "305+90 50%"]);
         assert_eq!(show("title*3(max=10) scroll*", 400, &[], "").0, ["5+90 A page", "105+290 50%"]);
         assert_eq!(show("title scroll(width=10,align=right)", 400, &[], "").0, ["5+60 A page", "75+90 50%"]);
-        // Too narrow: what does not fit is cut off at the end.
-        assert_eq!(show("title scroll", 90, &[], "").0, ["5+60 A page", "75+10 50%"]);
+        // Too narrow: the widest ones get less.
+        assert_eq!(show("title scroll", 90, &[], "").0, ["5+40 A page", "55+30 50%"]);
+        assert_eq!(show("title scroll(width=8)", 90, &[], "").0, ["15+70 50%"]);
+    }
+
+    /// A page can be a single link to somewhere else.
+    #[test]
+    fn links_do_not_hide_the_address() {
+        let long = format!("https://www.bank.example/{}", "x".repeat(500));
+        let hover = |name: &str| if name == "hover" { Some(long.clone()) } else { values(name) };
+        let settings = Settings::default();
+        for text in ["mode url* hover scroll", "hover url* title scroll", "hover title scroll url", "hover(min=5) url(max=50) scroll", "hover* url* scroll"] {
+            for width in [300, 500, 900] {
+                let draw = Draw { settings: &settings, measure: &measure, width };
+                let (items, _) = draw.bar(&parse("top", None, text).unwrap(), 0, &Content { values: &hover, tabs: &[], mode: Mode::Normal, url: "https://evil.example/" });
+                let host = items.iter().find(|i| i.text == "evil.example").unwrap_or_else(|| panic!("{text} {width}: {items:?}"));
+                assert!(host.width >= 120 && host.x + host.width <= width, "{text} {width}: {host:?}");
+                let link = items.iter().find(|i| i.text.contains("bank.example")).unwrap();
+                assert!(link.text.starts_with("→ "));
+            }
+        }
     }
 
     #[test]

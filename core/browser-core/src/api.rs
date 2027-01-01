@@ -40,10 +40,7 @@ pub fn call(engine: &Engine, method: &str, argument: &[u8], http: Option<&dyn Ht
             let (classes, ids): (Vec<String>, Vec<String>) = parse(found.as_bytes())?;
             to_json(&engine.generic(&Location { tab, href, origin, top }, &classes, &ids))
         }
-        "page-script" => {
-            let [bridge, token] = fields(text()?)?;
-            Ok(Engine::page_script(bridge, token).into_bytes())
-        }
+        "page-script" => Ok(Engine::page_script(text()?).into_bytes()),
 
         // Settings.
         "apply" => done_after(engine.apply(&parse::<Vec<Change>>(argument)?)),

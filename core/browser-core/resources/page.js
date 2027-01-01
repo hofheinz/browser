@@ -9,14 +9,13 @@
 //
 // Engines that can keep scripts apart get it twice: the part "own" runs where the page can neither see
 // nor change it, asks the app, and does most of the work. The part "page" does what needs the objects
-// of the page, and learns from the other one what that is, still before any script of the page. They
-// meet at an event whose name is different in every document, as pages could otherwise recognise the
-// browser by it on other sites.
+// of the page, and learns from the other one what that is, still before any script of the page.
 //
 // There is one exception. If a page creates a frame, the frame first contains an empty document,
 // whose `window` stays the same when a document of the same site is loaded. The page can have
-// changed everything there before this script runs, and even get the token. So the app does not
-// believe what it is told here about the address of the page.
+// changed everything there before this script runs, and even use the object that answers it. So the app
+// does not believe what it is told here about the address of the page. And what runs among the scripts of
+// the page contains nothing that differs between users, tabs or starts, as that would tell other sites who it is.
 (() => {
 const scriptlets = () => {
 @SCRIPTLETS@
@@ -26,7 +25,7 @@ const scriptlets = () => {
     const part = '@PART@';
     const { parse, stringify } = JSON;
     if (part === 'page') {
-        document.addEventListener(meeting(), event => {
+        document.addEventListener('plan', event => {
             event.stopImmediatePropagation();
             inPage(parse(event.detail));
         }, { once: true, capture: true });
@@ -42,7 +41,7 @@ const scriptlets = () => {
     const top = depth ? ancestors[depth - 1] : '';
     let plan;
     try {
-        plan = parse(bridge.frame('@TOKEN@', href, origin, top));
+        plan = parse(bridge.frame(href, origin, top));
     } catch {
         return;
     }
@@ -50,40 +49,13 @@ const scriptlets = () => {
     if (part === 'all') {
         inPage(plan);
     } else {
-        document.dispatchEvent(new CustomEvent(meeting(), { detail: stringify({ noStorage: plan.noStorage, calls: plan.calls }) }));
+        document.dispatchEvent(new CustomEvent('plan', { detail: stringify({ noStorage: plan.noStorage, calls: plan.calls }) }));
     }
     addPolicies(plan.csp);
     if (plan.invert) invert();
     if (plan.filter) {
         hideElements();
         hideBlocked();
-    }
-
-    // HalfSipHash of the document with a secret key. Made of operators alone, because functions may
-    // already be those of the page.
-    function meeting() {
-        const ancestors = location.ancestorOrigins;
-        const text = location.origin + ' ' + (ancestors.length ? ancestors[ancestors.length - 1] : '') + ' ' + performance.timeOrigin;
-        const letters = ' .:/-[]0123456789abcdefghijklmnopqrstuvwxyz';
-        const key = { a: @KEY0@, b: @KEY1@ };
-        let a = key.a, b = key.b, c = key.a ^ 0x6c796765, d = key.b ^ 0x74656462;
-        const rounds = n => {
-            for (; n; n--) {
-                a = a + b | 0; b = (b << 5 | b >>> 27) ^ a; a = a << 16 | a >>> 16;
-                c = c + d | 0; d = (d << 8 | d >>> 24) ^ c;
-                a = a + d | 0; d = (d << 7 | d >>> 25) ^ a;
-                c = c + b | 0; b = (b << 13 | b >>> 19) ^ c; c = c << 16 | c >>> 16;
-            }
-        };
-        for (let i = 0; i < text.length; i++) {
-            let n = 0;
-            while (n < letters.length && letters[n] !== text[i]) n++;
-            d ^= n; rounds(2); a ^= n;
-        }
-        c ^= 0xee; rounds(4);
-        const first = (b ^ d) >>> 0;
-        b ^= 0xdd; rounds(4);
-        return 'e' + first + '-' + ((b ^ d) >>> 0);
     }
 
     function inPage({ noStorage, calls }) {
@@ -219,7 +191,7 @@ const scriptlets = () => {
         const ours = new Set(policies);
         document.addEventListener('securitypolicyviolation', event => {
             if (!event.isTrusted || !ours.has(event.originalPolicy)) return;
-            bridge.report('@TOKEN@', stringify({ url: event.blockedURI, directive: event.effectiveDirective, frame: href }));
+            bridge.report(stringify({ url: event.blockedURI, directive: event.effectiveDirective, frame: href }));
         }, true);
         const add = () => {
             const root = document.documentElement;
@@ -289,7 +261,7 @@ const scriptlets = () => {
             // Frames never report errors.
             if (type !== (event.type === 'error' ? 'img' : 'iframe')) return;
             const url = type === 'img' ? element.currentSrc : element.src;
-            if (/^https?:/.test(url) && bridge.blocked('@TOKEN@', url)) element.style.setProperty('display', 'none', 'important');
+            if (/^https?:/.test(url) && bridge.blocked(url)) element.style.setProperty('display', 'none', 'important');
         };
         document.addEventListener('error', check, true);
         document.addEventListener('load', check, true);
@@ -358,7 +330,7 @@ const scriptlets = () => {
                 for (const element of root.querySelectorAll('[class],[id]')) look(element);
             }
             if (!classes.length && !ids.length) return;
-            const found = parse(bridge.generic('@TOKEN@', href, origin, top, stringify([classes, ids])));
+            const found = parse(bridge.generic(href, origin, top, stringify([classes, ids])));
             for (const selector of found) add(hide(selector));
         };
 

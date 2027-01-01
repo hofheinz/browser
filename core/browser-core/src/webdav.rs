@@ -56,6 +56,11 @@ pub fn resolve(base: &str, target: &str) -> String {
 /// Whether the password for one address may be sent to another: the same server, or another one of
 /// the same domain.
 fn is_related(from: &str, to: &str) -> bool {
+    // Programs disagree about the server in `https://a.example\@b.example/`.
+    let server = to.split_once("://").map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    if server.contains('@') || to.contains(|c: char| c == '\\' || c.is_control() || c.is_whitespace()) {
+        return false;
+    }
     let host = |url| host::of_url(url).unwrap_or("");
     origin(from) == origin(to)
         || (from.starts_with("https://") && to.starts_with("https://") && !host(from).is_empty() && host::site(host(from)) == host::site(host(to)))
@@ -473,6 +478,28 @@ pub(crate) mod tests {
         assert_eq!(parent("https://h.example/"), None);
         for (target, result) in [("/x", "https://h.example/x"), ("//o.example/x", "https://o.example/x"), ("x", "https://h.example/a/x"), ("http://z/", "http://z/")] {
             assert_eq!(resolve("https://h.example/a/b", target), result);
+        }
+    }
+
+    #[test]
+    fn password_stays_with_the_server() {
+        let from = "https://dav.example.org/a/";
+        for to in ["https://dav.example.org/b", "https://other.example.org/", "https://dav.example.org/@x?y=a@b"] {
+            assert!(is_related(from, to), "{to}");
+        }
+        for to in [
+            "https://evil.example/",
+            "http://dav.example.org/",
+            "https://dav.example.org\\@evil.example/",
+            "https://dav.example.org@evil.example/",
+            "https://dav.example.org:x@evil.example/",
+            "https://dav.example.org/\\evil.example",
+            "https://dav.example.org\t/",
+            "https://evil.example/https://dav.example.org/",
+            "https://evil.example?https://dav.example.org/",
+            "//dav.example.org/",
+        ] {
+            assert!(!is_related(from, to), "{to}");
         }
     }
 

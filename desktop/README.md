@@ -50,6 +50,7 @@ do not play; other videos do.
 | `sj`, `ss` | JavaScript on or off for this site, everything about this site |
 | `gf`, `gS` | Fill in a form from the password manager, or store it there |
 | `i`, `Escape` | Keys go to the page, or to the browser again. A click into a text field does the first, too |
+| `y`, `n`, … | Answer a question at the bottom, after Escape if you were typing into the page |
 | `:` | Type a command. The Tab key completes it, `:help` explains it |
 
 The pages `browser:help`, `browser:commands`, `browser:keys`, `browser:settings` and `browser:bars` list
@@ -78,6 +79,9 @@ unbind ZZ
 bar --tabs=2 top tabs*
 bar bottom mode keys button(text="[fill]",click="fill") url* blocked javascript scroll
 ```
+
+Values like `{title}` and `{selection}` are always one argument. Titles can begin with `-`, which programs take for
+an option. Therefore the browser refuses this, unless `--` is in front of it: `spawn notify-send -- {title}`.
 
 In the same directory are `bookmarks`, `rules` and `filters`, which can be edited in the same way, and are
 synchronised. The setting for the size of all pages is among the rules, for example: `zoom: * 120`.

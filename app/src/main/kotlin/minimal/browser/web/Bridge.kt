@@ -15,7 +15,12 @@ private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
  * script waits. Arguments are not to be trusted: at worst, they come from the page. In particular,
  * the page could claim here to be another one, so nothing of this may change what the user sees.
  */
-class Bridge(private val core: Core, private val token: String, private val owner: Owner) {
+class Bridge(private val core: Core, private val owner: Owner) {
+    companion object {
+        /** Pages can find it in empty frames. If it was not always the same, sites could tell that it is the same tab. */
+        const val NAME = "browserBridge"
+    }
+
     interface Owner {
         val url: String
         /** A document starts, in the page itself or in a frame. */
@@ -26,24 +31,24 @@ class Bridge(private val core: Core, private val token: String, private val owne
     }
 
     @JavascriptInterface
-    fun frame(token: String?, href: String?, origin: String?, top: String?): String? {
-        if (token != this.token || href == null || origin == null || top == null) return null
+    fun frame(href: String?, origin: String?, top: String?): String? {
+        if (href == null || origin == null || top == null) return null
         owner.documentStarted(href, origin)
         return core.frame(owner.url, href, origin, top)
     }
 
     @JavascriptInterface
-    fun generic(token: String?, href: String?, origin: String?, top: String?, found: String?): String? {
-        if (token != this.token || href == null || origin == null || top == null || found == null) return null
+    fun generic(href: String?, origin: String?, top: String?, found: String?): String? {
+        if (href == null || origin == null || top == null || found == null) return null
         return core.generic(owner.url, href, origin, top, found)
     }
 
     @JavascriptInterface
-    fun blocked(token: String?, url: String?): Boolean = token == this.token && url != null && owner.wasBlocked(url)
+    fun blocked(url: String?): Boolean = url != null && owner.wasBlocked(url)
 
     @JavascriptInterface
-    fun report(token: String?, json: String?) {
-        if (token != this.token || json == null || json.length > 100_000) return
+    fun report(json: String?) {
+        if (json == null || json.length > 100_000) return
         try {
             val o = JSONObject(json)
             owner.policyBlocked(o.getString("url"), o.getString("directive"))

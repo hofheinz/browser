@@ -123,7 +123,7 @@ class Core(directory: File, languages: List<String>, private val http: Http) {
 
     private fun location(vararg parts: String) = parts.joinToString("\n") { it.line() }
 
-    fun pageScript(bridge: String, token: String) = text("page-script", "$bridge\n$token")
+    fun pageScript(bridge: String) = text("page-script", bridge)
 
     /** The registrable domain of each URL, empty if there is none. */
     fun sites(urls: List<String>): List<String> = text("sites-of", urls.joinToString("\n") { it.line() }).split('\n')

@@ -3,7 +3,7 @@
 //! [`Shell`] stands between the backend and [`App`]. What the backend reports while the browser is
 //! just doing something waits until that is finished.
 
-mod data;
+pub mod data;
 mod line;
 mod page;
 mod run;
@@ -17,7 +17,7 @@ use crate::bars::Hit;
 use crate::config::{Config, Mistake};
 use crate::remote::{Answer, Request};
 use crate::guard::{self, Guard, Step, is_web};
-use crate::keys::{Key, Mode, Name, Outcome, Typed};
+use crate::keys::{self, Key, Mode, Name, Outcome, Typed};
 use crate::settings;
 use line::{Ask, Prompt};
 use page::Hints;
@@ -98,6 +98,8 @@ struct Message {
 pub enum Over {
     Proposal(usize),
     Choice(char),
+    /// Leaves the page, to answer a question.
+    Answer,
 }
 
 #[derive(Default)]
@@ -111,9 +113,12 @@ pub struct Window {
     presses: u64,
     prompt: Option<Prompt>,
     asks: VecDeque<Ask>,
-    /// The question that is visible.
+    /// The question that can be answered now.
     shown: Option<u64>,
     message: Option<Message>,
+    /// Which page fills the screen, as it could then show anything. Apart from messages, which pages
+    /// can cause.
+    notice: Option<(String, u64)>,
     hints: Option<Hints>,
     fullscreen: bool,
     width: i32,
@@ -505,9 +510,7 @@ impl App {
 
     fn scripts(&self) -> Vec<Script> {
         let bridge = format!("x{}", crate::random_hex());
-        let key = crate::random_hex();
-        let part = |i: usize| u32::from_str_radix(&key[i * 8..][..8], 16).expect("these are digits");
-        let (page, own) = browser_core::engine::Engine::page_scripts(&bridge, [part(0), part(1)]);
+        let (page, own) = browser_core::engine::Engine::page_scripts(&bridge);
         let ours = include_str!("page.js").replace("@SCHEME@", &self.guard.scheme).replace("@BRIDGE@", &bridge);
         // What is for the page has to listen before the other one speaks.
         vec![Script { code: page, world: World::Page }, Script { code: format!("{ours}\n{own}"), world: World::Own }]
@@ -752,6 +755,7 @@ impl App {
                 if let Some(w) = self.windows.get_mut(&window).filter(|_| is_current) {
                     w.fullscreen = on;
                     self.backend.fullscreen(window, on);
+                    self.notice(window, on.then_some(view));
                 }
             }
             ViewEvent::Close => self.close_tab(view),
@@ -761,6 +765,25 @@ impl App {
                 self.printed(&path, done);
             }
             ViewEvent::Console { .. } => {}
+        }
+    }
+
+    /// Tells for a while which page fills the screen.
+    fn notice(&mut self, window: WindowId, view: Option<ViewId>) {
+        let id = self.number();
+        let text = view.and_then(|v| self.tabs.get(&v)).map(|t| {
+            let who = guard::origin(&t.url).unwrap_or_else(|| "A page without an address".into());
+            let key = self.config.bindings.list(Mode::Normal).find(|(_, c)| *c == "escape").map_or("The command escape".into(), |(k, _)| keys::show(k));
+            format!("{who} fills the screen. {key} ends this.")
+        });
+        let Some(w) = self.windows.get_mut(&window) else { return };
+        w.notice = text.clone().map(|t| (t, id));
+        if text.is_some() {
+            self.after(Duration::from_secs(6), move |app| {
+                if let Some(w) = app.windows.get_mut(&window).filter(|w| w.notice.as_ref().is_some_and(|(_, i)| *i == id)) {
+                    w.notice = None;
+                }
+            });
         }
     }
 

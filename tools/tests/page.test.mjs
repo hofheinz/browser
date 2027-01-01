@@ -13,7 +13,7 @@ const { chromium } = (() => {
 })();
 
 const SCRIPT = readFileSync(new URL('../../core/browser-core/resources/page.js', import.meta.url), 'utf8')
-    .replaceAll('@BRIDGE@', 'theBridge').replaceAll('@TOKEN@', 'secret').replace('@PART@', 'all').replace('@KEY0@', '1').replace('@KEY1@', '2')
+    .replaceAll('@BRIDGE@', 'theBridge').replace('@PART@', 'all')
     .replace('@SCRIPTLETS@', () => 'function setX(v){window.x=v} function bad(){throw 1} return {setX,bad};');
 
 let server, browser, origin, other;
@@ -45,17 +45,17 @@ async function open(html, plan, known = {}, headers = {}) {
     await page.addInitScript(({ plan, known }) => {
         const log = [];
         window.theBridge = {
-            frame: (token, href, origin, top) => {
-                log.push([token, href, origin, top]);
+            frame: (href, origin, top) => {
+                log.push([href, origin, top]);
                 return JSON.stringify(plan);
             },
-            generic: (token, href, origin, top, found) => {
+            generic: (href, origin, top, found) => {
                 const [classes, ids] = JSON.parse(found);
                 const names = [...classes.map(c => '.' + c), ...ids.map(i => '#' + i)];
                 return JSON.stringify(names.flatMap(n => known[n] ?? []));
             },
-            report: (token, json) => log.push(JSON.parse(json)),
-            blocked: (token, url) => /blocked/.test(url),
+            report: json => log.push(JSON.parse(json)),
+            blocked: url => /blocked/.test(url),
         };
         Object.defineProperty(window, '__log', { value: log });
     }, { plan: { ...PLAN, ...plan }, known });
@@ -70,7 +70,7 @@ const css = (selector, action) => ({ selector: [{ type: 'css-selector', arg: sel
 test('asks once and leaves nothing behind', async () => {
     const page = await open('<!doctype html><script>window.seen=typeof theBridge+Object.keys(window).filter(k=>/bridge/i.test(k))</script>', {});
     assert.equal(await page.evaluate('seen'), 'undefined');
-    assert.deepEqual(await page.evaluate('__log'), [['secret', origin + '/page', origin, '']]);
+    assert.deepEqual(await page.evaluate('__log'), [[origin + '/page', origin, '']]);
 });
 
 test('hides elements, also with invalid selectors in between', async () => {

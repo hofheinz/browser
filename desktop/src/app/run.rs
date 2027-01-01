@@ -75,6 +75,10 @@ impl App {
             // Pages.
             "open" => {
                 let url = if rest.trim().is_empty() { self.start_page() } else { self.address(rest) };
+                // Something copied from elsewhere would run as the page that is open.
+                if language::is_script(&url) && !call.is_script {
+                    return Err("this is a script and not an address. To run it nevertheless, type it after open".into());
+                }
                 self.open(w, &url, place(call, Place::Here))?;
             }
             "home" => {
@@ -299,7 +303,7 @@ impl App {
             "bookmark-add" => self.bookmark_add(w, call)?,
             "bookmark-remove" => {
                 let url = if rest.is_empty() { self.url(w)? } else { rest.to_string() };
-                let ids: Vec<String> = bookmarks::list(&self.guard.engine.store()).into_iter().filter(|b| b.url.as_ref() == Some(&url)).map(|b| b.id).collect();
+                let ids: Vec<String> = bookmarks::list(&self.guard.engine.store()).into_iter().filter(|b| b.url.as_deref().is_some_and(|u| u == url || language::address(u).as_ref() == Some(&url))).map(|b| b.id).collect();
                 if ids.is_empty() {
                     return Err(format!("{url} is not a bookmark"));
                 }
@@ -424,9 +428,12 @@ impl App {
     }
 
     fn open(&mut self, w: WindowId, url: &str, place: Place) -> Result {
-        if let Some(script) = url.strip_prefix("javascript:") {
+        if language::is_script(url) {
+            if place != Place::Here {
+                return Err("a script is for the page that is open".into());
+            }
             // Bookmarks can contain scripts. They are for the page, so they run like those of it.
-            return self.run_js(w, &percent_decode(script), true, false, false);
+            return self.run_js(w, &percent_decode(&url.trim_start()[11..]), true, false, false);
         }
         // This page is about the one that is open.
         let about = self.url(w).ok().filter(|u| url == "browser:site" && is_web(u)).map(|u| format!("{url}?{}", encode(&u)));
@@ -506,8 +513,16 @@ impl App {
         }
         let name: String = self.tabs[&view].name().chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).take(100).collect();
         let end = if format == SaveFormat::Mhtml { "mhtml" } else { "html" };
-        let format = call.option("format").map_or(String::new(), |f| format!("--format={f} "));
-        self.open_prompt(w, &format!("save {format}{}/{name}.{end}", self.set("download.directory")));
+        // The name is from the page, so it is not put into a command.
+        let path = config::resolve(self.set("download.directory"), None).join(super::data::file_name(&format!("{name}.{end}")));
+        self.ask_path(w, "", "save the page as", &path, move |app, path| {
+            if let Some(path) = path
+                && app.tabs.contains_key(&view)
+            {
+                app.backend.save(view, &path.display().to_string(), format);
+                app.message(format!("saving to {}", path.display()));
+            }
+        });
         Ok(())
     }
 
@@ -644,7 +659,7 @@ impl App {
         if window.prompt.is_some() {
             return self.close_prompt(w);
         }
-        if self.visible_ask(w).is_some() {
+        if self.active_ask(w).is_some() {
             return self.answer(w, None);
         }
         let Some(window) = self.windows.get_mut(&w) else { return };
@@ -654,6 +669,7 @@ impl App {
         if window.mode != Mode::Normal {
             return self.set_mode(w, Mode::Normal);
         }
+        window.notice = None;
         if std::mem::take(&mut window.fullscreen) {
             self.backend.fullscreen(w, false);
         }
@@ -919,7 +935,17 @@ impl App {
         let words = if call.is("shell") {
             vec!["sh".into(), "-c".into(), call.rest.clone()]
         } else {
-            language::words(&call.rest)?.iter().map(|word| word.expand(&value)).collect()
+            let mut words: Vec<String> = Vec::new();
+            for word in language::words(&call.rest)? {
+                let text = word.expand(&value);
+                // Titles and selected texts are up to the page.
+                if text.starts_with('-') && word.begins_with_value() && !words.iter().any(|w| w == "--") {
+                    let program = words.first().map_or("the program", String::as_str);
+                    return Err(format!("{program} could take \"{text}\" for an option. If it supports that, write -- in front of the value"));
+                }
+                words.push(text);
+            }
+            words
         };
         let names = ["url", "title", "host", "selection", "link", "hover", "count"];
         let environment = names.iter().filter_map(|n| Some((format!("BROWSER_{}", n.to_uppercase()), value(n)?))).collect();

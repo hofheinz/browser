@@ -28,6 +28,11 @@ impl Word {
         }
     }
 
+    /// Whether its beginning is not known yet.
+    pub fn begins_with_value(&self) -> bool {
+        matches!(self.0.first(), Some(Part::Variable(_)))
+    }
+
     pub fn expand(&self, variables: Variables) -> String {
         let part = |p: &Part| match p {
             Part::Text(t) => t.clone(),
@@ -61,6 +66,92 @@ pub fn expand(text: &str, variables: Variables) -> String {
                 rest = &rest[1..];
             }
         }
+    }
+    result + rest
+}
+
+/// An address that comes from a page, written so that nothing in it can be taken for something else:
+/// an option of a program, the end of a command, or a variable. `None` if it is no address.
+pub fn address(text: &str) -> Option<String> {
+    let text = text.trim();
+    let scheme = &text[..text.find(':')?];
+    if !scheme.starts_with(|c: char| c.is_ascii_alphabetic()) || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
+        return None;
+    }
+    let mut result = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '{' | '}' | '<' | '>') {
+            result.push(c);
+        } else {
+            result.extend(c.encode_utf8(&mut [0; 4]).bytes().map(|b| format!("%{b:02X}")));
+        }
+    }
+    Some(result)
+}
+
+pub fn is_script(text: &str) -> bool {
+    text.trim_start().get(..11).is_some_and(|t| t.eq_ignore_ascii_case("javascript:"))
+}
+
+/// A text from elsewhere, for where it is not in quotes.
+fn harmless(text: &str) -> String {
+    let text = text.replace(char::is_control, " ");
+    let mut text = text.trim();
+    // As when pasted into the address bar of others: whoever wants to run a script types it.
+    while is_script(text) {
+        text = text[11..].trim_start();
+    }
+    if !text.contains(char::is_whitespace)
+        && let Some(address) = address(text)
+    {
+        return address;
+    }
+    let mut result = String::new();
+    for c in text.trim_matches(';').chars() {
+        // No `;;`, and no `{name}`.
+        if c == ';' && result.ends_with(';') {
+            continue;
+        }
+        result.push(c);
+        if c == '{' {
+            result.push(' ');
+        }
+    }
+    result
+}
+
+/// Whether a name of a file can be in a command as it is.
+pub fn is_harmless(text: &str) -> bool {
+    !text.contains(char::is_control) && separator(text).is_none() && !text.match_indices('{').any(|(i, _)| variable(&text[i..]).is_some())
+}
+
+/// Replaces variables in a text that will be read as commands once more, so that every value is
+/// only ever a value there.
+fn insert(text: &str, variables: Variables) -> String {
+    let mut result = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('{') {
+        result += &rest[..at];
+        rest = &rest[at..];
+        let Some((name, value)) = variable(rest).and_then(|name| Some((name, variables(name)?))) else {
+            result.push('{');
+            rest = &rest[1..];
+            continue;
+        };
+        rest = &rest[name.len() + 2..];
+        let command = result.rfind(";; ").map_or(&result[..], |i| &result[i + 3..]).trim_start();
+        let (name, before) = command.split_once(char::is_whitespace).unwrap_or((command, ""));
+        let given = words(before).unwrap_or_default();
+        let arguments = given.iter().filter(|w| !matches!(w.0.first(), Some(Part::Text(t)) if t.starts_with('-'))).count();
+        result += &match commands::find(name) {
+            Some(d) if matches!(d.rest, Rest::Text { .. }) && arguments >= d.arguments.len() => {
+                let value = harmless(&value);
+                // Not an option either.
+                if value.starts_with('-') && arguments == d.arguments.len() { format!("-- {value}") } else { value }
+            }
+            Some(d) if d.name == "js" => serde_json::Value::from(value).to_string(),
+            _ => quote(&value.replace(char::is_control, " ")),
+        };
     }
     result + rest
 }
@@ -148,6 +239,8 @@ pub struct Ready {
     pub arguments: Vec<String>,
     pub rest: String,
     pub count: Option<u32>,
+    /// Whether somebody has written a script as the address, as opposed to a value that is one.
+    pub is_script: bool,
 }
 
 impl Ready {
@@ -173,7 +266,11 @@ impl Call {
     pub fn expand(&self, variables: Variables, count: Option<u32>) -> Ready {
         let arguments: Vec<String> = self.arguments.iter().map(|w| w.expand(variables)).collect();
         let is_later = matches!(self.definition.name, "set" | "cycle") && arguments.first().is_some_and(|name| crate::settings::is_template(name));
-        let mut rest = if self.definition.rest.expands() && !is_later { expand(&self.rest, variables) } else { self.rest.clone() };
+        let mut rest = match self.definition {
+            d if d.name == "prompt" => insert(&self.rest, variables),
+            d if d.rest.expands() && !is_later => expand(&self.rest, variables),
+            _ => self.rest.clone(),
+        };
         // `prompt open` is there to go on typing, so the space is not left to chance. After a value,
         // there is nothing to add.
         if self.definition.name == "prompt" && !self.rest.is_empty() && !self.rest.ends_with('}') {
@@ -183,6 +280,7 @@ impl Call {
             name: self.definition.name,
             options: self.options.iter().map(|(k, v)| (*k, v.expand(variables))).collect(),
             arguments,
+            is_script: is_script(&self.rest),
             rest,
             count,
         }
@@ -314,6 +412,11 @@ mod tests {
         match name {
             "url" => Some("https://a.example/?q=x y".into()),
             "title" => Some("it's \"here\" ;; quit".into()),
+            "option" => Some("--tab ;; quit".into()),
+            "nested" => Some("{url}{{url}};;;".into()),
+            "script" => Some(" JavaScript: javascript:alert(1)".into()),
+            "link" => Some("https://a.example/?{url};;'#a".into()),
+            "lines" => Some("a\n;; quit".into()),
             _ => None,
         }
     }
@@ -351,6 +454,44 @@ mod tests {
         assert_eq!(read("message {title}"), ["message [] \"it's \\\"here\\\" ;; quit\""]);
     }
 
+    /// What `prompt` shows is read once more.
+    #[test]
+    fn values_are_harmless_in_the_prompt() {
+        let typed = |line: &str| parse(line, &BTreeMap::new()).unwrap()[0].expand(&variables, None).rest.trim_end().to_string();
+        for (line, shown, runs) in [
+            ("prompt open {link}", "open https://a.example/?%7Burl%7D;;'#a", r#"open [] "https://a.example/?%7Burl%7D;;'#a""#),
+            ("prompt open {title}", "open it's \"here\" ; quit", r#"open [] "it's \"here\" ; quit""#),
+            ("prompt open {option}", "open -- --tab ; quit", r#"open [] "--tab ; quit""#),
+            ("prompt open --tab {option}", "open --tab -- --tab ; quit", r#"open tab= [] "--tab ; quit""#),
+            ("prompt open {nested}", "open { url}{ { url}}", r#"open [] "{ url}{ { url}}""#),
+            ("prompt open {script}", "open alert(1)", r#"open [] "alert(1)""#),
+            ("prompt open {lines}", "open a ; quit", r#"open [] "a ; quit""#),
+            ("prompt set start-page {lines}", "set start-page a ; quit", r#"set ["start-page"] "a ; quit""#),
+            ("prompt spawn a {title}", r#"spawn a "it's \"here\" ;; quit""#, r#"spawn [] "a \"it's \\\"here\\\" ;; quit\"""#),
+            ("prompt js x({option})", r#"js x("--tab ;; quit")"#, r#"js [] "x(\"--tab ;; quit\")""#),
+        ] {
+            assert_eq!(typed(line), shown, "{line}");
+            assert_eq!(read(&typed(line)), [runs], "{line}");
+        }
+        assert_eq!(split("a \"it's \\\"here\\\" ;; quit\""), ["a", "it's \"here\" ;; quit"]);
+    }
+
+    #[test]
+    fn addresses() {
+        for (from, to) in [
+            ("https://a.example/b?c=d;e#f", Some("https://a.example/b?c=d;e#f")),
+            ("mailto:x ;; spawn 'a'", Some("mailto:x%20;;%20spawn%20'a'")),
+            ("https://a.example/{clipboard}\n\"ä", Some("https://a.example/%7Bclipboard%7D%0A%22%C3%A4")),
+            (" tel:1 ", Some("tel:1")),
+            ("--script=/tmp/x:y", None),
+            ("-x:y", None),
+            ("/tmp/x", None),
+            ("", None),
+        ] {
+            assert_eq!(address(from).as_deref(), to, "{from}");
+        }
+    }
+
     #[test]
     fn quoting() {
         for text in ["a", "a b", "", "it's", "say \"it's\"", "{url}", "a\\b", ";;", "it's {url}"] {
@@ -370,7 +511,6 @@ mod tests {
         assert_eq!(read(" ;; back ;; "), ["back [] \"\""]);
         assert!(read("").is_empty());
         assert_eq!(read("prompt open"), ["prompt [] \"open \""]);
-        assert_eq!(read("prompt open {url}"), ["prompt [] \"open https://a.example/?q=x y\""]);
         assert_eq!(read("scroll -5"), ["scroll [\"-5\"] \"\""]);
     }
 

@@ -146,6 +146,10 @@ pub enum Step {
     External,
 }
 
+/// Scheme of the addresses of harmless scripts, pictures and so on instead of blocked ones. Known to
+/// the backend, too.
+pub const RESOURCES: &str = "browser-resource";
+
 pub struct Guard {
     pub engine: Engine,
     /// Scheme of the address of our scripts' questions.
@@ -160,7 +164,7 @@ pub struct Guard {
     insecure: Mutex<HashSet<String>>,
     /// Addresses that were tried with encryption, and what they were before.
     encrypted: Mutex<VecDeque<(String, String)>>,
-    replacements: Mutex<HashMap<String, Replacement>>,
+    replacements: Mutex<VecDeque<(String, Replacement)>>,
     encrypted_first: AtomicBool,
     images: AtomicBool,
 }
@@ -232,7 +236,7 @@ impl Guard {
             }
             "https" | "about" | "data" | "blob" | "file" | "view-source" | "browser" | "devtools" | "chrome-extension" => Step::Go(self.page_settings(url)),
             "javascript" => Step::Refuse,
-            s if s == self.scheme => Step::Refuse,
+            s if s == self.scheme || s == RESOURCES => Step::Refuse,
             // Not by itself, or a page could ask again and again.
             _ if going.user || going.how == Navigation::Typed => Step::External,
             _ => Step::Refuse,
@@ -437,6 +441,11 @@ fn reason(reason: Option<&Reason>) -> String {
 
 impl backend::Guard for Guard {
     fn request(&self, r: &Request) -> Verdict {
+        if let Some(name) = r.url.strip_prefix(RESOURCES) {
+            // Whoever asks for something else finds nothing here, as in any browser.
+            let is_given = lock(&self.replacements).iter().any(|(n, _)| name.strip_prefix(':') == Some(n));
+            return if is_given { Verdict::Allow } else { Verdict::Block };
+        }
         if !is_web(r.url) && !r.url.starts_with("ws") {
             return Verdict::Allow;
         }
@@ -462,10 +471,14 @@ impl backend::Guard for Guard {
         }
         // Some filters replace scripts by harmless ones, so that pages still work.
         let Some(replacement) = answer.replacement else { return Verdict::Block };
+        // Pages can see this address. So it must neither be one that can be asked for something, nor
+        // the same for two pages, nor lead anywhere without having been given away.
+        let name = crate::random_hex();
+        let url = format!("{RESOURCES}:{name}");
         let mut all = lock(&self.replacements);
-        let name = format!("{}-{}", replacement.mime.replace('/', "-"), replacement.body.len());
-        let url = format!("{}:{name}", self.scheme);
-        all.insert(name, replacement);
+        // Videos are asked for several times.
+        all.truncate(100);
+        all.push_front((name, replacement));
         Verdict::Instead(url)
     }
 
@@ -487,12 +500,13 @@ impl backend::Guard for Guard {
     }
 
     fn ask(&self, _: Profile, origin: &str, url: &str, message: &str) -> Reply {
-        let name = url.split_once(':').map_or("", |(_, n)| n);
-        if name != "ask" {
-            return match lock(&self.replacements).get(name) {
-                Some(r) => Reply { mime: r.mime.clone(), body: r.body.clone() },
-                None => Reply::default(),
-            };
+        let (scheme, name) = url.split_once(':').unwrap_or_default();
+        if scheme == RESOURCES {
+            let all = lock(&self.replacements);
+            return all.iter().find(|(n, _)| n == name).map_or(Reply::default(), |(_, r)| Reply { mime: r.mime.clone(), body: r.body.clone() });
+        }
+        if scheme != self.scheme || name != "ask" {
+            return Reply::default();
         }
         Reply { mime: "application/json".into(), body: self.answer(origin, message).to_string().into_bytes() }
     }

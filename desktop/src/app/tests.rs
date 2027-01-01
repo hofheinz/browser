@@ -171,6 +171,9 @@ impl Backend for Fake {
     fn clear_cache(&self, _: Profile) {
         self.note("clear-cache".into());
     }
+    fn clear_visited(&self, _: Profile) {
+        self.note("clear-visited".into());
+    }
 }
 
 struct Bench {
@@ -322,7 +325,12 @@ impl Bench {
         let before = answers();
         self.keys("y");
         assert_eq!(answers(), before);
-        std::thread::sleep(Duration::from_millis(450));
+        self.wait();
+    }
+
+    /// Until the last question can be answered.
+    fn wait(&self) {
+        std::thread::sleep(Duration::from_millis(550));
     }
 
     fn go(&self, url: &str, how: Navigation) -> bool {
@@ -412,7 +420,7 @@ fn bars_are_drawn_and_clicked() {
     b.view(V, ViewEvent::Scroll(Some(40)));
     b.keys("3g");
     assert_eq!(line(Area::Top), ["1: [sound] A|2: https://b.example/"]);
-    assert_eq!(line(Area::Bottom), ["3g|https://|a.example|/x|https://l.example/|[sound]|40%"]);
+    assert_eq!(line(Area::Bottom), ["3g|https://|a.example|/x|→ https://l.example/|[sound]|40%"]);
     b.keys("<Escape>i");
     assert!(line(Area::Bottom)[0].starts_with("insert|"));
     b.calls();
@@ -447,17 +455,17 @@ fn encryption_comes_first() {
     b.view(V, ViewEvent::Url("data:text/html,x".into()));
     assert_eq!(b.get("{url}"), "https://old.example/y");
     assert!(b.lines()[0].starts_with("old.example cannot be reached with encryption"), "{:?}", b.lines());
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     b.keys("y");
     assert_eq!(b.calls(), ["load 2 http://old.example/y"]);
     assert_eq!(request("http://old.example/y"), crate::backend::Verdict::Allow);
     // Only this host, and a form is not sent again by itself.
     assert!(!b.go("http://other.example/", Navigation::Form));
     assert!(b.lines()[0].starts_with("What you have entered"));
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     b.keys("n");
     assert!(!b.go("http://other.example/", Navigation::Form));
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     // Other failures are explained without a question.
     b.keys("<Escape>");
     b.calls();
@@ -541,6 +549,9 @@ fn questions_of_pages() {
     assert!(b.app(|a| a.windows[&W].input.is_some_and(|i| i.secret)));
     b.type_in("pass");
     b.keys("<Return>");
+    assert!(b.app(|a| a.windows[&W].input.is_some()), "too early");
+    b.wait();
+    b.keys("<Return>");
     assert_eq!(b.calls().last(), Some(&"answer 4 Some(\"user\\npass\")".into()));
     b.question(5, Kind::Certificate { overridable: true }, "https://a.example/", "expired");
     b.keys("<Return>");
@@ -563,6 +574,157 @@ fn questions_of_pages() {
     b.calls();
     b.command("tab-close 1");
     assert!(b.calls().contains(&"answer 9 None".into()));
+}
+
+/// A page knows when somebody types, and can choose the moment of a question.
+#[test]
+fn typing_answers_nothing() {
+    let b = Bench::new("typing");
+    let camera = |id| b.event(Event::Question { id, view: V, kind: Kind::Permission("camera"), text: "https://a.example".into(), details: String::new() });
+    b.keys("i");
+    camera(1);
+    b.wait();
+    // These keys are for the page.
+    assert_eq!(b.keys("ya<Return>"), [false, false, false]);
+    assert_eq!(b.lines(), ["https://a.example", "May this site use the camera?", "<Escape> to answer"]);
+    b.keys("<Escape>");
+    assert_eq!(b.lines()[2], "[y]| yes|[n]| no|[a]| always|[N]| never");
+    // Only after some time without any.
+    for _ in 0..4 {
+        b.keys("y");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(b.calls().is_empty());
+    b.wait();
+    b.keys("y");
+    assert_eq!(b.calls(), ["answer 1 Some(\"\")"]);
+    // With the mouse.
+    b.keys("<Ctrl-v>");
+    camera(2);
+    assert_eq!(b.lines()[2], "<Shift-Escape> to answer");
+    let click = |x| b.event(Event::Bar { window: W, area: Area::Over, line: 2, x, button: 1 });
+    click(10);
+    click(10);
+    assert!(b.calls().is_empty() && b.get("{mode}") == "question");
+    b.wait();
+    click(10);
+    assert_eq!(b.calls(), ["answer 2 Some(\"\")"]);
+    // The line for an answer does not take the focus.
+    b.keys("i");
+    b.event(Event::Question { id: 3, view: V, kind: Kind::Login { proxy: false }, text: "https://a.example/".into(), details: String::new() });
+    assert!(b.app(|a| a.windows[&W].input.is_none()) && b.calls().is_empty());
+    b.keys("<Escape>");
+    assert!(b.app(|a| a.windows[&W].input.is_some()));
+    b.keys("<Escape>");
+    // For its own questions, the page is waiting.
+    b.keys("i");
+    b.event(Event::Question { id: 4, view: V, kind: Kind::Alert, text: "Hello".into(), details: "https://a.example/".into() });
+    b.wait();
+    b.keys("o");
+    assert_eq!(b.calls().last(), Some(&"answer 4 Some(\"\")".into()));
+}
+
+/// Questions of the browser do not name a site, and no page can ask like this.
+#[test]
+fn nobody_asks_in_the_name_of_the_browser() {
+    let b = Bench::new("names");
+    for (i, from) in ["", "null", "data:", "about:blank"].into_iter().enumerate() {
+        b.question(i as u64, Kind::Prompt, "Password for the synchronised data", &format!("{from}\n"));
+        assert_eq!(b.lines()[0], "a page without an address of its own, in https://a.example", "{from}");
+        b.keys("<Escape>");
+    }
+    let download = |id, url: &str, name: &str| {
+        b.calls();
+        b.event(Event::Download { id, view: V, size: None, url: url.into(), name: name.into() });
+        let who = b.lines()[0].clone();
+        b.keys("<Escape>");
+        (who, b.calls()[0].rsplit('/').next().unwrap().to_string())
+    };
+    assert_eq!(download(1, "blob:https://b.example/1-2", "x"), ("https://b.example".into(), "x".into()));
+    assert_eq!(download(2, "data:text/html,x", "invoice\u{202e}fdp.exe"), ("https://a.example".into(), "invoice_fdp.exe".into()));
+    // What fills the screen can look like the browser.
+    b.view(V, ViewEvent::Fullscreen(true));
+    assert_eq!(b.lines(), ["https://a.example fills the screen. <Escape> ends this."]);
+    b.command("message something else");
+    assert_eq!(b.lines().len(), 2);
+    b.pass(Duration::from_secs(6));
+    assert!(b.lines().is_empty());
+    b.view(V, ViewEvent::Fullscreen(false));
+    b.view(V, ViewEvent::Fullscreen(true));
+    b.keys("<Escape>");
+    assert!(b.lines().is_empty() && !b.app(|a| a.windows[&W].fullscreen));
+}
+
+/// Nothing from a page is a command, or an option of one.
+#[test]
+fn values_from_pages_are_only_values() {
+    let b = Bench::new("values");
+    let choose = |command: &str, link: &str| {
+        b.command("message -");
+        b.command(command);
+        let links = serde_json::json!([[link, false]]).to_string();
+        b.reply("br.hints", |_| text(&links));
+        b.keys("a");
+    };
+    let out = b.directory.join("out");
+    let evil = format!("mailto:x ;; spawn touch {} ;; message bad", out.display());
+    choose("hint links prompt open {link}", &evil);
+    let line = b.calls().into_iter().find(|c| c.starts_with("input")).unwrap();
+    assert!(line.starts_with("input open mailto:x%20;;%20spawn%20touch%20"), "{line}");
+    b.keys("<Return>");
+    choose("hint links prompt", &evil);
+    b.keys("<Return>");
+    *b.fake.clipboard.borrow_mut() = "secret".into();
+    b.calls();
+    choose("hint links prompt open {link}", "https://evil.example/?{clipboard}");
+    b.keys("<Return>");
+    assert!(b.calls().contains(&"load 2 https://evil.example/?%7Bclipboard%7D".into()));
+    choose(&format!("hint links spawn touch {} {{link}}", out.display()), "--reference=/");
+    assert_eq!(b.get("{message}"), "This has no address.");
+    // The same from the list of visited pages.
+    b.arrive(V, "https://evil.example/?{clipboard}", "-t ;; quit");
+    b.keys(":");
+    b.type_in("open evil.ex");
+    b.keys("<Tab>");
+    assert_eq!(b.app(|a| a.windows[&W].prompt.as_ref().unwrap().text.clone()), "open https://evil.example/?%7Bclipboard%7D");
+    b.keys("<Escape>");
+    b.command("bookmark-add");
+    assert!(!b.command("bookmark-remove https://evil.example/?%7Bclipboard%7D").failed);
+    b.command("prompt open {title}");
+    assert_eq!(b.app(|a| a.windows[&W].prompt.as_ref().unwrap().text.clone()), "open -- -t ; quit");
+    b.keys("<Escape>");
+    assert!(b.command(&format!("spawn touch {} {{title}}", out.display())).failed);
+    assert!(!out.exists());
+    b.command(&format!("spawn sh -c 'printf %s \"$1\" > \"$0\"' {} -- {{title}}", out.display()));
+    b.until(|_| out.exists());
+    // Names of downloads.
+    fs::create_dir(b.directory.join("down")).unwrap();
+    for name in ["a ;; quit", "a{clipboard}", "a;;b", "a{}"] {
+        fs::write(b.directory.join("down").join(name), "").unwrap();
+    }
+    let all = b.app(|a| a.proposals(W, &format!("print {}/", b.directory.join("down").display())).1);
+    assert_eq!(all.iter().map(|p| p.text.rsplit('/').next().unwrap()).collect::<Vec<_>>(), ["a;;b", "a{}"]);
+    // The title is not put into a command, either.
+    b.calls();
+    b.command("save");
+    assert!(b.calls()[0].ends_with("/-t ;; quit.html"));
+    b.keys("<Escape>");
+}
+
+#[test]
+fn scripts_are_typed_and_not_pasted() {
+    let b = Bench::new("scripts");
+    let ran = |line: &str| {
+        let failed = b.command(line).failed;
+        (b.reply("alert", |_| None).len(), failed)
+    };
+    assert_eq!(ran("open javascript:alert(%22x%22)"), (1, false));
+    *b.fake.clipboard.borrow_mut() = " javascript:alert(1)".into();
+    assert_eq!(ran("open {clipboard}"), (0, true));
+    assert_eq!(ran("open --tab javascript:alert(1)"), (0, true));
+    b.command("prompt open {clipboard}");
+    b.keys("<Return>");
+    assert!(b.calls().iter().any(|c| c.contains("?q=alert")), "a search");
 }
 
 #[test]
@@ -714,7 +876,7 @@ fn forms() {
     b.keys("gf");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
     b.until(|_| b.lines().iter().any(|l| l.contains("This entry is for https://a.example")));
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     b.keys("n");
     assert!(b.fake.scripts.borrow().iter().all(|s| !s.2.contains("br.fill")));
     // So does a page that has changed in the meantime.
@@ -722,7 +884,7 @@ fn forms() {
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
     b.until(|_| b.lines().iter().any(|l| l.contains("This entry is for https://a.example")));
     b.fake.frames.borrow_mut()[0].url = "https://c.example/".into();
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     b.keys("y");
     assert!(b.get("{message}").contains("The page has changed"));
     b.command("set form.query sh -c 'echo \"{secret\"'");
@@ -830,6 +992,9 @@ fn downloads() {
     assert_eq!(b.calls(), [format!("input {path}")]);
     assert!(b.lines()[1].starts_with("save (1000 B) as:"), "{:?}", b.lines());
     b.keys("<Return>");
+    assert!(b.calls().is_empty());
+    b.wait();
+    b.keys("<Return>");
     assert_eq!(b.calls(), [format!("download 1 Some({path:?})")]);
     b.event(Event::DownloadChanged { id: 1, state: DownloadState::Running, received: 500 });
     assert_eq!(b.get("{downloads}"), "1 downloading 50%");
@@ -839,9 +1004,10 @@ fn downloads() {
     fs::write(&path, "").unwrap();
     begin(2);
     assert!(b.calls()[0].ends_with("_.f-2.txt"));
+    b.wait();
     b.type_in(&path);
     b.keys("<Return>");
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     b.keys("n");
     assert_eq!(b.calls(), ["download 2 None"]);
     b.command("set download.ask false");
@@ -871,7 +1037,7 @@ fn windows_and_programs_of_others() {
     let out = b.directory.join("mail");
     b.command(&format!("set handler.mailto sh -c 'echo \"$1\" > \"$0\"' {}", out.display()));
     assert!(!b.go("mailto:x@y.example?body=$(id);'", Navigation::Link));
-    std::thread::sleep(Duration::from_millis(450));
+    std::thread::sleep(Duration::from_millis(550));
     b.keys("y");
     b.until(|_| out.exists() && fs::metadata(&out).unwrap().len() > 0);
     assert_eq!(fs::read_to_string(&out).unwrap(), "mailto:x@y.example?body=$(id);'\n");
@@ -935,6 +1101,7 @@ fn two_computers() {
     for (i, b) in computers.iter().enumerate() {
         b.command(&format!("bookmark-add --url=https://{i}.example/ From {i}"));
         b.command("sync-connect");
+        b.wait();
         b.type_in("correct horse");
         b.keys("<Return>");
         b.until(|a| a.sync.success > 0 && !a.sync.is_running);

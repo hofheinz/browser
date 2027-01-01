@@ -180,9 +180,12 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn act_on(&mut self, window: WindowId, view: ViewId, frames: &Rc<Vec<Frame>>, frame: usize, index: usize, url: &str, is_editable: bool, action: &str) {
         let needs_link = matches!(action, "tab" | "background" | "window" | "private" | "yank" | "download" | "prompt") || action.contains("{link}");
-        if needs_link && url.is_empty() {
-            return self.message("This has no address.");
-        }
+        let url = match language::address(url) {
+            Some(url) => url,
+            None if needs_link => return self.message("This has no address."),
+            None => String::new(),
+        };
+        let url = url.as_str();
         let result = match action {
             "follow" if is_editable => {
                 self.focus_field(window, view, frame, &format!("br.focus({index})"));
@@ -219,8 +222,7 @@ impl App {
                 Ok(())
             }
             "prompt" => {
-                self.open_prompt(window, &format!("open {url}"));
-                Ok(())
+                self.run_with(window, "prompt open {link}", None, &[("link", url.to_string())])
             }
             command => self.run_with(window, command, None, &[("link", url.to_string())]),
         };

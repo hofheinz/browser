@@ -162,10 +162,15 @@ fn run() -> Result<ExitCode, String> {
     let guard = guard::Guard::open(&paths.data.join("rules"), &paths.data, &languages(s.get("languages")), &scheme);
     let guard = Arc::new(guard.map_err(|e| format!("{}: {e}", paths.data.display()))?);
     guard.engine.set_kind("desktop")?;
+    let (sites, stored) = (paths.data.join("sites"), guard.clone());
+    let tidy = || app::data::tidy(&sites, !stored.stored_sites(true).is_empty()).map_err(|e| format!("{}: {e}", sites.display()));
+    // Also now, as the last time may have ended with a crash.
+    tidy()?;
+    app::data::refuse_visited_links(&sites).map_err(|e| format!("{}: {e}", sites.display()))?;
     let flags = language::words(s.get("engine.flags"))?.iter().map(|w| w.expand(&|_| None)).collect();
     let setup = Setup {
         name: "browser".into(),
-        storage: paths.data.join("sites"),
+        storage: sites.clone(),
         cache: paths.runtime.join("cache"),
         user_agent: s.get("user-agent").into(),
         languages: s.get("languages").into(),
@@ -187,6 +192,9 @@ fn run() -> Result<ExitCode, String> {
         shell.act(move |app| app.start(request, mistakes));
         shell
     });
+    if let Err(e) = tidy() {
+        eprintln!("{e}");
+    }
     drop(lock);
     Ok(ExitCode::from(code as u8))
 }
