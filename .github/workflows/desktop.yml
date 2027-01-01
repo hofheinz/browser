@@ -1,0 +1,58 @@
+# The browser for Linux: tests it, and builds its package for Alpine edge. A push to main whose last
+# commit says "Release-Desktop: 0.1.0" makes a release. See docs/RELEASING.md.
+name: Desktop
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+    paths: ["desktop/**", "core/**", ".github/workflows/desktop.yml", ".github/scripts/alpine.sh", ".github/scripts/release_desktop.sh"]
+  pull_request:
+    paths: ["desktop/**", "core/**"]
+  schedule:
+    # Alpine edge changes, and with it the engine, even if this repository does not.
+    - cron: "43 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push replaces an older one, but not on main, where the older one may make a release.
+  group: desktop-${{ startsWith(github.ref, 'refs/heads/claude/') && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  # Everything but the engine, with the version of Rust in rust-toolchain.toml.
+  logic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -q && sudo apt-get install -q -y libcurl4-openssl-dev
+      - run: cargo test --locked --workspace --no-default-features
+        working-directory: desktop
+      - run: cargo clippy --locked --workspace --all-targets --no-default-features -- -D warnings
+        working-directory: desktop
+
+  alpine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The sandbox of the engine needs namespaces, which both would refuse.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: |
+          docker run --rm --pull always --shm-size 1g \
+            --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+            -v "$PWD:/source:ro" -v "$RUNNER_TEMP/out:/out" \
+            alpine:edge /source/.github/scripts/alpine.sh /source /out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: alpine-edge-x86_64
+          path: ${{ runner.temp }}/out/*.apk
+          retention-days: 30
+          if-no-files-found: error

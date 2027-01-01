@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Collects the licences of all libraries in the app into app/src/main/assets/licenses.txt.
+"""Collects the licences of all libraries in the programs into one file for each of them.
 
-    licenses.py            writes the file
-    licenses.py --check    fails if the file is not up to date
+    licenses.py            writes the files
+    licenses.py --check    fails if they are not up to date
 """
 import json
 import pathlib
@@ -11,9 +11,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-OUTPUT = ROOT / "app/src/main/assets/licenses.txt"
-TARGET = "aarch64-linux-android"
-OWN = {"browser-core", "browser-jni"}
+OWN = {"browser-core", "browser-jni", "browser", "browser-bookmarks"}
 # Where a library offers a choice, the first of these. All are compatible with the GPL 3.
 PREFERRED = ["MIT", "Apache-2.0", "BSD-3-Clause", "Zlib", "Unicode-3.0", "MPL-2.0"]
 FILES = {
@@ -23,22 +21,29 @@ FILES = {
     "Zlib": r"(?i)licen[cs]e[-_.]?zlib.*",
 }
 ANY = r"(?i)(licen[cs]e|copying|unlicense|notice)([-_.].*)?"
-OTHERS = """\
+COMMON = """\
 adblock-rust and other libraries under the MPL 2.0: their source code is available at
 https://crates.io under the names and versions given below.
 
 uBlock Origin (scriptlets, neutered resources, list of filter lists): GPL 3.0
 https://github.com/gorhill/uBlock
-
+"""
+ANDROID = """
 OkHttp, Okio: Copyright Square, Inc. Apache 2.0, see the end of this text
 Kotlin standard library: Copyright JetBrains s.r.o. Apache 2.0
 AndroidX: Copyright The Android Open Source Project. Apache 2.0
 Material Symbols: Copyright Google LLC. Apache 2.0
 """
+# Result, workspace, its packages, target, and what is not from crates.io.
+PROGRAMS = [
+    ("app/src/main/assets/licenses.txt", "core", ["browser-jni"], "aarch64-linux-android", COMMON + ANDROID),
+    # Qt, curl and zlib are packages of the distribution.
+    ("desktop/packaging/licenses.txt", "desktop", ["browser", "browser-bookmarks"], "x86_64-unknown-linux-musl", COMMON),
+]
 
 
-def cargo(*arguments):
-    return subprocess.run(["cargo", *arguments], cwd=ROOT / "core", check=True, capture_output=True, text=True).stdout
+def cargo(workspace, *arguments):
+    return subprocess.run(["cargo", *arguments], cwd=ROOT / workspace, check=True, capture_output=True, text=True).stdout
 
 
 def choose(expression):
@@ -59,10 +64,11 @@ def texts(directory, licences):
     return [f.read_text(errors="replace").replace("\r\n", "\n").strip() for f in dict.fromkeys(found)]
 
 
-def generate():
-    tree = cargo("tree", "--locked", "-p", "browser-jni", "-e", "normal", "--target", TARGET, "--prefix", "none", "--format", "{p}")
+def generate(workspace, programs, target, others):
+    chosen = [a for p in programs for a in ("-p", p)]
+    tree = cargo(workspace, "tree", "--locked", *chosen, "-e", "normal", "--target", target, "--prefix", "none", "--format", "{p}")
     used = {tuple(line.split()[:2]) for line in tree.splitlines() if line}
-    packages = json.loads(cargo("metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET))["packages"]
+    packages = json.loads(cargo(workspace, "metadata", "--locked", "--format-version", "1", "--filter-platform", target))["packages"]
     groups, missing, directories = {}, [], []
     for p in sorted(packages, key=lambda p: (p["name"], p["version"])):
         if p["name"] in OWN or (p["name"], "v" + p["version"]) not in used:
@@ -76,7 +82,7 @@ def generate():
             authors = ", ".join(re.sub(r"\s*<.*?>", "", a) for a in p["authors"])
             content = [f"Copyright {authors or 'the authors of ' + p['name']}\n{p['repository'] or ''}".strip()]
         groups.setdefault("\n\n".join(content), []).append(title)
-    parts = [OTHERS.strip()]
+    parts = [others.strip()]
     parts += ["\n".join(names) + "\n\n" + text for text, names in sorted(groups.items(), key=lambda g: g[1])]
     parts.append(apache(directories))
     return ("\n\n" + "=" * 40 + "\n\n").join(parts) + "\n", missing
@@ -93,16 +99,18 @@ def apache(directories):
 
 
 def main():
-    text, missing = generate()
-    if missing:
-        print("without a licence file:", ", ".join(missing), file=sys.stderr)
-    if sys.argv[1:] == ["--check"]:
-        if not OUTPUT.is_file() or OUTPUT.read_text() != text:
-            raise SystemExit(f"{OUTPUT.relative_to(ROOT)} is not up to date; run {pathlib.Path(__file__).name}")
-        return
-    OUTPUT.parent.mkdir(exist_ok=True)
-    OUTPUT.write_text(text)
-    print(f"{len(text) // 1024} KiB")
+    for output, *program in PROGRAMS:
+        text, missing = generate(*program)
+        if missing:
+            print(f"{output}: without a licence file:", ", ".join(missing), file=sys.stderr)
+        path = ROOT / output
+        if sys.argv[1:] == ["--check"]:
+            if not path.is_file() or path.read_text() != text:
+                raise SystemExit(f"{output} is not up to date; run {pathlib.Path(__file__).name}")
+            continue
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        print(f"{output}: {len(text) // 1024} KiB")
 
 
 main()

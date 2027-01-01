@@ -1,0 +1,42 @@
+# Package for Alpine Linux. build.sh builds it from the files next to it.
+pkgname=browser
+pkgver=0.1.0
+pkgrel=0
+pkgdesc="Web browser controlled by commands, keys and a configuration file"
+url="https://github.com/hofheinz/browser"
+# Where there is QtWebEngine.
+arch="aarch64 x86_64"
+license="GPL-3.0-only"
+makedepends="
+	cargo
+	curl-dev
+	g++
+	pkgconf
+	qt6-qtwebengine-dev
+	"
+checkdepends="desktop-file-utils"
+# Cargo gets the libraries of Cargo.lock.
+options="net"
+source="$pkgname-$pkgver.tar.gz::https://github.com/hofheinz/browser/archive/refs/tags/desktop-v$pkgver.tar.gz"
+builddir="$srcdir/browser-desktop-v$pkgver/desktop"
+
+prepare() {
+	default_prepare
+	cargo fetch --target="$CTARGET" --locked
+}
+
+build() {
+	cargo build --frozen --release --workspace
+}
+
+check() {
+	cargo test --frozen --workspace
+	desktop-file-validate packaging/browser.desktop
+}
+
+package() {
+	install -Dm755 target/release/browser target/release/browser-bookmarks -t "$pkgdir"/usr/bin
+	install -Dm644 packaging/browser.desktop -t "$pkgdir"/usr/share/applications
+	install -Dm644 packaging/browser.svg -t "$pkgdir"/usr/share/icons/hicolor/scalable/apps
+	install -Dm644 packaging/licenses.txt -t "$pkgdir"/usr/share/licenses/browser
+}
