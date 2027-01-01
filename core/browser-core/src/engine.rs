@@ -12,14 +12,16 @@
 //! | `filters.bin` | The compiled lists |
 
 use crate::bookmarks;
+use crate::calendar;
 use crate::filters::{Filters, PageFilters, Source, scriptlet_library};
 use crate::lists::{self, Expanded, ListInfo};
 use crate::policy::{self, Answer, FramePlan, Incoming, Location, PagePlan};
 use crate::records::FormatError;
 use crate::store::{Change, ImportSummary, LIST, LineError, Store, USER_FILTER};
+use crate::sharing::{Share, Sharing};
+use crate::storage::{Account, Http, HttpRequest, Kind, Recorder, StorageError};
 use crate::sync::{RemoteFile, Sync, SyncError};
 use crate::vault::{self, VAULT_FILE, Vault, VaultError};
-use crate::webdav::{DavError, Http, HttpRequest, WebDav};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -105,12 +107,12 @@ pub struct SyncReport {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum EngineError {
-    Dav(DavError),
+    Storage(StorageError),
     Vault(VaultError),
-    /// There is no vault in this directory.
+    /// There is no vault any more.
     NoVault,
-    /// There is one already.
-    VaultExists,
+    /// There is another vault.
+    Replaced,
     /// Something else is synchronising.
     Busy,
 }
@@ -118,20 +120,21 @@ pub enum EngineError {
 impl std::fmt::Display for EngineError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Dav(e) => e.fmt(f),
+            Self::Storage(e) => e.fmt(f),
+            Self::Vault(VaultError::WrongPassword) => f.write_str("there are already synchronised data, and the password for encryption is another one"),
             Self::Vault(e) => e.fmt(f),
-            Self::NoVault => f.write_str("there are no synchronised data at this address"),
-            Self::VaultExists => f.write_str("there are already synchronised data at this address"),
-            Self::Busy => f.write_str("synchronisation is already running"),
+            Self::NoVault => f.write_str("the synchronised data are not there any more. To store them again, enter a password for encryption in the settings of the connection"),
+            Self::Replaced => f.write_str("another device has set up synchronisation anew. To take part, enter its password for encryption in the settings of the connection"),
+            Self::Busy => f.write_str("another device or another part of the app is just doing the same. Please try again"),
         }
     }
 }
 
 impl std::error::Error for EngineError {}
 
-impl From<DavError> for EngineError {
-    fn from(e: DavError) -> Self {
-        Self::Dav(e)
+impl From<StorageError> for EngineError {
+    fn from(e: StorageError) -> Self {
+        Self::Storage(e)
     }
 }
 
@@ -141,12 +144,15 @@ impl From<VaultError> for EngineError {
     }
 }
 
-/// Where to synchronise.
-#[derive(Clone, Debug, Default, Deserialize)]
-pub struct Account {
+/// Result of [`Engine::sync_connect`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Connected {
+    /// The key of the vault. Secret.
+    pub key: String,
+    /// There was nothing before.
+    pub created: bool,
+    /// The address to use from now on, which for calendars can be another one than was entered.
     pub url: String,
-    pub user: String,
-    pub password: String,
 }
 
 pub struct Engine {
@@ -162,8 +168,10 @@ pub struct Engine {
     lists: Mutex<BTreeMap<String, ListState>>,
     pages: Mutex<HashMap<String, Arc<PageFilters>>>,
     sync: Mutex<Sync>,
+    requests: Mutex<Vec<String>>,
     unsaved: AtomicBool,
     updating: Mutex<()>,
+    exchanging: Mutex<()>,
     notices: Mutex<Vec<String>>,
 }
 
@@ -209,8 +217,10 @@ impl Engine {
             lists: Mutex::new(list_states),
             pages: Mutex::default(),
             sync: Mutex::new(sync),
+            requests: Mutex::default(),
             unsaved: AtomicBool::new(false),
             updating: Mutex::new(()),
+            exchanging: Mutex::new(()),
             notices: Mutex::new(notices),
         })
     }
@@ -631,85 +641,123 @@ impl Engine {
 
     // ---- Synchronisation ----
 
-    /// Looks whether there is a vault. `None` if not (also if the directory does not exist).
-    pub fn sync_probe(&self, http: &dyn Http, account: &Account) -> Result<Option<vault::VaultInfo>, EngineError> {
-        let dav = WebDav::new(http, &account.url, &account.user, &account.password)?;
-        match dav.list() {
-            Ok(files) if files.iter().any(|f| f.name == VAULT_FILE) => {}
-            Ok(_) | Err(DavError::NotFound) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        }
-        Ok(Some(Vault::info(&read_vault(&dav)?)?))
+    /// Runs something with the storage of an account, and keeps what was requested for the user.
+    fn with_storage<T>(&self, http: &dyn Http, f: impl FnOnce(&dyn Http) -> Result<T, EngineError>) -> Result<T, EngineError> {
+        let recorder = Recorder::new(http);
+        let result = f(&recorder);
+        *lock(&self.requests) = recorder.into_lines();
+        result
     }
 
-    /// Creates a vault and returns its key.
-    pub fn sync_create(&self, http: &dyn Http, account: &Account, password: Option<&str>) -> Result<String, EngineError> {
-        let (vault, file) = Vault::create(password)?;
-        let dav = WebDav::new(http, &account.url, &account.user, &account.password)?;
-        dav.create_directory()?;
-        if dav.list()?.iter().any(|f| f.name == VAULT_FILE) {
-            return Err(EngineError::VaultExists);
-        }
-        dav.create(VAULT_FILE, file.as_bytes()).map_err(|e| match e {
-            DavError::Exists => EngineError::VaultExists,
-            e => e.into(),
-        })?;
-        // Not every server supports conditional writes.
-        if read_vault(&dav)? != file {
-            return Err(EngineError::VaultExists);
-        }
-        self.start_sync();
-        Ok(vault.to_key().to_string())
+    /// What the last method of synchronisation has requested, and the answers, for the user.
+    pub fn sync_requests(&self) -> Vec<String> {
+        lock(&self.requests).clone()
     }
 
-    /// Joins an existing vault with its password and returns the key.
-    pub fn sync_join(&self, http: &dyn Http, account: &Account, password: &str) -> Result<String, EngineError> {
-        let dav = WebDav::new(http, &account.url, &account.user, &account.password)?;
-        let file = read_vault(&dav).map_err(|e| if e == EngineError::Dav(DavError::NotFound) { EngineError::NoVault } else { e })?;
-        let key = Vault::open(&file, password)?.to_key().to_string();
-        self.start_sync();
-        Ok(key)
+    /// The calendars or address books of an account.
+    pub fn sync_places(&self, http: &dyn Http, account: &Account) -> Result<Vec<calendar::Found>, EngineError> {
+        self.with_storage(http, |http| Ok(calendar::list(http, account)?))
     }
 
-    fn start_sync(&self) {
-        *lock(&self.sync) = Sync::new();
-        self.unsaved.store(true, Ordering::Release);
+    /// Connects to the vault of an account, or creates one if there is none.
+    pub fn sync_connect(&self, http: &dyn Http, account: &Account, password: &str) -> Result<Connected, EngineError> {
+        self.with_storage(http, |http| {
+            let mut account = account.clone();
+            if matches!(account.kind, Kind::CalDav | Kind::CardDav) {
+                account.url = calendar::find(http, &account, VAULT_FILE)?;
+            }
+            let storage = account.open(http)?;
+            let (exists, listed) = match storage.list() {
+                Ok(files) => (true, files.iter().any(|f| f.name == VAULT_FILE)),
+                Err(StorageError::NotFound(_)) => (false, false),
+                Err(e) => return Err(e.into()),
+            };
+            // Better ask for the file itself, too: creating a second vault would be worse.
+            let file = match storage.get(VAULT_FILE) {
+                Ok(content) => String::from_utf8(content).ok().filter(|f| listed || Vault::info(f).is_ok()).map_or(Err(VaultError::Damaged), |f| Ok(Some(f))),
+                Err(StorageError::NotFound(_)) => Ok(None),
+                // Not every server calls it "not found".
+                Err(StorageError::Refused(_) | StorageError::Status(..)) if !listed => Ok(None),
+                Err(e) => return Err(e.into()),
+            };
+            let (vault, created) = match file {
+                Ok(Some(file)) => (Vault::open(&file, password)?, false),
+                // A page that says that there is nothing.
+                Err(_) | Ok(None) if !listed => {
+                    let (vault, file) = Vault::create(Some(password))?;
+                    if !exists {
+                        storage.prepare()?;
+                    }
+                    storage.create(VAULT_FILE, file.as_bytes()).map_err(|e| if e == StorageError::Exists { EngineError::Busy } else { e.into() })?;
+                    // Another device could have been as fast.
+                    if storage.get(VAULT_FILE)? != file.as_bytes() {
+                        return Err(EngineError::Busy);
+                    }
+                    (vault, true)
+                }
+                Err(e) => return Err(e.into()),
+                Ok(None) => return Err(VaultError::Damaged.into()),
+            };
+            if lock(&self.sync).join(&vault) {
+                self.store_mut().forget_others();
+            }
+            self.unsaved.store(true, Ordering::Release);
+            Ok(Connected { key: vault.to_key().to_string(), created, url: account.url })
+        })
     }
 
     /// Replaces the password. Devices that have joined already are not affected.
     pub fn sync_change_password(&self, http: &dyn Http, account: &Account, key: &str, password: Option<&str>) -> Result<(), EngineError> {
-        let dav = WebDav::new(http, &account.url, &account.user, &account.password)?;
-        Ok(dav.put(VAULT_FILE, Vault::from_key(key)?.file(password)?.as_bytes())?)
+        self.with_storage(http, |http| {
+            let file = Vault::from_key(key)?.file(password)?;
+            let storage = account.open(http)?;
+            storage.put(VAULT_FILE, file.as_bytes())?;
+            if storage.get(VAULT_FILE)? != file.as_bytes() {
+                return Err(StorageError::Altered.into());
+            }
+            Ok(())
+        })
     }
 
     /// Exchanges changes with the server.
     pub fn sync(&self, http: &dyn Http, account: &Account, key: &str) -> Result<SyncReport, EngineError> {
+        self.with_storage(http, |http| self.exchange(http, account, key))
+    }
+
+    fn exchange(&self, http: &dyn Http, account: &Account, key: &str) -> Result<SyncReport, EngineError> {
         let vault = Vault::from_key(key)?;
-        let dav = WebDav::new(http, &account.url, &account.user, &account.password)?;
-        let Ok(_guard) = self.updating.try_lock() else { return Err(EngineError::Busy) };
+        let storage = account.open(http)?;
+        let Ok(_guard) = self.exchanging.try_lock() else { return Err(EngineError::Busy) };
         let mut report = SyncReport::default();
-        let files = dav.list()?;
+        let gone = |e| if matches!(e, StorageError::NotFound(_)) { EngineError::NoVault } else { e.into() };
+        let files = storage.list().map_err(gone)?;
         if !files.iter().any(|f| f.name == VAULT_FILE) {
-            return Err(EngineError::NoVault);
+            // Some servers need a while until they list new files. So this is only an error if it
+            // stays like this.
+            storage.get(VAULT_FILE).map_err(gone)?;
+            if lock(&self.sync).has_uploaded_before(now_ms().saturating_sub(HOUR_MS)) {
+                report.errors.push("the server does not list the files it has".into());
+            }
         }
         let own = vault::file_name(&self.device);
         if lock(&self.sync).is_new() && files.iter().any(|f| f.name == own) {
-            let content = dav.get(&own)?;
+            let content = storage.get(&own)?;
             lock(&self.sync).resume(&vault, &self.device, &content);
         }
         // Not in the loop header, where the lock would be held until the end of the loop.
         let wanted = lock(&self.sync).wanted(&files, &self.device);
         for name in wanted {
             let Some(file) = files.iter().find(|f| f.name == name) else { continue };
-            let content = match dav.get(&name) {
+            let content = match storage.get(&name) {
                 Ok(c) => c,
                 // Deleted in the meantime.
-                Err(DavError::NotFound) => continue,
+                Err(StorageError::NotFound(_)) => continue,
                 Err(e) => return Err(e.into()),
             };
             match self.receive(&vault, file, &content) {
                 Ok(changed) => report.changed.extend(changed),
                 // The vault itself changed: nothing else would work.
+                Err(SyncError::Vault(VaultError::OtherVault | VaultError::OtherEpoch)) if name == VAULT_FILE => return Err(EngineError::Replaced),
                 Err(SyncError::Vault(e)) if name == VAULT_FILE => return Err(e.into()),
                 Err(e) => report.errors.push(format!("{name}: {e}")),
             }
@@ -722,7 +770,7 @@ impl Engine {
         let (outgoing, before) = {
             let sync = lock(&self.sync);
             let store = self.store();
-            (sync.outgoing(&vault, &store, &self.device, &files, now, |_| true), store.save())
+            (sync.outgoing(&vault, &store, &self.device, &files, now), store.save())
         };
         if let Some((name, content)) = outgoing {
             // Our changes have to be on disk before others see them, or a crash could make this
@@ -731,14 +779,14 @@ impl Engine {
             let _ = self.save();
             let pause = lock(&self.sync).pause_ms(now);
             std::thread::sleep(Duration::from_millis(pause));
-            dav.put(&name, &content)?;
+            storage.put(&name, &content)?;
             let mut sync = lock(&self.sync);
             sync.uploaded(now_ms(), self.store().save() != before);
             report.uploaded = true;
         }
         let obsolete = lock(&self.sync).obsolete(&files, now);
         for name in obsolete {
-            let _ = dav.delete(&name);
+            let _ = storage.delete(&name);
         }
         report.read_only = lock(&self.sync).is_read_only();
         self.unsaved.store(true, Ordering::Release);
@@ -752,6 +800,35 @@ impl Engine {
         let mut sync = lock(&self.sync);
         let changed = sync.received(vault, &mut self.store_mut(), file, content, now_ms())?;
         self.unsaved.store(true, Ordering::Release);
+        Ok(changed)
+    }
+
+    /// The kind of this device, and what it shares with which others.
+    pub fn sharing(&self) -> Value {
+        Sharing::of(self.store().records()).describe()
+    }
+
+    /// Tells once what kind of device this is, for example `android-phone`. Later calls have no
+    /// effect, because some devices can be folded.
+    pub fn set_kind(&self, kind: &str) -> Result<(), String> {
+        let mut store = self.store_mut();
+        if Sharing::is_kind_known(store.records()) {
+            return Ok(());
+        }
+        store.apply(&[Sharing::kind_change(kind)], now_ms())?;
+        drop(store);
+        self.unsaved.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Chooses with which devices a group of records is shared. Returns what changed on this one.
+    pub fn share(&self, group: &str, share: Share) -> Result<Vec<String>, String> {
+        let uploaded = lock(&self.sync).uploaded_ms();
+        let mut store = self.store_mut();
+        let new = Sharing::of(store.records()).with(group, share).ok_or("unknown group")?;
+        let changed = store.share(&new, group, share, now_ms(), uploaded);
+        drop(store);
+        self.changed();
         Ok(changed)
     }
 
@@ -769,10 +846,6 @@ impl Engine {
     pub fn sync_pending(&self) -> bool {
         lock(&self.sync).has_pending()
     }
-}
-
-fn read_vault(dav: &WebDav) -> Result<String, EngineError> {
-    String::from_utf8(dav.get(VAULT_FILE)?).map_err(|_| VaultError::Damaged.into())
 }
 
 fn load_store(directory: &Path, device: &str, notices: &mut Vec<String>) -> Store {
@@ -858,7 +931,7 @@ pub fn affects_filters(collections: &[String]) -> bool {
 mod tests {
     use super::*;
     use crate::store::SWITCH;
-    use crate::webdav::HttpResponse;
+    use crate::storage::HttpResponse;
     use crate::webdav::tests::{Server, URL};
     use std::cell::RefCell;
 
@@ -1019,49 +1092,155 @@ mod tests {
         assert!(fetch(&Redirects, "https://loop.example/", "").is_err());
     }
 
-    #[test]
-    fn synchronises() {
+    fn webdav() -> Account {
+        Account { kind: Kind::WebDav, url: URL.into(), user: "u".into(), password: "p".into() }
+    }
+
+    const PASSWORD: &str = "password 123";
+
+    /// Two devices that find nothing on a new server.
+    fn synchronise(http: &dyn Http, account: &Account) {
         let (d1, d2) = (Directory::new(), Directory::new());
         let (a, b) = (d1.open(), d2.open());
-        let server = Server::default();
-        let account = Account { url: URL.into(), user: "u".into(), password: "p".into() };
-        assert_eq!(a.sync_probe(&server, &account), Ok(None));
-        assert_eq!(b.sync_join(&server, &account, "password 123"), Err(EngineError::NoVault));
-        let key = a.sync_create(&server, &account, Some("password 123")).unwrap();
-        assert_eq!(b.sync_create(&server, &account, Some("password 456")), Err(EngineError::VaultExists));
-        assert!(a.sync_probe(&server, &account).unwrap().unwrap().has_password);
-        assert_eq!(b.sync_join(&server, &account, "password 124"), Err(VaultError::WrongPassword.into()));
-        assert_eq!(b.sync_join(&server, &account, "password 123").unwrap(), key);
+        // An unsuitable password is noticed before anything is created.
+        assert_eq!(a.sync_connect(http, account, "short"), Err(VaultError::WeakPassword.into()));
+        let Connected { key, created, url } = a.sync_connect(http, account, PASSWORD).unwrap();
+        assert!(created);
+        let account = &Account { url, ..account.clone() };
+        let wrong = b.sync_connect(http, account, "password 124").unwrap_err();
+        assert!(wrong == VaultError::WrongPassword.into() && wrong.to_string().contains("another one"));
+        let joined = b.sync_connect(http, account, PASSWORD).unwrap();
+        assert!(!joined.created && joined.key == key);
 
         a.apply(&switch("cookies: x.example", "allow")).unwrap();
         b.apply(&switch("cookies: y.example", "allow")).unwrap();
-        assert!(a.sync(&server, &account, &key).unwrap().uploaded);
-        let r = b.sync(&server, &account, &key).unwrap();
+        assert!(a.sync(http, account, &key).unwrap().uploaded);
+        let r = b.sync(http, account, &key).unwrap();
         assert_eq!((r.changed.as_slice(), r.uploaded, r.errors.len()), (["switch".to_string()].as_slice(), true, 0));
-        a.sync(&server, &account, &key).unwrap();
+        a.sync(http, account, &key).unwrap();
         assert!(!a.sync_pending());
         for e in [&a, &b] {
             assert_eq!(e.plan("https://x.example/").cookies, "allow");
             assert_eq!(e.plan("https://y.example/").cookies, "allow");
         }
         // Nothing to do, also after a restart.
-        assert_eq!(a.sync(&server, &account, &key).unwrap(), SyncReport::default());
-        assert_eq!(d1.open().sync(&server, &account, &key).unwrap(), SyncReport::default());
+        assert_eq!(a.sync(http, account, &key).unwrap(), SyncReport::default());
+        assert_eq!(d1.open().sync(http, account, &key).unwrap(), SyncReport::default());
         assert_eq!(a.sync_devices().as_array().unwrap().len(), 1);
+        assert!(!a.sync_requests().is_empty() && !format!("{:?}", a.sync_requests()).contains("dTpw"));
 
-        a.sync_change_password(&server, &account, &key, Some("password 789")).unwrap();
-        assert!(b.sync_join(&server, &account, "password 123").is_err());
-        assert!(b.sync(&server, &account, &key).unwrap().errors.is_empty());
-        assert_eq!(b.sync_join(&server, &account, "password 789").unwrap(), key);
+        a.sync_change_password(http, account, &key, Some("password 789")).unwrap();
+        assert!(b.sync_connect(http, account, PASSWORD).is_err());
+        assert!(b.sync(http, account, &key).unwrap().errors.is_empty());
+        assert_eq!(b.sync_connect(http, account, "password 789").unwrap().key, key);
         // Although b starts anew, others do not take its file for an old one.
         b.apply(&switch("cookies: z.example", "allow")).unwrap();
-        b.sync(&server, &account, &key).unwrap();
-        assert!(a.sync(&server, &account, &key).unwrap().errors.is_empty());
+        b.sync(http, account, &key).unwrap();
+        assert!(a.sync(http, account, &key).unwrap().errors.is_empty());
         assert_eq!(a.plan("https://z.example/").cookies, "allow");
-        // The server never sees anything readable.
-        for (name, (_, data)) in server.files.borrow().iter() {
-            assert!(!data.windows(7).any(|w| w == b"example"), "{name}");
+    }
+
+    #[test]
+    fn synchronises_with_servers() {
+        for simple in [false, true] {
+            let server = Server { simple, ..Server::default() };
+            synchronise(&server, &webdav());
+            // The server never sees anything readable.
+            for (name, (_, data)) in server.files.borrow().iter() {
+                assert!(!data.windows(7).any(|w| w == b"example"), "{name}");
+            }
         }
+        // At the top, where no directory can be created.
+        synchronise(&Server::default(), &Account { url: "https://dav.example".into(), ..webdav() });
+        for kind in [Kind::CalDav, Kind::CardDav] {
+            synchronise(&crate::calendar::tests::server(), &crate::calendar::tests::account(kind));
+        }
+    }
+
+    #[test]
+    fn synchronises_with_folders() {
+        synchronise(&crate::storage::tests::Files::default(), &Account { kind: Kind::Folder, url: "content://x/tree/1".into(), ..Account::default() });
+    }
+
+    /// Fails at a certain request.
+    struct Unreliable<'a>(&'a Server, &'static str, &'static str);
+
+    impl Http for Unreliable<'_> {
+        fn send(&self, r: &HttpRequest) -> Result<HttpResponse, String> {
+            if r.method == self.1 && r.url.ends_with(self.2) { Err("connection lost".into()) } else { self.0.send(r) }
+        }
+    }
+
+    #[test]
+    fn a_lost_connection_never_replaces_a_vault() {
+        let (d1, d2) = (Directory::new(), Directory::new());
+        let (a, b, server) = (d1.open(), d2.open(), Server { simple: true, ..Server::default() });
+        a.sync_connect(&server, &webdav(), PASSWORD).unwrap();
+        server.hidden.borrow_mut().insert("/files/me/sync/vault.json".into());
+        let before = server.files.borrow().clone();
+        for (method, url) in [("PROPFIND", "/"), ("GET", "vault.json"), ("PUT", "vault.json")] {
+            let result = b.sync_connect(&Unreliable(&server, method, url), &webdav(), PASSWORD);
+            assert!(result.is_ok_and(|c| !c.created) == (method == "PUT"), "{method}");
+            assert_eq!(*server.files.borrow(), before);
+        }
+        // While creating one, it can be tried again.
+        let server = Server::default();
+        for (method, url) in [("MKCOL", "/me/"), ("PUT", "vault.json")] {
+            assert!(b.sync_connect(&Unreliable(&server, method, url), &webdav(), PASSWORD).is_err());
+        }
+        assert!(b.sync_connect(&server, &webdav(), PASSWORD).unwrap().created);
+    }
+
+    #[test]
+    fn new_files_can_be_listed_late() {
+        let d = Directory::new();
+        let (a, server) = (d.open(), Server::default());
+        server.hidden.borrow_mut().insert("/files/me/sync/vault.json".into());
+        let c = a.sync_connect(&server, &webdav(), PASSWORD).unwrap();
+        assert!(a.sync(&server, &webdav(), &c.key).unwrap().uploaded);
+        // Trying again does not create another one.
+        assert!(!a.sync_connect(&server, &webdav(), PASSWORD).unwrap().created);
+    }
+
+    #[test]
+    fn disappeared_or_replaced_vaults() {
+        let (d1, d2) = (Directory::new(), Directory::new());
+        let (a, b, server) = (d1.open(), d2.open(), Server::default());
+        let c = a.sync_connect(&server, &webdav(), PASSWORD).unwrap();
+        a.sync(&server, &webdav(), &c.key).unwrap();
+        server.files.borrow_mut().clear();
+        assert_eq!(a.sync(&server, &webdav(), &c.key), Err(EngineError::NoVault));
+        server.directories.borrow_mut().clear();
+        assert_eq!(a.sync(&server, &webdav(), &c.key), Err(EngineError::NoVault));
+        b.sync_connect(&server, &webdav(), PASSWORD).unwrap();
+        assert_eq!(a.sync(&server, &webdav(), &c.key), Err(EngineError::Replaced));
+        let again = a.sync_connect(&server, &webdav(), PASSWORD).unwrap();
+        assert!(!again.created && again.key != c.key && a.sync(&server, &webdav(), &again.key).unwrap().uploaded);
+    }
+
+    #[test]
+    fn devices_choose_what_they_share() {
+        let (d1, d2) = (Directory::new(), Directory::new());
+        let (a, b, server) = (d1.open(), d2.open(), Server::default());
+        a.set_kind("android-phone").unwrap();
+        b.set_kind("android-tablet").unwrap();
+        b.set_kind("android-phone").unwrap();
+        assert_eq!(b.sharing()["kind"], "android-tablet");
+        b.share("sites", Share::Off).unwrap();
+        a.apply(&switch("cookies: x.example", "allow")).unwrap();
+        a.apply(&switch("zoom: x.example", "120")).unwrap();
+        a.apply(&[Change::new("setting", "home", "h")]).unwrap();
+        let key = a.sync_connect(&server, &webdav(), PASSWORD).unwrap().key;
+        a.sync(&server, &webdav(), &key).unwrap();
+        b.sync_connect(&server, &webdav(), PASSWORD).unwrap();
+        assert_eq!(b.sync(&server, &webdav(), &key).unwrap().changed, ["setting"]);
+        assert_eq!(b.store().rules_text(), "");
+        assert_eq!(b.share("sites", Share::All).unwrap(), ["switch"]);
+        assert_eq!(b.store().rules_text(), "cookies: x.example allow\n");
+        assert!(b.share("nonsense", Share::All).is_err());
+        // What is only kept for others does not belong into an export.
+        b.share("sites", Share::Off).unwrap();
+        assert!(!b.store().export().contains("local/") && b.store().save().contains("local/others/"));
     }
 
     #[test]

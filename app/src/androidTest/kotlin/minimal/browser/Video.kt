@@ -58,7 +58,12 @@ class Video {
         for(const n of ['pointerup','click'])addEventListener(n,e=>say(n+' '+(e.target.className?.toString().slice(0,60)||e.target.tagName)),true);
         addEventListener('error',e=>say('error '+(e.message||e.target.error?.message||e.target.src)),true);
         for(const n of ['loadedmetadata','playing','waiting','stalled'])document.addEventListener(n,e=>say('event '+n),true);
-        const w=window.android?.webview;if(w){const g=w.getExperimentalMediaIntegrityTokenProvider;w.getExperimentalMediaIntegrityTokenProvider=function(...a){say('integrity '+JSON.stringify(a));const r=g.apply(this,a);r.then(x=>say('integrity given'),e=>say('integrity refused '+e.mediaIntegrityErrorName+' '+e.message));return r}}
+        const w=window.android?.webview;if(w){const g=w.getExperimentalMediaIntegrityTokenProvider,mode='MODE';
+            const given={requestToken(...a){say('requestToken '+JSON.stringify(a).slice(0,60));return mode==='token'?new Promise(()=>{}):new Promise(r=>setTimeout(()=>{say('token');r('dG9rZW4')},mode==='slow'?8000:50))}};
+            w.getExperimentalMediaIntegrityTokenProvider=function(...a){say('integrity '+JSON.stringify(a));
+            if(mode==='never')return new Promise(()=>{});
+            if(mode==='token'||mode==='slow'||mode==='quick')return Promise.resolve(given);
+            const r=g.apply(this,a);r.then(x=>say('integrity given'),e=>say('integrity refused '+e.mediaIntegrityErrorName+' '+e.message));return r}}else say('no integrity')
     })()"""
 
     private val look = """(()=>{const v=document.querySelector('video'),p=document.querySelector('.html5-video-player');
@@ -83,22 +88,53 @@ class Video {
         }
     }
 
-    private fun variant(name: String, rules: String, relaxed: Boolean = false, trusted: Boolean = false, url: String = "https://m.youtube.com/watch?v=aqz-KE-bpKQ") {
-        minimal.browser.web.Hooks.relaxed = relaxed
+    private fun player(name: String, url: String, rules: String = "", mode: String = "", trusted: Boolean = false, search: Boolean = false) {
+        minimal.browser.web.Hooks.script = fake.replace("MODE", mode)
         core.setRulesText(rules)
         core.set("trusted", "youtube.com", if (trusted) true else null)
         app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        for (step in 1..4) {
-            Thread.sleep(if (step == 1) 14_000 else 7_000)
-            report(name, "$step ${eval(look)}")
-            screenshot("$name-$step")
-            if (step < 4) tapPlayer()
+        if (search) { Thread.sleep(7_000); tapPlayer() }
+        for ((step, time) in listOf(5_000L, 5_000L, 6_000L).withIndex()) {
+            if (step == 2) tapPlayer()
+            Thread.sleep(time)
+            report(name, "${step + 1} ${eval(look)}")
+            screenshot("$name-${step + 1}")
         }
         onMain {
             for (e in app.browser.current!!.current!!.record.log.toList()) if (e.blocked) report(name, "blocked ${e.kind} ${e.url.take(160)} ${e.reason?.text}")
             app.browser.run { tabs.toList().forEach { close(it) } }
         }
-        Thread.sleep(1000)
+        Thread.sleep(500)
+    }
+
+    /** What does the player do if the attestation takes long? And the one for computers and tablets? */
+    @Test fun players() {
+        app.startActivity(Intent(Intent.ACTION_MAIN).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        Thread.sleep(3000)
+        val done = CountDownLatch(1)
+        onMain { app.updateLists(true) { done.countDown() } }
+        done.await(180, TimeUnit.SECONDS)
+        core.compile()
+        minimal.browser.web.Hooks.video = instrumentation.context.assets.open("video.mp4").readBytes()
+        val m = "https://m.youtube.com/watch?v=aqz-KE-bpKQ"
+        val w = "https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+        val s = "https://m.youtube.com/results?search_query=big+buck+bunny"
+        player("new", m)
+        if (minimal.browser.web.supports(androidx.webkit.WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)) {
+            player("quick", m, mode = "quick")
+            player("never", m, mode = "never")
+            player("token", m, mode = "token")
+            player("slow", m, mode = "slow")
+            player("search-never", s, mode = "never", search = true)
+            player("search-token", s, mode = "token", search = true)
+        }
+        player("desktop", w, rules = "desktop-site: youtube.com true")
+        player("desktop-unfiltered", w, rules = "desktop-site: youtube.com true", trusted = true)
+        // Like a tablet.
+        minimal.browser.web.UserAgent.run { javaClass.getDeclaredField("mobile").apply { isAccessible = true }.set(this, "") }
+        player("tablet-m", m)
+        player("tablet-www", w)
+        player("tablet-unfiltered", w, trusted = true)
     }
 
     private val ask = """(()=>{window.__r=[];const say=(n,x)=>__r.push(n+': '+x);

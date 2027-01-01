@@ -2,12 +2,12 @@
 //! that occur for every request are separated by lines, all others are JSON.
 
 use crate::bookmarks;
-use crate::engine::{Account, Engine, affects_filters};
+use crate::engine::{Engine, affects_filters};
 use crate::host;
 use crate::policy::{Incoming, Location};
+use crate::storage::{Account, Http, HttpRequest, HttpResponse};
 use crate::store::Change;
 use crate::switches::{DEFINITIONS, Kind};
-use crate::webdav::{Http, HttpRequest, HttpResponse};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -89,7 +89,7 @@ pub fn call(engine: &Engine, method: &str, argument: &[u8], http: Option<&dyn Ht
             let options: Options = parse(options.as_bytes())?;
             to_json(&engine.import(snapshot, options.replace, options.dry_run).map_err(|e| e.to_string())?)
         }
-        "export" => Ok(engine.store().save().into_bytes()),
+        "export" => Ok(engine.store().export().into_bytes()),
         // Bookmarks.
         "bookmarks" => to_json(&bookmarks::list(&engine.store())),
         "edit-bookmarks" => to_json(&engine.edit_bookmarks(&parse(argument)?)?),
@@ -108,7 +108,14 @@ pub fn call(engine: &Engine, method: &str, argument: &[u8], http: Option<&dyn Ht
         // Synchronisation.
         "sync-pending" => json(json!(engine.sync_pending())),
         "sync-devices" => json(engine.sync_devices()),
-        "sync-probe" | "sync-create" | "sync-join" | "sync-password" | "sync" => {
+        "sync-requests" => json(json!(engine.sync_requests())),
+        "sharing" => json(engine.sharing()),
+        "set-kind" => done_after(engine.set_kind(text()?)),
+        "share" => {
+            let [group, share] = fields(text()?)?;
+            json(json!(engine.share(group, parse(json!(share).to_string().as_bytes())?)?))
+        }
+        "sync-places" | "sync-connect" | "sync-password" | "sync" => {
             #[derive(Deserialize)]
             struct Argument {
                 account: Account,
@@ -121,12 +128,8 @@ pub fn call(engine: &Engine, method: &str, argument: &[u8], http: Option<&dyn Ht
             let password = a.password.as_deref();
             let e = |e: crate::engine::EngineError| e.to_string();
             match method {
-                "sync-probe" => json(match engine.sync_probe(http, account).map_err(e)? {
-                    None => Value::Null,
-                    Some(v) => json!({"id": v.id, "epoch": v.epoch, "has_password": v.has_password}),
-                }),
-                "sync-create" => Ok(engine.sync_create(http, account, password).map_err(e)?.into_bytes()),
-                "sync-join" => Ok(engine.sync_join(http, account, password.unwrap_or("")).map_err(e)?.into_bytes()),
+                "sync-places" => to_json(&engine.sync_places(http, account).map_err(e)?),
+                "sync-connect" => to_json(&engine.sync_connect(http, account, password.unwrap_or("")).map_err(e)?),
                 "sync-password" => done_after(engine.sync_change_password(http, account, &a.key, password).map_err(e)),
                 _ => {
                     let report = engine.sync(http, account, &a.key).map_err(e)?;

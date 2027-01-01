@@ -9,6 +9,7 @@ import minimal.browser.web.Tab
 import minimal.browser.web.supports
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -447,6 +448,25 @@ class Enforcement {
         if (supports(WebViewFeature.CUSTOM_REQUEST_HEADERS)) {
             assertTrue(server.requests.all { it.headers["x-requested-with"].isNullOrEmpty() })
         }
+    }
+
+    /** Pages cannot have the device and the app attested, unless a site is trusted with protected media. */
+    @Test fun noAttestation() = with(bench("protected-media: drm.localhost allow")) {
+        page("/p" to """<script>
+            const w = window.android?.webview;
+            (w ? w.getExperimentalMediaIntegrityTokenProvider({ cloudProjectNumber: 1 }) : Promise.reject({ mediaIntegrityErrorName: 'none' }))
+                .then(() => 'given', e => e.mediaIntegrityErrorName || String(e)).then(r => document.title = 'result ' + r);
+            </script>""")
+        val tab = open(url("a", "/p"))
+        fun result(): String {
+            until("result") { tab.title.startsWith("result") }
+            return title(tab).removePrefix("result ").also { report("attestation", "${tab.url}: $it") }
+        }
+        val supported = supports(WebViewFeature.WEBVIEW_MEDIA_INTEGRITY_API_STATUS)
+        assertEquals(if (supported) "api-disabled-by-application" else "none", result())
+        load(tab, url("drm", "/p"))
+        // What the answer is depends on the device.
+        if (supported) assertNotEquals("api-disabled-by-application", result())
     }
 
     /**

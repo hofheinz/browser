@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.InputType
 import android.text.TextUtils
+import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -18,6 +19,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import minimal.browser.R
 
 fun Context.dp(value: Int) = Math.round(value * resources.displayMetrics.density)
 
@@ -157,6 +159,41 @@ fun Context.field(text: String, hint: Int = 0, type: Int = InputType.TYPE_CLASS_
     inputType = type
     // Keyboards must not learn from it.
     imeOptions = imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+}
+
+/** A field for a password, which can be shown: looking at it is easier than entering it twice. */
+class PasswordField(context: Context, text: String = "") : LinearLayout(context) {
+    val field = context.field(text, type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+    val text get() = field.text.toString()
+    private val eye = context.iconButton(R.drawable.ic_show, R.string.show_password) { toggle() }
+
+    init {
+        gravity = Gravity.CENTER_VERTICAL
+        add(field, 0, weight = 1f)
+        add(eye, WRAP_CONTENT)
+    }
+
+    private fun toggle() {
+        val hidden = field.transformationMethod != null
+        // The type stays the same, so that keyboards still know what it is.
+        val (from, to) = field.selectionStart to field.selectionEnd
+        field.transformationMethod = if (hidden) null else PasswordTransformationMethod.getInstance()
+        field.setSelection(from, to)
+        eye.setImageDrawable(context.tinted(if (hidden) R.drawable.ic_hide else R.drawable.ic_show))
+        eye.contentDescription = context.getString(if (hidden) R.string.hide_password else R.string.show_password)
+        eye.tooltipText = eye.contentDescription
+    }
+}
+
+/** A [view] with a [field] in it, and its name above. */
+fun LinearLayout.labelled(name: Int, view: View, field: View = view): TextView {
+    field.id = View.generateViewId()
+    val label = add(context.label(context.getString(name), 13f, android.R.attr.textColorSecondary).apply {
+        labelFor = field.id
+        setPadding(context.dp(4), context.dp(12), context.dp(4), 0)
+    })
+    add(view)
+    return label
 }
 
 fun Context.askText(title: CharSequence, text: String, type: Int = InputType.TYPE_CLASS_TEXT, hint: Int = 0, action: (String) -> Unit) = dialog(title) {

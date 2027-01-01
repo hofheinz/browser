@@ -11,6 +11,7 @@
 //! The state must be saved together with the records.
 
 use crate::records::{self, FormatError, Records, Stamp};
+use crate::sharing::{self, Sharing};
 use crate::store::Store;
 use crate::vault::{self, VAULT_FILE, Vault, VaultError};
 use serde::{Deserialize, Serialize};
@@ -90,6 +91,9 @@ pub struct Sync {
     /// A file with a newer, incompatible format was found: read, but do not write any more.
     read_only: bool,
     vault_tag: String,
+    /// ID of the vault.
+    #[serde(default)]
+    vault: String,
 }
 
 /// What the header line of a synchronised snapshot says besides the format.
@@ -102,8 +106,8 @@ fn written_at(snapshot: &str) -> u64 {
         .map_or(0, |s| s.ms)
 }
 
-fn snapshot(store: &Store, now_ms: u64, keep: impl Fn(&str) -> bool) -> String {
-    let body = store.records().to_snapshot_filtered(|c| !c.starts_with(LOCAL_PREFIX) && keep(c));
+fn snapshot(store: &Store, now_ms: u64) -> String {
+    let body = Sharing::of(store.records()).outgoing(store.records()).to_snapshot();
     let records = body.split_once('\n').map_or("", |(_, rest)| rest);
     let header = json!({
         "format": records::FORMAT_NAME, "major": records::MAJOR, "minor": records::MINOR,
@@ -118,6 +122,12 @@ impl Sync {
         Self { pending: true, ..Self::default() }
     }
 
+    /// Starts anew with a vault. Returns whether it is another one than before.
+    pub fn join(&mut self, vault: &Vault) -> bool {
+        let old = std::mem::replace(self, Self { vault: vault.id(), ..Self::new() });
+        !old.vault.is_empty() && old.vault != self.vault
+    }
+
     /// To be called after every change made on this device.
     pub fn changed(&mut self) {
         self.pending = true;
@@ -125,6 +135,16 @@ impl Sync {
 
     pub fn has_pending(&self) -> bool {
         self.pending
+    }
+
+    /// Time of the last upload, or 0.
+    pub fn uploaded_ms(&self) -> u64 {
+        self.uploaded_ms
+    }
+
+    /// Whether the last upload was before a point in time.
+    pub fn has_uploaded_before(&self, ms: u64) -> bool {
+        self.uploaded_ms != 0 && self.uploaded_ms < ms
     }
 
     pub fn is_read_only(&self) -> bool {
@@ -191,13 +211,14 @@ impl Sync {
             // May contain records whose deletion everybody else has forgotten.
             return Ok(Vec::new());
         }
-        incoming.remove_collections(|c| c.starts_with(LOCAL_PREFIX));
         incoming.expire_tombstones(now_ms);
-        Ok(store.merge(&incoming))
+        let mut changed = store.merge(&Sharing::of(store.records()).incoming(&incoming));
+        changed.retain(|c| !sharing::is_aside(c));
+        Ok(changed)
     }
 
-    /// The file to write, if there is anything to write. `keep` selects the collections to share.
-    pub fn outgoing(&self, vault: &Vault, store: &Store, device: &str, files: &[RemoteFile], now_ms: u64, keep: impl Fn(&str) -> bool) -> Option<(String, Vec<u8>)> {
+    /// The file to write, if there is anything to write.
+    pub fn outgoing(&self, vault: &Vault, store: &Store, device: &str, files: &[RemoteFile], now_ms: u64) -> Option<(String, Vec<u8>)> {
         let name = vault::file_name(device);
         let missing = !files.iter().any(|f| f.name == name);
         let due = self.uploaded_ms.saturating_add(REFRESH_MS) < now_ms;
@@ -206,7 +227,7 @@ impl Sync {
         if self.read_only || !(self.pending || missing || due || taking_over) {
             return None;
         }
-        let text = snapshot(store, now_ms, keep);
+        let text = snapshot(store, now_ms);
         Some((name, vault.seal(device, self.counter + 1, &text)))
     }
 
@@ -308,7 +329,7 @@ mod tests {
                     errors.push(e);
                 }
             }
-            if let Some((name, data)) = self.sync.outgoing(&self.vault, &self.store, &self.id, &files, now, |_| true) {
+            if let Some((name, data)) = self.sync.outgoing(&self.vault, &self.store, &self.id, &files, now) {
                 server.put(&name, data);
                 self.sync.uploaded(now, false);
             }

@@ -5,7 +5,7 @@
 
 use browser_core::api;
 use browser_core::engine::Engine;
-use browser_core::webdav::{Http, HttpRequest, HttpResponse};
+use browser_core::storage::{Http, HttpRequest, HttpResponse};
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::{JByteArray, JClass, JObject};
 use jni::sys::jlong;

@@ -13,10 +13,10 @@ ICONS = {
     "bookmark": "bookmark", "bookmark_filled": "bookmark-fill", "bookmarks": "bookmarks", "bottom": "vertical_align_bottom", "check": "check", "clear": "delete_sweep",
     "close": "close", "container": "inventory_2", "cookie": "cookie", "collapse": "keyboard_arrow_up", "dark": "dark_mode", "delete": "delete",
     "desktop": "desktop_windows", "download": "download", "drag": "drag_indicator", "expand": "keyboard_arrow_down", "find": "find_in_page", "folder": "folder", "folder_add": "create_new_folder", "font": "font_download",
-    "forward": "arrow_forward", "frame": "iframe", "fullscreen": "fullscreen", "home": "home", "image": "image",
+    "forward": "arrow_forward", "frame": "iframe", "fullscreen": "fullscreen", "hide": "visibility_off", "home": "home", "image": "image",
     "inline": "code", "insecure": "lock_open", "js": "javascript", "link": "link", "log": "receipt_long", "menu": "more_vert",
     "open_in": "open_in_new", "popup": "select_window", "private": "domino_mask", "reload": "refresh", "reopen": "undo",
-    "secure": "lock", "settings": "settings", "share": "share", "shield": "shield", "site": "tune", "storage": "database",
+    "secure": "lock", "settings": "settings", "share": "share", "shield": "shield", "show": "visibility", "site": "tune", "storage": "database",
     "sync": "sync", "tabs": "tab", "tab_close": "tab_close", "tab_next": "chevron_right", "tab_prev": "chevron_left",
     "top": "vertical_align_top", "warning": "warning", "zoom": "text_increase",
 }

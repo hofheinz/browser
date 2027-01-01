@@ -19,6 +19,7 @@ data class Config(
     val domStorage: Boolean,
     val desktop: Boolean,
     val shade: Shade,
+    val protectedMedia: Boolean,
 ) {
     companion object {
         fun of(plan: PagePlan, privateId: String?) = Config(
@@ -34,6 +35,7 @@ data class Config(
                 "css" -> Shade.LIGHT
                 else -> Shade.AUTO
             },
+            protectedMedia = plan.protectedMedia,
         )
     }
 }

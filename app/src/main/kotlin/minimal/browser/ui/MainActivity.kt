@@ -496,7 +496,7 @@ class MainActivity : Activity(), Browser.Ui {
 
     fun syncNow() {
         if (!app.sync.isOn) return open(SyncScreen(this))
-        app.sync.run { error -> message(error ?: getString(R.string.sync_done)) }
+        app.sync.run { message(it.error ?: getString(R.string.sync_done)) }
     }
 
     /** The level at which buttons change settings: the whole site or only the host. */

@@ -20,6 +20,7 @@ import minimal.browser.ui.SettingsScreen
 import minimal.browser.ui.SiteScreen
 import minimal.browser.ui.SitesScreen
 import minimal.browser.ui.StorageScreen
+import minimal.browser.ui.SyncAccountScreen
 import minimal.browser.ui.SyncScreen
 import minimal.browser.ui.TabsScreen
 import org.json.JSONObject
@@ -97,7 +98,7 @@ class ScreensTest {
             "settings" to { SettingsScreen(activity) }, "defaults" to { SiteScreen(activity, "") }, "site" to { SiteScreen(activity, site) },
             "sites" to { SitesScreen(activity) }, "rules" to { RulesScreen(activity) }, "lists" to { ListsScreen(activity) },
             "toolbars" to { LayoutScreen(activity) }, "toolbars-text" to { LayoutTextScreen(activity) }, "storage" to { StorageScreen(activity) },
-            "bookmarks" to { BookmarksScreen(activity) }, "folder" to { BookmarksScreen(activity, app.bookmarks.all[1].id) }, "sync" to { SyncScreen(activity) }, "about" to { DiagnosticsScreen(activity) }, "tabs" to { TabsScreen(activity) },
+            "bookmarks" to { BookmarksScreen(activity) }, "folder" to { BookmarksScreen(activity, app.bookmarks.all[1].id) }, "sync" to { SyncScreen(activity) }, "sync-account" to { SyncAccountScreen(activity) {} }, "about" to { DiagnosticsScreen(activity) }, "tabs" to { TabsScreen(activity) },
         )) {
             val it = screen()
             activity.open(it)
