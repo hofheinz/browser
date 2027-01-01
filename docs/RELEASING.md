@@ -20,11 +20,16 @@ be installed. `-Pabis=arm64-v8a` builds only for the processors of current devic
   Artifacts*, for 30 days and for people who are logged in.
 - **for every release**, where it is attached to the release and can be downloaded by everybody.
 
-There are three ways to make a release. Wait for the tests (*Actions > CI*) before.
+There are four ways to make a release. Wait for the tests (*Actions > CI*) before.
 
 - *Actions > Package > Run workflow*, on `main`: takes the next version number. GitHub offers this
   only if the workflow is in the default branch.
-- On the command line, also with the next number:
+- A push to `main` whose last commit has the line `Release: patch` (or `minor`, `major`) in its
+  message, below the title. The commit can be empty, so that what is released has been tested already:
+  ```
+  git commit --allow-empty -m "Next version" -m "Release: patch" && git push origin main
+  ```
+- On the command line with a tag, also with the next number:
   ```
   tag=$(.github/scripts/next_version.sh) && git tag "$tag" && git push origin "$tag"
   ```
