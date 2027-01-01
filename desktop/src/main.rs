@@ -1,6 +1,8 @@
 //! A web browser controlled by commands, keys and a configuration file. See docs/DESKTOP.md.
 
 mod app;
+// Without an engine, which is only for tests, nothing uses all of it.
+#[cfg_attr(not(feature = "qt"), allow(dead_code))]
 mod backend;
 mod bars;
 mod commands;

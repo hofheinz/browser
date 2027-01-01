@@ -9,9 +9,8 @@ apk add --no-progress alpine-sdk bash font-dejavu git
 apk info -v | grep -E '^(qt6-qtwebengine|qt6-qtbase|rust|musl)-[0-9]' || true
 adduser -D tester
 adduser tester abuild
-su tester -c "git config --global --add safe.directory '*' && git clone -q '$source' ~/browser && abuild-keygen --append --install -n -q" ||
-  su tester -c "abuild-keygen --append -n -q"
-cp /home/tester/.abuild/*.pub /etc/apk/keys/
+su tester -c "git config --global --add safe.directory '*' && git clone -q '$source' ~/browser && abuild-keygen --append -n -q"
+cp /home/tester/.config/abuild/*.pub /etc/apk/keys/
 mkdir -p "$out"
 chown tester "$out"
 su tester -c "~/browser/desktop/packaging/build.sh '$out'"
