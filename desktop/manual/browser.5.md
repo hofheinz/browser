@@ -28,9 +28,10 @@ commands are explained in [browser-commands(5)](browser-commands.5.md), and all 
 [browser-settings(5)](browser-settings.5.md).
 
 The file does not have to exist. It only needs to contain what should be different from the defaults, which
-are at the end of this page. The browser notices when it is changed, and reads it again at once. Changes
-that were made with `set` or `bind` after `:` are forgotten then, unless they were made with `--save`, which
-writes them into the file.
+are at the end of this page. The browser notices when it is changed, and reads it again at once. For changes
+in a file that is read with `source`, it needs the command `config-reload`. Changes that were made with
+`set` or `bind` after `:` are forgotten then, unless they were made with `--save`, which writes them into the
+file.
 
 A line with a mistake is reported with its number, and all others still apply. `browser:messages` lists the
 reports.
@@ -96,7 +97,8 @@ option or another command.
 `spawn`, and settings such as `editor`, start programs. The line is split into words as above, and then the
 values are put in, so that each is a single argument at most. No shell is involved, and so `~`, `$HOME` and
 `|` mean nothing. With `spawn --shell`, the line is run by `sh`. Values in braces are not replaced there, as
-pages could then run programs. Instead, there are environment variables, which `spawn` sets in both cases:
+pages could then run programs. Instead, there are environment variables, which `spawn` sets in both cases.
+Only `BROWSER_SELECTION` has to be mentioned in the command, as the browser asks the page for it:
 
 | Variable | |
 |---|---|
@@ -117,7 +119,7 @@ Many programs take an argument that begins with `-` for an option. Therefore, `s
 if a value would make an argument begin like this, unless there is `--` somewhere before it.
 
 A program can also control the browser: with `browser ':…'`, or by printing commands if it was started with
-`spawn --commands`.
+`spawn --commands`, which runs them when the program has ended.
 
 ## Keys
 
@@ -134,15 +136,17 @@ them are typed one after the other. Everything else is written between `<` and `
 - `<MouseMiddle>` and `<MouseRight>` on a page, and `<Ctrl-WheelUp>` and `<Ctrl-WheelDown>`, also with other
   modifiers.
 
-Digits before the keys are a count for the command, unless a binding begins with them.
+Digits before the keys are a count for the command, unless a binding begins with them. If a key does not
+continue what was typed, it begins something new.
 
 Each binding belongs to a mode:
 
-- `normal`: all keys are commands.
+- `normal`: keys are commands. Of those that are not bound, characters do nothing, and all others such as
+  Return and Tab go to the page.
 - `insert`: keys go to the page, except for those that are bound. Begins with `insert`, with a click into a
-  text field, or with a hint for one.
-- `pass`: like `insert`, but by default only Shift-Escape is bound, which ends it. For pages with many keys
-  of their own.
+  text field, or with a hint for one. Ends with Escape, or when another tab is chosen.
+- `pass`: like `insert`, but by default only Shift-Escape is bound, which ends it, and it also stays for other
+  tabs. For pages with many keys of their own.
 - `prompt`: typing in the line for commands and questions.
 - `hint`: choosing a label.
 
@@ -165,8 +169,8 @@ bar --tabs=2 top tabs*
 bar bottom mode keys url*2 title* button(text="[fill]",click="fill")
 ```
 
-The first `bar` in the file replaces the default bars, and the others add to it. `bar --none` removes all of
-them. With `--tabs=2`, the bar is only there if the window has at least two tabs. Bars at the same edge are
+The first `bar` in the file replaces the default bars, and the others add to it. With only `bar --none`, there
+are none. With `--tabs=2`, the bar is only there if the window has at least two tabs. Bars at the same edge are
 in the order of the file, from top to bottom.
 
 An element is a name. After it, there can be:
@@ -276,8 +280,11 @@ Filters of your own. The same page explains them.
 All four are in `~/.config/browser`, or in `$XDG_CONFIG_HOME/browser`, or in the directory of the file after
 `--config`. The last three can be synchronised. The browser changes them itself, for example with
 `bookmark-add`. They can also be changed with any editor or program, and while the browser is running.
-Comments stay. If there is a mistake in one of them, nothing in it counts until it is corrected, and the
-last correct state still applies.
+
+When the browser changes `rules`, it sorts the lines. Comments stay, each in front of the line that was below
+it. If there is a mistake in `bookmarks` or `rules`, nothing in this file counts until it is corrected, and
+the last correct state still applies. In `filters`, a line that is not understood is ignored without a
+message.
 
 ## Defaults
 

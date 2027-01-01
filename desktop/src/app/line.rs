@@ -72,7 +72,7 @@ fn permission(kind: &str) -> (&'static str, &'static [&'static str]) {
         "notifications" => ("show notifications", &[]),
         "screen" => ("see the screen", &[]),
         "pointer" => ("hide the mouse pointer and follow its movement", &[]),
-        "clipboard" => ("read the clipboard", &[]),
+        "clipboard" => ("read and change the clipboard", &[]),
         "fonts" => ("read the fonts of this computer", &[]),
         "files" => ("change this file or folder", &[]),
         _ => ("do something that needs a permission", &[]),

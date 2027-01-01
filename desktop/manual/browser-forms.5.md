@@ -36,9 +36,9 @@ It gets an entry in the same format on its standard input, and never as an argum
 could see. The address is there as for the other program. It should end with the status 0 only if the entry
 was really stored.
 
-What is stored is the form with the cursor, or the one with a password if the cursor is in none. Empty
-fields are left out. Buttons, files, searches and hidden fields are not stored, as the last ones often
-contain values that are only valid once.
+What is stored is the form with the cursor, or the one with a password if the cursor is in none, or else the
+first form. Empty fields are left out, and fields with neither a name nor a type. Buttons, files, searches
+and hidden fields are not stored either, as the last ones often contain values that are only valid once.
 
 ## Entries
 
@@ -72,8 +72,9 @@ All other keys are ignored. In the names of fields:
 - Lists to choose from and larger text fields have the types `select` and `textarea`.
 - Checkboxes and radio buttons are only stored if they are chosen, with the value they have in the page.
 
-If no key fits to the page, but it has exactly one password field and the entry too, this is filled in
-nevertheless, and so is the field before it. This helps if a site has renamed them.
+If the key of the password does not fit to the page, but there is exactly one password in the entry and one
+visible field for it in the page, it is filled in nevertheless, and so is the field before it. This helps if
+a site has renamed them.
 
 Scripts of the page notice the changes as if somebody had typed.
 
@@ -84,16 +85,21 @@ page that only looks like the right one cannot get a password without this warni
 program should not look for similar names itself and then change `url`, but always write what was stored.
 
 There is no question if the entry was stored for `http:` and the page now uses `https:`. With
-`set form.check site`, there is also none for other hosts of the same site.
+`set form.check site`, there is also none for other hosts of the same site, unless the page uses `http:`.
 
 ## Changed passwords
 
 Each `store` makes a new entry. `store --update` keeps the `eid` of the entry that was filled in or stored
-before in this tab, so that the program can replace it. After a change of a password, this is the right one:
+before in this tab, so that the program can replace it:
 
 ```conf
 bind gU store --update
 ```
+
+The new entry only contains the fields of the form that is visible now. A form for changing a password mostly
+has no field for the name, and other names for its fields. So after a change, log in once more: fill in the
+old entry with `fill`, type the new password over it, and use `store --update` before you send the form. A
+description has to be given again with `--info`.
 
 ## Example
 

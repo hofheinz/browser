@@ -16,13 +16,15 @@ title, or the beginning of either, if only one fits.
 
 `list [--json] [<folder>]`
 
-Shows all bookmarks, or those in a folder, one per line: address and title.
+Shows all bookmarks, or those in a folder and the folders in it, one per line: address and title. Each folder
+begins with a line such as `[News]`.
 
 ### `find`
 
 `find [--json] <word>…`
 
-Shows those that contain all of the words in their address, title or folder.
+Shows those that contain all of the words in their address, title or folder. If there are none, shows
+nothing, which is no error.
 
 ### `folders`
 
@@ -32,14 +34,14 @@ Shows all folders.
 
 `add [--folder=<folder>] [--first] <address> [<title>…]`
 
-Adds a bookmark at the end of the folder, or with `--first` at its beginning. The folder is made if it does
-not exist.
+Adds a bookmark at the end of the folder, or with `--first` at its beginning. The address has to be complete,
+with `https://`. The folder is made if it does not exist.
 
 ### `remove`
 
 `remove [--folder=<folder>] <address>…`
 
-Removes bookmarks. With `--folder`, only looks there.
+Removes bookmarks. With `--folder`, only looks there, and not in the folders in it.
 
 ### `change`
 
@@ -63,13 +65,14 @@ Removes folders. If something is in them, `--all` is needed.
 
 `rename-folder <folder> <new>`
 
-Renames a folder, or moves it: `rename-folder News Old/News`.
+Renames a folder, or moves it. `<new>` is always the whole path: `rename-folder News/Science News/Physics`.
 
 ### `sort`
 
 `sort [<folder>]`
 
-Sorts the bookmarks of a folder by their titles, or those in all folders.
+Sorts the bookmarks of a folder by their titles, without the folders in it. Without an argument, does so in
+each folder.
 
 ### `import`
 
@@ -82,7 +85,8 @@ below. Leaves out those that are there already. Without a file, reads from the s
 
 `export [--format=<html|json|text>] [<file>]`
 
-Writes all bookmarks to a file or the standard output. Without `--format`, writes HTML for other browsers.
+Writes all bookmarks to a file or the standard output. Without `--format`, writes HTML for other browsers. An
+existing file is replaced without a question.
 
 ### `check`
 
@@ -115,8 +119,8 @@ https://science.example/ Another one
 It is in UTF-8, and each line stands for itself:
 
 - An address, a space, and the title, which can be missing. Spaces in an address are written as `%20`.
-- `[News/Science]` begins a folder. A `/` in its name is written as `\/`. Folders above it do not need a
-  line.
+- `[News/Science]` begins a folder. In its name, `/` is written as `\/`, and `\` as `\\`. Folders above it do
+  not need a line.
 - `#` begins a comment. Comments stay when the program or the browser changes the file.
 
 Spaces at the beginning or end of a line, and empty lines, do not matter. The order is that in which the
@@ -142,7 +146,7 @@ The bookmarks. The directory `.config` is another one if `XDG_CONFIG_HOME` is se
 
 ### `BROWSER_BOOKMARKS`
 
-Path of the file with the bookmarks, unless `--file` is used.
+Path of the file with the bookmarks, unless `--file` is used. Only this program uses it, and not the browser.
 
 ### `VISUAL`
 
@@ -150,15 +154,15 @@ The editor for `edit`. If it is not set, `EDITOR` is used, and then `vi`.
 
 ## Exit status
 
-0 if everything went well, otherwise 1.
+0 if everything went well, otherwise 1. It is also 0 if `find` has found nothing, or if there is no file yet.
 
 ## Examples
 
 Open a bookmark that was chosen in a menu:
 
 ```sh
-browser-bookmarks list | fuzzel --dmenu |
-  cut -d ' ' -f 1 | xargs browser
+browser-bookmarks list | grep '^[^[]' | fuzzel --dmenu |
+  cut -d ' ' -f 1 | xargs -r browser
 ```
 
 Move bookmarks from another browser:

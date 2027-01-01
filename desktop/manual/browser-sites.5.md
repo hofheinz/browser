@@ -6,7 +6,8 @@ pages, and *filter lists*. All three work as in uBlock Origin, and its saved set
 
 The quickest way to change something are keys. `sj` switches JavaScript of the current site on or off, `sc`
 lets it keep its cookies, and `st` switches all filtering off. All of this lasts until the browser ends. The
-same with a capital letter (`sJ`, `sC`, `sT`) is for good.
+same with a capital letter (`sJ`, `sC`, `sT`) is for good. All of these keys go back and forth, so `sJ` after
+`sj` takes back what `sj` did. To try something first and then keep it, use the command `keep-changes`.
 
 ## Switches
 
@@ -56,15 +57,16 @@ Whether pages cannot load fonts. Some use them for symbols.
 
 `true` or `false`. Default: `false`.
 
-Whether a page can be opened although a filter or rule blocks its whole host. Otherwise, an explanation
-appears instead of it.
+Whether a page can be opened although a filter blocks its whole host. Otherwise, an explanation appears
+instead of it. Rules never block whole pages.
 
 ### `cookies`
 
 `session`, `allow` or `block`. Default: `session`.
 
-How long cookies of the site stay: until its last tab is closed, until they expire, or not at all. To stay
-logged in on a site, it needs `allow`.
+How long cookies of the site stay: until the last tab is closed in which it was open, until they expire, or
+not at all. To stay logged in on a site, it needs `allow`. With `block`, the site cannot store anything else
+either.
 
 ### `3p-cookies`
 
@@ -126,8 +128,8 @@ The same for the microphone.
 
 The same for the place where the computer is.
 
-For notifications, pictures of the screen, and access to files and the clipboard, there is a question each
-time.
+There is a question each time for notifications, for pictures of the screen, for the names of fonts, for
+changing files, for reading the clipboard, and for hiding the mouse pointer to follow its movement.
 
 The following switches can be in the file because they are shared with phones, but have no effect on a
 computer:
@@ -171,8 +173,17 @@ is `*`. Otherwise it is one of these:
 | `allow` | Load it, whatever filter lists say |
 | `noop` | Cancel broader rules, so that filter lists decide |
 
-Rules with a host come first, those with a type next, and `* * *` last. Among them, the most specific ones
-count.
+The first of these steps in which there is a rule for the page decides:
+
+- First come rules with the host, and the most specific one counts.
+- Then `3p-script`, `3p-frame` or `1p-script`.
+- Then `3p`.
+- Then `image` or `inline-script`.
+- At last `*`, for everything.
+
+If there are several in one step, that with the most specific site counts. So a rule with a host for all
+sites is stronger than one with a type for a single site. Rules are for what pages load. Pages themselves
+can only be blocked by filters.
 
 Instead of a host, the second word can be the beginning of an address, and the type then one that uBlock
 Origin knows for filters, such as `script`, `image`, `xmlhttprequest` or `sub_frame`. These rules come
@@ -185,7 +196,7 @@ shop.example https://cdn.example/tracking/ * block
 ## Filter lists
 
 `browser:lists` shows all lists that the browser knows. Those on by default are the same as in uBlock
-Origin. `list` switches them on or off, and adds others by their address:
+Origin. `list` switches them on or off, and adds others by their address, which has to begin with `https:`:
 
 ```
 list fanboy-cookiemonster on
@@ -196,7 +207,8 @@ They are updated by themselves, see `lists.update` in [browser-settings(5)](brow
 
 Filters of your own are in the file `~/.config/browser/filters`, which `edit filters` opens. Their language
 is that of uBlock Origin, which is explained in [its
-documentation](https://github.com/gorhill/uBlock/wiki/Static-filter-syntax). Each line is a filter:
+documentation](https://github.com/gorhill/uBlock/wiki/Static-filter-syntax). Filters that change the source of
+pages (`##^`) and scriptlets whose names begin with `trusted-` have no effect there. Each line is a filter:
 
 ```filters
 ! Block everything from a host, also on its own pages.
@@ -223,7 +235,7 @@ switches for cookies, storage and permissions still apply. `trust` also removes 
 - `site --keep cookies allow` and the same for `storage`, if it forgets who you are.
 
 After this, `keep-changes` makes everything permanent that was changed since the browser was started, and
-`forget-changes` takes it back.
+`forget-changes` takes it back. This is for all sites, and not only for the current one.
 
 ## Import from uBlock Origin
 

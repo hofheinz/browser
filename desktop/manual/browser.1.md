@@ -32,7 +32,8 @@ command or setting explains it.
 `--config <file>`
 
 Uses this configuration file instead of `~/.config/browser/config`. The files for bookmarks, rules and
-filters are in the same directory.
+filters are in the same directory. Use it together with `--data`: a browser that is running already ignores
+it, and otherwise the bookmarks, rules and filters in that directory replace those that are stored.
 
 ### `--data`
 
@@ -88,28 +89,32 @@ as in `vi`:
 A number in front of them often repeats a command: `3d` closes the third tab, and `5j` scrolls five times as
 far. All keys are in `browser:keys`, and can be changed.
 
-After `:`, a list shows the commands that fit. Tab goes through them, and then through options and values.
-So `:set` and Tab shows all settings. Ctrl-p brings back what was typed before.
+After `:`, a list shows the commands that fit. Tab goes through them, and after a space through options and
+values. So `:set`, a space and Tab show all settings. Ctrl-p brings back what was typed before.
 
 If you click into a text field, the keys go to the page. The bar then shows `insert`. Escape ends this.
 
 ## Questions
 
 Questions appear at the bottom, with the site that asks. The possible answers are in front of them: mostly
-`y` and `n`, and for permissions `A` and `N` for *always* and *never*. Escape means no.
+`y` and `n`, and for permissions `A` and `N` for *always* and *never*. Escape means no. If a server cannot
+prove who it is, the answer that goes on nevertheless is a capital `Y`.
 
 While you are typing into a page, no key answers a question, as a page could choose the moment for it. Press
-Escape first. For the same reason, keys only count half a second after the last one.
+Escape first. For the same reason, keys only count half a second after the last one. Only messages and
+questions that are part of the page itself can be answered at once, as it waits for them.
 
 ## Private windows
 
-`gp` opens a page in a private window, which has a different colour. It shares no cookies with others,
-writes nothing to the disk, and does not remember pages, closed tabs or typed lines. Otherwise it works like
-any other, and downloads and bookmarks stay.
+`gp` opens a page in a private window, which has a different colour. Its pages and what they store are never
+written to the disk, and it does not remember pages, closed tabs or typed lines. All private windows share
+their cookies, but not with others, and these are deleted when the last private tab is closed. What you ask
+for stays: downloads, bookmarks, and rules, also those that the answers *always* and *never* make. Messages
+and the list of downloads stay until the browser ends.
 
-Other windows also leave little behind. Cookies and other data of a site are deleted with its last tab,
-unless the switches `cookies` and `storage` allow more. Visited pages are only remembered until the end,
-unless `history.days` is set.
+Other windows also leave little behind. Cookies and other data of a site are deleted when the last tab is
+closed in which it was open, even if that tab shows another site by now. The switches `cookies` and
+`storage` can allow more. Visited pages are only remembered until the end, unless `history.days` is set.
 
 ## Pages of the browser
 
@@ -167,8 +172,10 @@ Versions of the browser and its engine.
 
 ## Control from a shell
 
-If an argument begins with `:`, the browser runs the commands in it. What they report is printed, and if one
-of them fails, the status is 1. `get` prints values, and [browser(5)](browser.5.md) lists them all:
+If an argument begins with `:`, the browser runs the commands in it. If it was running already, what they
+report is printed, and if one of them fails, the status is 1. This is only what is known at once, and not
+the end of a download or what a program writes. `get` prints values, and [browser(5)](browser.5.md) lists
+them all:
 
 ```sh
 browser ':get {url}'
@@ -182,7 +189,7 @@ The commands apply to the window that was used last.
 
 The engine, QtWebEngine, belongs to the distribution and is updated with it. This is important, as security
 holes are found in it every month. So update the system regularly, and start the browser again afterwards.
-At the start, the browser warns if the engine is too old, see `engine.max-age` in
+At the start, the browser warns if it has seen no new engine for too long, see `engine.max-age` in
 [browser-settings(5)](browser-settings.5.md). `browser:version` shows its version and the newest security
 fixes in it.
 
@@ -208,12 +215,14 @@ Filters of your own. See the same page.
 
 ### `~/.local/share/browser`
 
-Everything that the browser stores itself: filter lists, rules, data of sites that may keep them, tabs for
-the next start, and the key for synchronisation. Only you can read it.
+Everything that the browser stores itself: bookmarks, rules and filters in its own form, filter lists, data
+of sites that may keep them and the names of these sites, and, if they are wanted, tabs for the next start,
+visited pages and the key for synchronisation. Only you can read it.
 
 ### `$XDG_RUNTIME_DIR/browser`
 
-The socket for other programs, and the cache, which so is only in memory.
+The socket for other programs, the cache, and files for programs that the browser starts. This directory
+normally is only in memory.
 
 ## Environment
 
@@ -227,7 +236,8 @@ Used instead of `~/.local/share`.
 
 ### `XDG_RUNTIME_DIR`
 
-Directory for the socket and the cache. Without it, they are in `/tmp`.
+Directory for the socket and the cache. Without it, they are in `/tmp/browser-` and the number of the user,
+which may be on the disk.
 
 ### `https_proxy`
 
@@ -281,7 +291,7 @@ If it was killed in another way, this happens at the next start.
 ## Exit status
 
 0 if everything went well. 1 if the browser could not be started, if an option is wrong, or if a command
-that was sent to a running browser has failed.
+that was sent to a running browser has failed at once.
 
 ## Examples
 

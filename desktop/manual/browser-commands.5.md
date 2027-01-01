@@ -96,7 +96,7 @@ Numbers in the name of the server do not count.
 
 `decrement [-t|--tab] [-b|--background] [-w|--window] [-p|--private] [--here] [<by>]`
 
-Subtracts from the last number in the address, in the same way.
+Subtracts from the last number in the address, in the same way, but not below 0.
 
 ### `save`
 
@@ -131,8 +131,8 @@ Cancels a download that is still running: the last one, or the one with this num
 
 `download-open [<program>…]`
 
-Opens the last finished download with a program. `{file}` is the file; if it is missing, the file is the
-last argument. Without a program, `xdg-open` chooses one.
+Opens a download with a program: of those that are finished, the one that was started last. `{file}` is the
+file; if it is missing, the file is the last argument. Without a program, `xdg-open` chooses one.
 
 ### `view-source`
 
@@ -160,11 +160,12 @@ the text contains some. Without a text, removes the marks.
 
 ### `find-next`
 
-Goes to the next place where the text was found. With a count, by as many.
+Goes to the next place where the text was found, or upwards to the one before after `find --backward`. With
+a count, by as many.
 
 ### `find-previous`
 
-Goes to the previous place where the text was found. With a count, by as many.
+Goes in the other direction than `find-next`. With a count, by as many.
 
 ### `scroll`
 
@@ -196,8 +197,9 @@ braces are not replaced here. This also works if the switch `no-scripting` is on
 
 `tab-close [<number>]`
 
-Closes this tab, or the one with this number, or the one whose number is the count. What its site has stored
-is deleted if no other tab shows the site, unless the switches `cookies` and `storage` say otherwise.
+Closes this tab, or the one with this number, or the one whose number is the count. What the sites have
+stored that were open in it is deleted, except for those that were also open in another tab, and unless the
+switches `cookies` and `storage` say otherwise.
 
 ### `tab-next`
 
@@ -246,7 +248,7 @@ Switches the sound of the tab off or on.
 
 ### `window-close`
 
-Closes the window with all its tabs. Closing the last window ends the browser.
+Closes the window with all its tabs, without a question. Closing the last window ends the browser.
 
 ### `fullscreen`
 
@@ -256,8 +258,9 @@ Shows only the page, on the whole screen, or ends this.
 
 `quit [--save]`
 
-Ends the browser, and deletes what sites have stored and may not keep. With `--save`, the next start opens
-the same tabs, without those of private windows.
+Ends the browser, without a question, and deletes what sites have stored and may not keep. Downloads that are
+still running are cancelled. With `--save`, the next start opens the same tabs, without those of private
+windows.
 
 ## Without a mouse
 
@@ -318,7 +321,7 @@ Does what these keys would do if they were typed in the browser.
 
 ### `focus-input`
 
-Puts the cursor into the first text field of the page. With a count, into that one.
+Puts the cursor into the first text field of the page, but not in frames. With a count, into that one.
 
 ### `edit-text`
 
@@ -387,7 +390,8 @@ Asks the program in `form.query` for the contents of the form on this page, and 
 `store [-u|--update] [--info=<text>]`
 
 Gives the contents of the form to the program in `form.store`. With `--update`, as a new version of the
-entry that was filled or stored in this tab before. `--info` adds a description for yourself.
+entry that was filled or stored in this tab before. The entry then only has the fields of the current form,
+and no description, unless `--info` adds one again. `--info` is a description for yourself.
 
 ## Sites
 
@@ -400,10 +404,15 @@ for the current one.
 
 Changes what this site may do, and loads the page again if necessary. The change lasts until the browser
 ends, or for good with `--keep`. Values are those of the switch, or `default` for the usual one, or
-`toggle`, which goes between a strict and a convenient value and is what happens without a value.
+`toggle`, which goes between a strict and a convenient value and is what happens without a value. `zoom` always
+needs one.
+
+`toggle` takes the current value and not the permanent one. So `site --keep javascript toggle` after
+`site javascript toggle` takes the first change back. To keep that one, use `keep-changes`.
 
 It applies to all hosts of the site, such as `www.example.org` and `login.example.org`. With `--host`, only
-to this one. With `--everywhere`, it is the default for all sites.
+to this one. With `--everywhere`, it is the default for all sites. A line for a single host in the file
+`rules` is always stronger than one for the site, and only changed with `--host`.
 
 Instead of a switch that forbids something, the opposite can be used: `site javascript off` is the same as
 `site no-scripting true`.
@@ -418,7 +427,8 @@ bind sz site --keep --everywhere zoom 120
 `rule [-k|--keep] <rule>…`
 
 Adds a rule in the format of uBlock Origin: source, destination, type and action. The action `remove`
-removes the rule. It lasts until the browser ends, or for good with `--keep`.
+removes the rule. It lasts until the browser ends, or for good with `--keep`. Pages that are open only notice
+it after `reload`.
 
 ### `trust`
 
@@ -429,18 +439,19 @@ Cookies and stored data are not affected. Until the browser ends, or for good wi
 
 ### `keep-changes`
 
-Makes all changes of `site`, `rule` and `trust` permanent that were to last until the browser ends.
+Makes all changes of `site`, `rule` and `trust` permanent that were to last until the browser ends. This is
+for all sites, and not only for the current one.
 
 ### `forget-changes`
 
-Takes all of them back.
+Takes all of them back. Pages that are open only notice it after `reload`.
 
 ### `list`
 
 `list <name> <state>`
 
 Switches a filter list `on` or `off`, or back to the `default`. `browser:lists` shows all names. The address
-of any other list adds it.
+of any other list adds it, if it begins with `https:`. A list that is missing is loaded at once.
 
 ### `lists-update`
 
@@ -454,10 +465,14 @@ Updates the filter lists that are old enough, which also happens by itself. With
 
 Deletes what was stored:
 
-- `site`: everything of this site, also what it may keep.
+- `site`: everything that this site has stored, also what it may keep.
 - `all`: the same for all sites.
-- `cache`: copies of pages and images. They are only in memory.
-- `history`: visited pages, closed tabs, what was typed into the prompt, and what pages have loaded.
+- `cache`: copies of pages and images. They are in `$XDG_RUNTIME_DIR`, which normally is only in memory.
+- `history`: visited pages, closed tabs, what was typed into the prompt, and what pages have loaded. Messages,
+  the list of downloads, and the way back in tabs that are open remain until the end.
+
+`site` and `all` are for normal windows. What is stored in private ones is deleted when the last private tab
+is closed.
 
 ## Files
 
@@ -473,15 +488,19 @@ effect when the file is saved.
 `import [--replace] <file>…`
 
 Imports bookmarks, rules and filters from a file. This can be a file with the bookmarks of another browser in
-HTML, what `export` has written on a computer or a phone, or the settings of uBlock Origin, converted as explained
-in [browser-sites(5)](browser-sites.5.md). With `--replace`, everything in the file replaces what was there, instead
-of adding to it.
+HTML, what `export` has written on a computer or a phone, or the settings of uBlock Origin, converted as
+explained in [browser-sites(5)](browser-sites.5.md).
+
+With `--replace`, each kind of data that is in the file replaces everything of this kind, instead of adding to
+it. With a single bookmark in the file, all others are gone then. A file in HTML is always added.
 
 ### `export`
 
 `export <file>…`
 
-Writes all rules, filters, lists and bookmarks to a file. Passwords and the configuration are not in it.
+Writes all rules, filters, lists and bookmarks to a file. If they are synchronised, the names of the devices
+and the settings of phones are in it, too, but never passwords and the configuration. The file is not
+encrypted.
 
 ## Bookmarks
 
@@ -491,14 +510,15 @@ They are also a text file. See [browser-bookmarks(1)](browser-bookmarks.1.md).
 
 `bookmark-add [--folder=<path>] [--url=<address>] [<title>…]`
 
-Adds the page to the bookmarks, or another address with `--url`. Without a title, that of the page is used. Folders
-are written as `--folder=News/Science`, and made if they do not exist.
+Adds the page to the bookmarks, or another address with `--url`. Without a title, that of the page is used, and
+none for another address. Folders are written as `--folder=News/Science`, and made if they do not exist. If
+the address is already in the folder, nothing is changed. To change a title or folder, use `edit bookmarks`.
 
 ### `bookmark-remove`
 
 `bookmark-remove [<address>…]`
 
-Removes the page, or an address, from the bookmarks, in all folders.
+Removes the page, or an address, from the bookmarks, in all folders. The address has to be complete.
 
 ## Synchronisation
 
@@ -521,14 +541,14 @@ Forgets the key for the synchronised data. The data stay where they are.
 
 `sync-share <group> <with>`
 
-Chooses with which devices a group of data is shared: `all`, `kind` (only other computers) or `none`.
-`browser:sync` shows the groups.
+Chooses for which devices a group of data is meant: `all`, `kind` (only other computers) or `none`. What they
+have received before stays there. `browser:sync` shows the groups.
 
 ## Configuration
 
 These can be in the configuration file, except for `config-reload`. With `--save`, they also change that
 file: a line for the same setting, keys or name is replaced, or a new one added. Everything else in the file
-stays as it is.
+stays as it is. `bar` and `source` have no `--save`.
 
 ### `set`
 
@@ -541,14 +561,14 @@ Changes a setting. Without a value, shows it. All of them are explained in
 
 `toggle [--save] <setting>`
 
-Switches a setting on or off that is true or false.
+Switches a setting on or off that is true or false. With `--save`, the new value is written into the file.
 
 ### `cycle`
 
 `cycle [--save] <setting> <values>…`
 
 Changes a setting to the next one of several values. Those with spaces need quotes:
-`cycle font 'monospace 10' 'monospace 14'`.
+`cycle font 'monospace 10' 'monospace 14'`. With `--save`, the new value is written into the file.
 
 ### `reset`
 
@@ -583,14 +603,16 @@ alias can contain several commands, and replace the name of a command.
 `bar [--tabs=<number>] [--none] [<edge>] [<elements>…]`
 
 Adds a bar at the `top` or `bottom` of all windows. The first one in the configuration replaces the default
-ones, and `--none` removes all of them. With `--tabs`, the bar is only shown if the window has at least so
-many tabs. Bars and their elements are explained in [browser(5)](browser.5.md).
+ones, and `bar --none` there means that there are none. Typed by hand, it adds to those that are there, and
+`bar --none` removes all. With `--tabs`, the bar is only shown if the window has at least so many tabs. Bars
+and their elements are explained in [browser(5)](browser.5.md).
 
 ### `source`
 
 `source <file>…`
 
 Runs the commands in another file. In the configuration, its name is relative to the file it is written in.
+The browser does not notice when that file is changed; `config-reload` reads it again.
 
 ### `config-reload`
 
@@ -609,8 +631,11 @@ arguments of it, each of them always a single one. What is allowed there is expl
 
 - `--shell`: the line is run by `sh`. Names in braces are not replaced there, but there are variables such
   as `$BROWSER_URL`.
-- `--message`: shows what the program writes.
-- `--commands`: runs each line that the program writes as a command.
+- `--message`: shows what the program has written.
+- `--commands`: runs each line that it has written as a command. This cannot be used together with `--message`.
+
+Both happen after the program has ended, and only if its status is 0. Otherwise, this is shown as an error.
+For commands while it is running, the program can call `browser ':…'`.
 
 ```conf
 bind <Ctrl-m> spawn mpv {url}
@@ -643,8 +668,8 @@ Shows a text. With `--error`, as an error. If the command comes from a shell, it
 
 `get <text>…`
 
-Prints a text in which names in braces are replaced, for calls from a shell: `browser ':get {url}'`.
-Otherwise, shows it as a message.
+Prints a text in which names in braces are replaced, for calls from a shell: `browser ':get {url}'`. The
+browser has to be running for this. Otherwise, shows it as a message.
 
 ### `help`
 

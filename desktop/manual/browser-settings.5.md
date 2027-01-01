@@ -41,8 +41,9 @@ What a new tab shows, the first one and that of the command `home`: anything tha
 `true` or `false`. Default: `false`.
 
 Whether the browser opens the tabs of the last time again when it starts. For this, it writes their
-addresses and titles to the disk when it ends, except for those of private windows. Each page is only loaded
-when its tab is shown. To do this only once, end the browser with `quit --save`.
+addresses and titles to the disk when it ends, except for those of private windows. So they are lost after a
+crash. Each page is only loaded when its tab is shown. To do this only once, end the browser with
+`quit --save`.
 
 ### `search.default`
 
@@ -202,8 +203,8 @@ What keys do is set with `bind`, which is explained in [browser(5)](browser.5.md
 A number from 0 to 60000. Default: `700`.
 
 Milliseconds to wait for another key, if what was typed is bound but also the beginning of something longer,
-such as `g` if both `g` and `gg` are bound. If it is not bound itself, the browser waits without a limit;
-Escape or any key that does not fit ends this.
+such as `g` if both `g` and `gg` are bound. If it is not bound itself, the browser waits without a limit.
+Escape ends this. A key that does not fit ends it, too, and then does what it does on its own.
 
 ### `scroll.step`
 
@@ -330,17 +331,25 @@ Whether images are loaded. Takes effect when a page is loaded the next time.
 `true` or `false`. Default: `true`.
 
 Whether addresses with `http:` are tried with `https:` first. If that fails, a question offers to go on
-without encryption. Before a form is sent without encryption, there is also a question. It does not apply to
-this computer itself (`localhost`), and to sites with the switch `allow-http`. Addresses that are typed
-without `http:` or `https:` are always opened with encryption.
+without encryption: *yes* is for this host until the browser ends, and *always* sets the switch `allow-http`
+for it. Before a form is sent without encryption, there is also a question. After *yes*, the form has to be
+sent again.
+
+All this does not apply to this computer itself (`localhost`), and to sites with the switch `allow-http`. With
+`false`, pages and forms are sent without encryption and without a question, if the address says so.
+Addresses that are typed without `http:` or `https:` are opened with `https:` in any case, except for
+`localhost`.
 
 ### `history.days`
 
 A number from 0 to 10000. Default: `0`.
 
-How many days visited pages are remembered. They are only used for proposals when an address is typed. `0`:
-until the browser ends, and never written to the disk. `clear-data history` deletes them. Those in private
-windows are never remembered.
+How many days visited pages are remembered, at most 5000 of them. They are only used for proposals when an
+address is typed. `0`: until the browser ends, and never written to the disk. `clear-data history` deletes
+them. Those in private windows are never remembered.
+
+The names of sites are also on the disk as long as data of them have to be deleted or may stay, as the
+browser has to know where to look after a crash.
 
 ### `web.webgl`
 
@@ -499,8 +508,9 @@ share processes.
 
 A number from 0 to 10000. Default: `45`.
 
-After how many days without a new version of QtWebEngine to warn at each start. Every month, security holes
-become known that an old one still has. `0`: never.
+After how many days without a new version of QtWebEngine to warn at each start. They are counted from the
+first start with the present version, as the browser does not know when it was released. Every month, security
+holes become known that an old one still has. `0`: never.
 
 ## Programs and files
 
@@ -541,7 +551,7 @@ the program ends. Empty: `print` asks where to write a file. An example is `lp {
 
 A text. Default: `~/Downloads`.
 
-Directory for downloads and saved pages. It is made if it does not exist.
+Directory for downloads and saved pages. The first download makes it if it does not exist.
 
 ### `download.ask`
 
@@ -556,8 +566,8 @@ ever opened by itself.
 A program. Default: empty.
 
 Program for links with this scheme, which the browser cannot open itself, such as `mailto:`, `tel:` or
-`magnet:`. Gets the link as `{url}`. There is a question each time a page opens such a link. Without a
-program, nothing happens.
+`magnet:`. Gets the link as `{url}`. There is a question each time. Pages can only open such a link after a
+click on it, and not in frames. Without a program, there is only a message.
 
 ```conf
 set handler.mailto foot aerc {url}
@@ -587,8 +597,9 @@ Program that stores an entry. Gets it as JSON on its standard input.
 `origin` or `site`. Default: `origin`.
 
 When a form is filled without a question: if the entry was made for the same scheme, host and port, or also
-if it is from another host of the same site, such as `login.example.org` and `www.example.org`. Everything
-else is only filled after a question, as this is how imitated sites are noticed.
+if it is from another host of the same site, such as `login.example.org` and `www.example.org`, but not on
+pages without encryption. Everything else is only filled after a question, as this is how imitated sites are
+noticed.
 
 ## Filter lists
 
@@ -597,7 +608,9 @@ else is only filled after a question, as this is how imitated sites are noticed.
 `true` or `false`. Default: `true`.
 
 Whether filter lists are updated by themselves. Every hour, the browser looks whether one of them is older
-than it says itself, which is mostly some days. Otherwise, only `lists-update` updates them.
+than it says itself, which is mostly some days. Otherwise, lists are only loaded with `lists-update`, and if one
+is missing that was switched on by `list`, `import` or another device. The browser comes without any lists, so
+with `false`, type `lists-update` once to have some.
 
 ## Synchronisation
 
@@ -628,8 +641,8 @@ Name of the user on the server.
 A program. Default: empty.
 
 Program that writes the password for the server, for example `pass show dav`. Only its first line counts.
-Empty: the browser asks when it needs the password, and remembers it until it ends. This is not the password
-that encrypts the data.
+Empty: the browser asks when it needs the password, and remembers it until it ends or there is an error. This
+is not the password that encrypts the data.
 
 ### `sync.on-change`
 
@@ -661,13 +674,14 @@ Background of bars.
 
 A colour. Default: `#b8bb26`.
 
-Host in the address of a page that was loaded with encryption, or is from this computer.
+Host in the address of a page that was loaded with encryption, and of pages of the browser and files. Also if
+the certificate of the server was wrong, and you have gone on nevertheless.
 
 ### `color.url.insecure`
 
 A colour. Default: `#fb4934`.
 
-Host in the address of a page that was loaded without encryption.
+Host in the address of a page that was loaded without encryption, also from `localhost`.
 
 ### `color.url.rest`
 

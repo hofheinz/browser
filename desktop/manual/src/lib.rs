@@ -277,11 +277,15 @@ fn parse(text: &str) -> Page {
             }
             Block::Table(vec![row])
         } else if line.starts_with("|-") {
-            // The row above is the head of the table, which GitHub wants to have.
+            // The row above is the head of the table, which GitHub wants to have. It can be below another
+            // table.
             if let Some(Block::Table(all)) = page.blocks.last_mut() {
-                all.clear();
+                all.pop();
+                if all.is_empty() {
+                    continue;
+                }
             }
-            continue;
+            Block::Table(Vec::new())
         } else {
             let text = spans(&more(line, |l| !l.is_empty() && !l.starts_with("```") && !l.starts_with("- ")));
             // How an entry is used can be the first thing below its name.
@@ -506,18 +510,19 @@ pub fn date(time: u64) -> String {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = "# x-y(5): an example\n\nOne *two* `a-b`\n.three [four](browser.1.md).\n\n## Words\n\n### `open`\n\n`open [-t] <x>`\n\nOpens \\*. And more.\n\n- one\n  more\n- two\n\n| Key | |\n|---|---|\n| `<a>` | b |\n\n```conf\nset 'x'\n.y \\\n```\n";
+    const EXAMPLE: &str = "# x-y(5): an example\n\nOne *two* `a-b`\n.three [four](browser.1.md).\n\n## Words\n\n### `open`\n\n`open [-t] <x>`\n\nOpens \\*. And more.\n\n- one\n  more\n- two\n\n| Key | |\n|---|---|\n| `<a>` | b |\n\n| c | |\n|---|---|\n| d | e |\n| f | g |\n\n```conf\nset 'x'\n.y \\\n```\n";
 
     #[test]
     fn markdown() {
         let p = parse(EXAMPLE);
         assert_eq!((p.title(), p.file(), p.about.as_str()), ("x-y(5)".into(), "x-y.5".into(), "an example"));
         let e = p.entry("open").unwrap();
-        assert_eq!((e.usage, e.summary(0), e.blocks.len()), ("open [-t] <x>", "Opens *".into(), 4));
+        assert_eq!((e.usage, e.summary(0), e.blocks.len()), ("open [-t] <x>", "Opens *".into(), 5));
         let Block::List(items) = &e.blocks[1] else { panic!() };
         assert_eq!(items.iter().map(|i| plain(i)).collect::<Vec<_>>(), ["one more", "two"]);
         assert!(matches!(&e.blocks[2], Block::Table(rows) if rows.len() == 1));
-        assert_eq!(p.section("Words").len(), 5);
+        assert!(matches!(&e.blocks[3], Block::Table(rows) if rows.len() == 2));
+        assert_eq!(p.section("Words").len(), 6);
     }
 
     #[test]

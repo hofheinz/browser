@@ -1283,6 +1283,11 @@ fn session_and_history() {
     assert_eq!(again.calls(), ["show 3", "load 3 https://b.example/"]);
     assert_eq!(again.app(|a| a.visited.len()), 1);
     assert!(!b.directory.join("data/session").exists());
+    again.command("quit");
+    assert!(b.directory.join("data/history").exists());
+    let again = Bench::open(b.directory.clone(), &[]);
+    again.command("set history.days 0");
+    assert!(!b.directory.join("data/history").exists());
 }
 
 #[test]
