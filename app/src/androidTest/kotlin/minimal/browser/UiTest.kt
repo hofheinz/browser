@@ -611,7 +611,7 @@ class UiTest {
         see("the server refused the user name or password")
         screenshot("sync-refused")
         tap("the server refused the user name or password")
-        see("PROPFIND")
+        wait("the requests") { visible().find { it.startsWith("PROPFIND http://localhost") && it.endsWith("401") } }
         screenshot("sync-details")
         tap("Change account")
         writeInto("Password", "secret")
@@ -636,7 +636,6 @@ class UiTest {
         tap("Rules and permissions of websites")
         tap("Not synchronised")
         wait("the choice") { true.takeIf { "\"group\":\"sites\",\"share\":\"off\"" in core.sharing().toString() } }
-        act("Turn off", android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.id)
         tap("Turn off")
         wait("question") { nodes().filter { it.says("Turn off") && it.className == "android.widget.Button" }.firstOrNull()?.performAction(ACTION_CLICK)?.takeIf { it } }
         see("Set up")
@@ -645,14 +644,15 @@ class UiTest {
 
     /** With Android's own dialog to choose a folder. */
     @Test fun synchronisationWithFolder() {
-        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { String(it.readBytes()) }
         shell("rm -rf /sdcard/Documents/sync-test")
         shell("mkdir -p /sdcard/Documents/sync-test")
         val activity = start()
         val place = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents/sync-test")
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI, place)
-        // Images for tests do not have all apps.
-        org.junit.Assume.assumeTrue(intent.resolveActivity(app.packageManager) != null)
+        // Images for tests do not have all apps. Apps do not see all others, but the shell does.
+        val dialog = shell("cmd package resolve-activity --brief -a ${Intent.ACTION_OPEN_DOCUMENT_TREE} -c ${Intent.CATEGORY_DEFAULT}").trim().lines().last()
+        report("folder", "dialog: $dialog")
+        org.junit.Assume.assumeTrue('/' in dialog)
         var chosen: Uri? = null
         onMain { activity.start(intent) { _, data -> chosen = data?.data } }
         tap("Use this folder")

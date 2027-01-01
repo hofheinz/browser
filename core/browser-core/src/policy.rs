@@ -563,6 +563,29 @@ mod tests {
         assert_eq!(post.kinds(), [Xhr, Ping]);
     }
 
+    /// The lists of uBlock Origin contain this filter, and sites send much that is not a ping.
+    #[test]
+    fn requests_with_content_are_not_all_pings() {
+        let s = store("");
+        for all in ["*$ping,third-party", "$ping,3p"] {
+            let f = filters(&format!("{all}\n||track.example^$ping\n/hit?$ping\n||both.example^$ping,xhr\n@@||track.example/ok$ping"));
+            let blocked = |method: &str, url: &str, headers: &str| check(&s, &f, &Incoming { method, ..get(url, headers) }).block;
+            let stream = "https://r1.video.example/videoplayback?sabr=1&rn=1";
+            assert!(!blocked("POST", stream, "Accept: */*\nOrigin: https://page.example"), "{all}");
+            assert!(!blocked("POST", stream, "Accept: */*\nContent-Type: text/plain;charset=UTF-8"));
+            assert!(!blocked("PUT", stream, "Accept: */*") && !blocked("GET", stream, "Accept: */*"));
+            // Links that report where they lead to are recognisable.
+            assert!(blocked("POST", stream, "Accept: */*\nContent-Type: text/ping"), "{all}");
+            // Filters for certain addresses are still used.
+            assert!(blocked("POST", "https://track.example/x", "Accept: */*"), "{all}");
+            assert!(blocked("POST", "https://b.example/hit?x", "Accept: */*"), "{all}");
+            assert!(blocked("POST", "https://both.example/x", "Accept: */*"));
+            assert!(!blocked("POST", "https://track.example/ok", "Accept: */*"));
+        }
+        let f = filters("*$ping,third-party,domain=page.example");
+        assert!(check(&s, &f, &Incoming { method: "POST", ..get("https://b.example/x", "Accept: */*") }).block);
+    }
+
     #[test]
     fn document_is_the_frame() {
         let f = filters("||ads.example^$domain=frame.example\n||frame.example/own^$third-party");

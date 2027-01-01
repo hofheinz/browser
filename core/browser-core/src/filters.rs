@@ -148,6 +148,13 @@ pub struct Filters {
 
 const MAGIC: &[u8; 8] = b"filters1";
 
+/// Whether a filter is about all addresses on all pages, so that only the type matters.
+fn applies_everywhere(filter: &str) -> bool {
+    filter.rsplit_once('$').is_some_and(|(address, options)| {
+        matches!(address, "" | "*") && !options.split(',').any(|o| ["domain=", "from=", "to="].iter().any(|p| o.starts_with(p)))
+    })
+}
+
 impl Filters {
     pub fn compile(lists: &[Source]) -> Self {
         // "true" keeps the text of the filters, for the request log.
@@ -208,7 +215,8 @@ impl Filters {
     ///
     /// `kinds` are the types the request can have, most likely first. WebView does not tell the
     /// type, so there can be more than one. An exception for one of them wins, as wrongly blocked
-    /// requests break pages.
+    /// requests break pages. So does a filter for the pings to all other sites, which is part of
+    /// the default lists: nearly all requests that could be a ping are something else.
     pub fn check(&self, document: &str, url: &str, kinds: &[RequestType], method: &str) -> Verdict {
         let mut blocked: Option<Verdict> = None;
         let mut excepted: Option<Verdict> = None;
@@ -218,6 +226,10 @@ impl Filters {
             let document = if *kind == RequestType::Document { url } else { document };
             let Ok(request) = Request::new(url, document, adblock_type(*kind), method) else { continue };
             let r = self.engine.check_network_request(&request);
+            let guessed = *kind == RequestType::Ping && kinds.len() > 1;
+            if guessed && r.filter.as_ref().and_then(|f| f.raw_line.as_deref()).is_some_and(applies_everywhere) {
+                continue;
+            }
             let block = r.should_block();
             rewritten = rewritten.or(r.rewritten_url);
             if block && blocked.is_none() {
