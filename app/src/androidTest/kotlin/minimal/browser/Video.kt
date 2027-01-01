@@ -38,13 +38,35 @@ class Video {
         File(folder, "$name.jpg").outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 60, it) }
     }
 
+    /** Gives the player a video of our own where the server refuses one. */
+    private val fake = """(()=>{
+        const start=performance.now(),log=[];window.__log=log;const say=t=>log.push(((performance.now()-start)/1000).toFixed(1)+' '+t);
+        const wrong=o=>o&&typeof o==='object'&&o.playabilityStatus&&o.playabilityStatus.status!=='OK';
+        const mend=o=>{say('mended '+o.playabilityStatus.status+' '+Object.keys(o).join());
+            o.playabilityStatus={status:'OK',playableInEmbed:true,miniplayer:{miniplayerRenderer:{playbackMode:'PLAYBACK_MODE_ALLOW'}},contextParams:'Q0FFU0FnZ0M='};
+            o.streamingData={expiresInSeconds:'21540',formats:[{itag:18,url:'https://rr1---sn-4g5e6nsz.googlevideo.com/videoplayback?expire=1999999999&ei=a&ip=1.2.3.4&id=o-a&itag=18&source=youtube&requiressl=yes&mime=video%2Fmp4&dur=60&lmt=1&c=MWEB&sig=x',
+                mimeType:'video/mp4; codecs="avc1.42001E, mp4a.40.2"',bitrate:94000,width:640,height:360,lastModified:'1700000000000000',quality:'medium',fps:15,qualityLabel:'360p',projectionType:'RECTANGULAR',audioQuality:'AUDIO_QUALITY_LOW',approxDurationMs:'60000',audioSampleRate:'44100',audioChannels:1}]};
+            o.videoDetails=o.videoDetails||{videoId:'aqz-KE-bpKQ',title:'Test',lengthSeconds:'60',channelId:'UCSMOQeBJ2RAnuFungnQOxLg',isOwnerViewing:false,shortDescription:'',isCrawlable:true,thumbnail:{thumbnails:[{url:'https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg',width:480,height:360}]},allowRatings:true,viewCount:'1',author:'Test',isPrivate:false,isUnpluggedCorpus:false,isLiveContent:false};
+            o.playerConfig=Object.assign({},o.playerConfig,{audioConfig:{loudnessDb:0,perceptualLoudnessDb:-14,enablePerFormatLoudness:true,muteOnStart:true},mediaCommonConfig:{dynamicReadaheadConfig:{maxReadAheadMediaTimeMs:120000,minReadAheadMediaTimeMs:15000,readAheadGrowthRateMs:1000}}})};
+        const walk=(o,d)=>{if(!o||typeof o!=='object'||d>4)return o;if(wrong(o))mend(o);else for(const k in o)walk(o[k],d+1);return o};
+        let value;Object.defineProperty(window,'ytInitialPlayerResponse',{configurable:true,enumerable:true,get(){return value},set(v){value=walk(v,0)}});
+        const parse=JSON.parse;JSON.parse=function(...a){return walk(parse.apply(this,a),0)};
+        const json=Response.prototype.json;Response.prototype.json=function(){return json.call(this).then(o=>walk(o,0))};
+        const p=HTMLMediaElement.prototype,play=p.play;
+        p.play=function(){say('play() muted='+this.muted+' active='+navigator.userActivation?.isActive+'/'+navigator.userActivation?.hasBeenActive);const r=play.call(this);r&&r.then(()=>say('playing'),e=>say('refused: '+e.name+' '+e.message.slice(0,90)));return r};
+        for(const n of ['load','pause']){const f=p[n];p[n]=function(){say(n+'()');return f.call(this)}}
+        for(const n of ['pointerup','click'])addEventListener(n,e=>say(n+' '+(e.target.className?.toString().slice(0,60)||e.target.tagName)),true);
+        addEventListener('error',e=>say('error '+(e.message||e.target.error?.message||e.target.src)),true);
+        for(const n of ['loadedmetadata','playing','waiting','stalled'])document.addEventListener(n,e=>say('event '+n),true);
+        const w=window.android?.webview;if(w){const g=w.getExperimentalMediaIntegrityTokenProvider;w.getExperimentalMediaIntegrityTokenProvider=function(...a){say('integrity '+JSON.stringify(a));const r=g.apply(this,a);r.then(x=>say('integrity given'),e=>say('integrity refused '+e.mediaIntegrityErrorName+' '+e.message));return r}}
+    })()"""
+
     private val look = """(()=>{const v=document.querySelector('video'),p=document.querySelector('.html5-video-player');
         const r=v?.getBoundingClientRect();
-        return JSON.stringify({title:document.title,url:location.href,
-        video:v&&{paused:v.paused,ready:v.readyState,net:v.networkState,at:v.currentTime,muted:v.muted,error:v.error?.message,src:v.src.slice(0,40),rect:[r.x,r.y,r.width,r.height]},
-        player:p?.className,response:typeof ytInitialPlayerResponse!='undefined'&&ytInitialPlayerResponse?.playabilityStatus?.status,
-        reason:typeof ytInitialPlayerResponse!='undefined'&&ytInitialPlayerResponse?.playabilityStatus?.reason,
-        text:document.body?.innerText.slice(0,400)})})()"""
+        return JSON.stringify({url:location.href,
+        video:v&&{paused:v.paused,ready:v.readyState,net:v.networkState,at:v.currentTime,muted:v.muted,error:v.error?.message,src:v.src.slice(0,60),rect:[r.x,r.y,r.width,r.height]},
+        player:p?.className,log:(window.__log||[]).splice(0).slice(0,60),
+        text:document.body?.innerText.slice(0,160)})})()"""
 
     private fun tapPlayer() {
         val (x, y) = onMain {
@@ -61,15 +83,16 @@ class Video {
         }
     }
 
-    private fun variant(name: String, rules: String, trusted: Boolean = false, url: String = "https://m.youtube.com/watch?v=aqz-KE-bpKQ") {
+    private fun variant(name: String, rules: String, relaxed: Boolean = false, trusted: Boolean = false, url: String = "https://m.youtube.com/watch?v=aqz-KE-bpKQ") {
+        minimal.browser.web.Hooks.relaxed = relaxed
         core.setRulesText(rules)
         core.set("trusted", "youtube.com", if (trusted) true else null)
         app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).setClass(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        for (step in 1..3) {
-            Thread.sleep(12_000)
+        for (step in 1..4) {
+            Thread.sleep(if (step == 1) 14_000 else 7_000)
             report(name, "$step ${eval(look)}")
             screenshot("$name-$step")
-            if (step < 3) tapPlayer()
+            if (step < 4) tapPlayer()
         }
         onMain {
             for (e in app.browser.current!!.current!!.record.log.toList()) if (e.blocked) report(name, "blocked ${e.kind} ${e.url.take(160)} ${e.reason?.text}")
@@ -85,11 +108,16 @@ class Video {
         onMain { app.updateLists(true) { done.countDown() } }
         done.await(180, TimeUnit.SECONDS)
         core.compile()
+        minimal.browser.web.Hooks.script = fake
+        minimal.browser.web.Hooks.video = instrumentation.context.assets.open("video.mp4").readBytes()
+        val search = "https://m.youtube.com/results?search_query=big+buck+bunny"
         variant("default", "")
         variant("autoplay", "no-autoplay: youtube.com false")
+        variant("relaxed", "", relaxed = true)
         variant("unfiltered", "", trusted = true)
-        variant("free", "no-autoplay: youtube.com false", trusted = true)
-        variant("storage", "no-autoplay: youtube.com false\ncookies: youtube.com allow\nstorage: youtube.com allow\n3p-cookies: youtube.com allow", trusted = true)
-        variant("home", "", url = "https://m.youtube.com/results?search_query=big+buck+bunny")
+        variant("search", "", url = search)
+        variant("search-relaxed", "", relaxed = true, url = search)
+        variant("search-autoplay", "no-autoplay: youtube.com false", url = search)
+        variant("search-unfiltered", "", trusted = true, url = search)
     }
 }

@@ -113,7 +113,13 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
         val name = randomName()
         val token = randomName()
         view.addJavascriptInterface(Bridge(core, token, this), name)
+        Hooks.script?.let { WebViewCompat.addDocumentStartJavaScript(view, it, setOf("https://m.youtube.com")) }
         WebViewCompat.addDocumentStartJavaScript(view, core.pageScript(name, token), setOf("*"))
+        @Suppress("ClickableViewAccessibility")
+        view.setOnTouchListener { _, event ->
+            if (Hooks.relaxed && event.actionMasked == android.view.MotionEvent.ACTION_DOWN) settings.mediaPlaybackRequiresUserGesture = false
+            false
+        }
 
         view.webViewClient = Client()
         view.webChromeClient = Chrome()
@@ -269,6 +275,14 @@ class Segment(val tab: Tab, config: Config) : HistoryItem, Bridge.Owner {
     private fun intercept(request: WebResourceRequest): WebResourceResponse? {
         val url = request.url.toString()
         if (!url.isWeb) return null
+        Hooks.video?.let { video ->
+            if (request.url.host?.endsWith("googlevideo.com") == true && request.url.path == "/videoplayback") {
+                android.util.Log.i("BENCH", "videoplayback ${request.method} ${request.requestHeaders["Range"]} ${url.takeLast(60)}")
+                val from = Regex("bytes=(\\d+)-").find(request.requestHeaders["Range"].orEmpty())?.groupValues?.get(1)?.toInt() ?: 0
+                val headers = mapOf("Access-Control-Allow-Origin" to "*", "Accept-Ranges" to "bytes", "Content-Length" to "${video.size - from}", "Content-Range" to "bytes $from-${video.size - 1}/${video.size}")
+                return WebResourceResponse("video/mp4", null, 206, "Partial Content", headers, video.inputStream(from, video.size - from))
+            }
+        }
         if (request.isForMainFrame) return interceptPage(url, request.method)
         val record = recordOf(request.requestHeaders)
         val answer = core.check(record.url, url, request.method, false, request.requestHeaders)
