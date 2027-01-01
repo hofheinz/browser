@@ -128,6 +128,15 @@ class UiTest {
     private fun tap(text: String) = act(text, ACTION_CLICK)
     private fun press(text: String) = act(text, ACTION_LONG_CLICK)
 
+    /** Only what is on the screen can be found. */
+    private fun scrollTo(text: String) = wait("$text below") {
+        find(text) ?: run {
+            nodes().firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            Thread.sleep(500)
+            null
+        }
+    }
+
     /** Where something is on the screen. The page is asked itself, as WebView does not always tell what it contains. */
     private fun inPage(text: String): Rect? {
         val view = onMain { app.browser.current?.takeIf { it.notice == null }?.current?.view?.takeIf { it.isShown } } ?: return null
@@ -648,6 +657,7 @@ class UiTest {
         tap("Rules and permissions of websites")
         tap("Not synchronised")
         wait("the choice") { true.takeIf { "\"group\":\"sites\",\"share\":\"off\"" in core.sharing().toString() } }
+        scrollTo("Turn off")
         tap("Turn off")
         wait("question") { nodes().filter { it.says("Turn off") && it.className == "android.widget.Button" }.firstOrNull()?.performAction(ACTION_CLICK)?.takeIf { it } }
         see("Set up")
