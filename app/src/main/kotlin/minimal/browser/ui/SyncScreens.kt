@@ -57,6 +57,7 @@ class SyncScreen(activity: MainActivity) : ListScreen(activity, activity.getStri
         val name = sync.deviceName(core.device) ?: core.device
         row(name, text(R.string.sync_this_device)) { context.askText(text(R.string.sync_device_name), name) { sync.name(it) } }
         for ((id, time) in core.syncDevices()) row(sync.deviceName(id) ?: id, if (time > 0) time(time) else null)
+        if (sync.isConnected) note(text(R.string.sync_others))
         heading(R.string.security)
         if (sync.isConnected) row(text(R.string.sync_change_password), text(if (working) R.string.sync_connecting else R.string.sync_change_password_note)) { changePassword("") }
         row(text(R.string.sync_turn_off), text(R.string.sync_turn_off_note)) { context.ask(text(R.string.sync_turn_off), R.string.sync_turn_off, text(R.string.sync_turn_off_note)) { sync.turnOff(); update() } }

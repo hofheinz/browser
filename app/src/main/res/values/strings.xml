@@ -370,8 +370,9 @@
     <string name="sync_address">Address</string>
     <string name="sync_connecting">Connecting …</string>
     <string name="sync_not_connected">Not connected so far</string>
-    <string name="sync_created">There was nothing yet, so new encrypted storage was made. On your other devices, enter the same account and the same password for encryption.</string>
-    <string name="sync_joined">Connected with the storage of your other devices.</string>
+    <string name="sync_created">Connected. New encrypted storage was made.</string>
+    <string name="sync_others">For another device, enter the same account and the same password for encryption there.</string>
+    <string name="sync_joined">Connected with your other devices.</string>
     <string name="sync_requests">What was requested, and the answers (without passwords and contents):</string>
     <string name="sync_password">Password for encryption</string>
     <string name="sync_password_note">Everything is encrypted with it before it leaves the device. On the first device, choose one with at least 10 characters that is not the one of the account. On all others, enter the same. Without it, nobody can read the data, not even you.</string>
