@@ -86,7 +86,7 @@ impl App {
         w.asks.front().or_else(|| self.tabs.get(&w.current)?.asks.front())
     }
 
-    fn current_ask_mut(&mut self, window: WindowId) -> Option<&mut Ask> {
+    pub fn current_ask_mut(&mut self, window: WindowId) -> Option<&mut Ask> {
         let w = self.windows.get_mut(&window)?;
         if w.asks.is_empty() { self.tabs.get_mut(&w.current)?.asks.front_mut() } else { w.asks.front_mut() }
     }

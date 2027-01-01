@@ -677,6 +677,82 @@ fn typing_answers_nothing() {
     assert_eq!(b.calls().last(), Some(&"answer 4 Some(\"\")".into()));
 }
 
+/// Pages can open, close and show windows while somebody is typing.
+#[test]
+fn windows_of_pages_do_not_catch_answers() {
+    let b = Bench::new("popups");
+    let camera = |id, view| b.event(Event::Question { id, view, kind: Kind::Permission("camera"), text: "https://a.example".into(), details: String::new() });
+    let answers = || b.calls().iter().filter(|c| c.starts_with("answer")).count();
+    b.keys("i");
+    let new = b.popup(V, "https://a.example/new", Target::Window, true).unwrap();
+    let window = b.app(|a| a.active);
+    assert!(window != W);
+    b.event(Event::WindowActive(window));
+    camera(1, new);
+    b.wait();
+    b.keys_in(window, "y");
+    b.wait();
+    b.keys_in(window, "y");
+    assert_eq!(answers(), 0);
+    b.keys_in(window, "<Escape>");
+    b.wait();
+    b.keys_in(window, "y");
+    assert_eq!(answers(), 1);
+    // The question is in the window behind, which comes to the front when the other one closes.
+    b.keys("<Escape>");
+    camera(2, V);
+    b.wait();
+    b.keys_in(window, "i");
+    b.view(new, ViewEvent::Close);
+    b.event(Event::WindowActive(W));
+    b.keys("y");
+    b.wait();
+    b.keys("y");
+    assert_eq!(answers(), 0);
+    b.keys("<Escape>");
+    b.wait();
+    // Somebody comes back from another program.
+    b.event(Event::WindowActive(W));
+    b.keys("y");
+    assert_eq!(answers(), 0);
+    b.wait();
+    b.keys("y");
+    assert_eq!(answers(), 1);
+    // A window of the user.
+    b.command("open --window https://a.example/mine");
+    let (window, view) = b.app(|a| (a.active, a.windows[&a.active].current));
+    b.event(Event::WindowActive(window));
+    camera(3, view);
+    b.wait();
+    b.keys_in(window, "y");
+    assert_eq!(answers(), 1);
+}
+
+/// Titles cannot lead to other directories, and nothing is replaced without a question.
+#[test]
+fn files_are_not_replaced() {
+    let b = Bench::new("replace");
+    b.view(V, ViewEvent::Title("../config/config".into()));
+    let d = b.directory.join("pages");
+    fs::create_dir(&d).unwrap();
+    let d = d.display();
+    b.command(&format!("save --format=html {d}/{{title}}"));
+    b.command(&format!("print {d}/{{title}}.pdf"));
+    assert_eq!(b.calls(), [format!("save 2 {d}/_config_config Html"), format!("print 2 {d}/_config_config.pdf")]);
+    for (command, call) in [("save --format=html", format!("save 2 {d}/old Html")), ("print", format!("print 2 {d}/old")), ("export", String::new())] {
+        fs::write(format!("{d}/old"), "old").unwrap();
+        for answer in ["n", "y"] {
+            b.command(&format!("{command} {d}/old"));
+            assert!(b.lines().contains(&format!("{d}/old exists already. Replace it?")), "{:?}", b.lines());
+            assert_eq!(fs::read_to_string(format!("{d}/old")).unwrap(), "old");
+            b.wait();
+            b.keys(answer);
+        }
+        assert_eq!(b.calls(), if call.is_empty() { Vec::new() } else { vec![call] });
+    }
+    assert_ne!(fs::read_to_string(format!("{d}/old")).unwrap(), "old");
+}
+
 /// Pages can choose what is copied.
 #[test]
 fn what_is_pasted_is_no_command() {

@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub type Then = Box<dyn FnOnce(&mut App)>;
 type Done = Box<dyn FnOnce(&mut App) + Send>;
@@ -629,6 +629,10 @@ impl App {
         if self.active == window {
             self.active = self.windows.keys().next().copied().unwrap_or(0);
         }
+        // Pages can close windows, and where the keys go then is not up to us.
+        for w in self.windows.values_mut() {
+            w.interrupted = true;
+        }
         self.forget_closed_sites();
     }
 
@@ -685,7 +689,7 @@ impl App {
             }
             Event::WindowActive(w) => {
                 if self.windows.contains_key(&w) {
-                    self.active = w;
+                    self.enter(w);
                 }
             }
             Event::Bar { window, area, line, x, button } => self.clicked(window, area as u8, line, x, button),
@@ -900,6 +904,19 @@ impl App {
         }
     }
 
+    /// A window gets the keys from now on. Pages can cause that, too, by showing another window.
+    fn enter(&mut self, window: WindowId) {
+        let is_other = self.active != window;
+        self.active = window;
+        if let Some(w) = self.windows.get_mut(&window) {
+            w.interrupted |= is_other;
+        }
+        // The pause before an answer begins again.
+        if let Some(ask) = self.current_ask_mut(window).filter(|a| a.since.is_some()) {
+            ask.since = Some(Instant::now());
+        }
+    }
+
     fn interrupt_hints(&mut self, window: WindowId) {
         if let Some(w) = self.windows.get_mut(&window).filter(|w| w.hints.is_some()) {
             w.interrupted = true;
@@ -917,7 +934,9 @@ impl App {
         if self.quitting || !self.windows.contains_key(&window) {
             return true;
         }
-        self.active = window;
+        if self.active != window {
+            self.enter(window);
+        }
         let is_text = matches!(key.name, Name::Char(_)) && !key.ctrl && !key.alt && !key.meta;
         let mut mode = self.mode(window);
         if self.choices(window).is_some() {
@@ -1086,7 +1105,10 @@ impl Handler for Shell {
         let window = app.tabs.get(&view)?.window;
         let window = if target == Target::Window && user {
             let private = app.windows[&window].private;
-            app.open_window(private)
+            let new = app.open_window(private);
+            // Somebody could be typing into the page that has opened it.
+            app.windows.get_mut(&new).expect("just opened").interrupted = true;
+            new
         } else {
             window
         };

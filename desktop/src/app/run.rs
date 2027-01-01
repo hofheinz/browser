@@ -10,7 +10,7 @@ use crate::programs::Program;
 use browser_core::store::Change;
 use browser_core::{bookmarks, host, switches};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 type Result<T = ()> = std::result::Result<T, String>;
@@ -294,9 +294,14 @@ impl App {
             "import" => self.import(rest, call.is("replace"))?,
             "export" => {
                 let path = config::resolve(rest, None);
-                let text = self.guard.engine.store().export();
-                config::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
-                self.message(format!("written to {}", path.display()));
+                self.ask_replace(w, path, |app, path| {
+                    let Some(path) = path else { return };
+                    let text = app.guard.engine.store().export();
+                    match config::write(&path, text.as_bytes()) {
+                        Ok(()) => app.message(format!("written to {}", path.display())),
+                        Err(e) => app.error(format!("{}: {e}", path.display())),
+                    }
+                });
             }
 
             // Bookmarks.
@@ -507,23 +512,24 @@ impl App {
         };
         if !call.rest.is_empty() {
             let path = std::path::absolute(config::resolve(&call.rest, None)).map_err(|e| e.to_string())?;
-            self.backend.save(view, &path.display().to_string(), format);
-            self.message(format!("saving to {}", path.display()));
+            self.ask_replace(w, path, move |app, path| app.save_to(view, path, format));
             return Ok(());
         }
         let name: String = self.tabs[&view].name().chars().map(|c| if c == '/' || c.is_control() { '_' } else { c }).take(100).collect();
         let end = if format == SaveFormat::Mhtml { "mhtml" } else { "html" };
         // The name is from the page, so it is not put into a command.
-        let path = config::resolve(self.set("download.directory"), None).join(super::data::file_name(&format!("{name}.{end}")));
-        self.ask_path(w, "", "save the page as", &path, move |app, path| {
-            if let Some(path) = path
-                && app.tabs.contains_key(&view)
-            {
-                app.backend.save(view, &path.display().to_string(), format);
-                app.message(format!("saving to {}", path.display()));
-            }
-        });
+        let path = config::resolve(self.set("download.directory"), None).join(language::file_name(&format!("{name}.{end}")));
+        self.ask_path(w, "", "save the page as", &path, move |app, path| app.save_to(view, path, format));
         Ok(())
+    }
+
+    fn save_to(&mut self, view: ViewId, path: Option<PathBuf>, format: SaveFormat) {
+        if let Some(path) = path
+            && self.tabs.contains_key(&view)
+        {
+            self.backend.save(view, &path.display().to_string(), format);
+            self.message(format!("saving to {}", path.display()));
+        }
     }
 
     fn print(&mut self, w: WindowId, file: &str) -> Result {
@@ -534,7 +540,13 @@ impl App {
         }
         let path = if file.is_empty() { self.paths.runtime.join(format!("print-{}.pdf", crate::random_hex())) } else { config::resolve(file, None) };
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
-        self.backend.print(view, &path.display().to_string());
+        self.ask_replace(w, path, move |app, path| {
+            if let Some(path) = path
+                && app.tabs.contains_key(&view)
+            {
+                app.backend.print(view, &path.display().to_string());
+            }
+        });
         Ok(())
     }
 

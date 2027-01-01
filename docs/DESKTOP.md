@@ -196,8 +196,8 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
   asked for. Answers last for the visit, or are kept as switches of the site.
 - **Questions cannot be answered by accident**, as a page knows when somebody is typing and could choose
   the moment. While keys go to the page (insert mode) or to hints, they never answer a question. It waits
-  until Escape is pressed or it is clicked. The same holds if the page itself has ended this, by loading another one
-  or closing its tab, as whoever is typing may not have noticed. Keys also do not count until half a second without
+  until Escape is pressed or it is clicked. The same holds if a page may have ended this, by loading another one,
+  or by opening, closing or showing a window, as whoever is typing may not have noticed. Keys also do not count until half a second without
   any other has passed, and answers that last (*always*, *never*) need Shift. Exceptions are the page's own
   dialogs, for which the page is waiting, too.
 - **Every question of a page says who asks**, also if the page has no address of its own. Only those of the
@@ -208,6 +208,8 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
   that is pasted into the prompt, as pages can change what is copied: `;;` loses one of its semicolons, for example, and
   where a command, an option or a script is expected, nothing can be pasted, unless `prompt.paste-commands` is
   set. `javascript:` only runs if it is typed or a bookmark, and not if it is pasted or a link.
+  In the name of a file, as in `save ~/pages/{title}`, a value cannot lead to another directory, and existing files
+  are only replaced after a question.
 - Errors in certificates are explained. Going on is possible until the browser ends, never for good, and
   not at all where the site demands encryption.
 - No visited pages are recorded, unless `history.days` is set. The cache is in memory only. The browser's own

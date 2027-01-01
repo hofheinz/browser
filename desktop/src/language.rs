@@ -4,7 +4,7 @@
 //! accepts is described in [`crate::commands`], and only that decides how its words are read: some
 //! commands take the rest of their text as it is.
 
-use crate::commands::{self, Definition, Rest};
+use crate::commands::{self, Definition, Hint, Rest};
 use std::collections::BTreeMap;
 
 /// Values for `{name}`.
@@ -42,10 +42,14 @@ impl Word {
     }
 }
 
+fn is_in_name(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.')
+}
+
 /// The name in a text that begins with `{name}`.
 fn variable(text: &str) -> Option<&str> {
     let name = &text[1..text.find('}')?];
-    let valid = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.'));
+    let valid = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(is_in_name);
     valid.then_some(name)
 }
 
@@ -98,13 +102,21 @@ pub fn is_invisible(c: char) -> bool {
     matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// A name that cannot lead to another directory, and is not hidden.
+pub fn file_name(name: &str) -> String {
+    // Some characters are invisible, or change the order of the others: "exe.pdf" could be "fdp.exe".
+    let bad = |c: char| c == '/' || c.is_control() || is_invisible(c);
+    let name = name.replace(bad, "_");
+    let name = name.trim().trim_start_matches('.');
+    if name.is_empty() { "download".into() } else { name.chars().take(150).collect() }
+}
+
 /// Keeps anything from being read as `{name}`, also together with what follows.
 fn without_variables(text: &str) -> String {
-    let is_name = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.');
     let mut result = String::new();
     for (i, c) in text.char_indices() {
         result.push(c);
-        if c == '{' && (variable(&text[i..]).is_some() || text[i + 1..].chars().all(is_name)) {
+        if c == '{' && (variable(&text[i..]).is_some() || text[i + 1..].chars().all(is_in_name)) {
             result.push(' ');
         }
     }
@@ -119,7 +131,12 @@ enum Place {
     /// A word, possibly in quotes.
     Word { quote: Option<char>, could_be_option: bool },
     /// A text that is taken as it is, after this part of it.
-    Text { before: String, options: bool },
+    Text { before: String, options: bool, is_file: bool },
+}
+
+/// Whether the text of a command is the path of a file.
+fn is_file(d: &Definition) -> bool {
+    matches!(d.rest, Rest::Text { hint: Hint::File, .. })
 }
 
 /// Where a value would be that was added to this text. Reads like [`parse`].
@@ -233,7 +250,7 @@ fn place(text: &str, aliases: &BTreeMap<String, String>) -> Place {
         if is_later || is_script(left) {
             return Place::Code;
         }
-        return Place::Text { before: left.into(), options: !options_end };
+        return Place::Text { before: left.into(), options: !options_end, is_file: is_file(d) };
     }
 }
 
@@ -248,6 +265,10 @@ pub fn value(text: &str, value: &str, aliases: &BTreeMap<String, String>) -> Opt
         if c != ';' || !clean.ends_with(';') {
             clean.push(c);
         }
+    }
+    // Nor the end of a name that has begun before.
+    if text.rfind('{').is_some_and(|i| text[i + 1..].chars().all(is_in_name)) {
+        clean.retain(|c| c != '}');
     }
     let ends = |c: char| c == ';' || c.is_whitespace();
     match place {
@@ -265,7 +286,7 @@ pub fn value(text: &str, value: &str, aliases: &BTreeMap<String, String>) -> Opt
                 Some(_) => word.replace('\\', "\\\\").replace('"', "\\\"").replace('{', "\\{"),
             })
         }
-        Place::Text { before, options } => {
+        Place::Text { before, options, .. } => {
             let is_script = |text: &str| is_script(&format!("{before}{text}"));
             let whole = shown.trim();
             let mut rest = match address(whole) {
@@ -302,6 +323,11 @@ pub fn is_harmless(text: &str) -> bool {
     !text.contains(char::is_control) && separator(text).is_none() && !text.match_indices('{').any(|(i, _)| variable(&text[i..]).is_some())
 }
 
+/// A value as a part of a path: only a name there, unless it is a path of the browser itself.
+fn in_path(name: &str, value: String) -> String {
+    if name == "config" { value } else { file_name(&value) }
+}
+
 /// Replaces variables in a text that will be read as commands once more, so that every value is
 /// only ever a value there. Where none may be, the name stays.
 fn insert(text: &str, variables: Variables, aliases: &BTreeMap<String, String>) -> String {
@@ -311,7 +337,10 @@ fn insert(text: &str, variables: Variables, aliases: &BTreeMap<String, String>) 
         result += &rest[..at];
         rest = &rest[at..];
         let length = variable(rest).map_or(1, |name| name.len() + 2);
-        let inserted = variable(rest).and_then(variables).and_then(|v| value(&result, &v, aliases));
+        // As part of a path, a value cannot lead elsewhere.
+        let is_path = matches!(place(&result, aliases), Place::Text { is_file: true, .. });
+        let found = variable(rest).and_then(|name| variables(name).map(|v| if is_path { in_path(name, v) } else { v }));
+        let inserted = found.and_then(|v| value(&result, &v, aliases));
         result += inserted.as_deref().unwrap_or(&rest[..length]);
         rest = &rest[length..];
     }
@@ -449,6 +478,7 @@ impl Call {
         let is_later = matches!(self.definition.name, "set" | "cycle") && arguments.first().is_some_and(|name| crate::settings::is_template(name));
         let mut rest = match self.definition {
             d if d.name == "prompt" => insert(&self.rest, variables, aliases),
+            d if is_file(d) => expand(&self.rest, &|name| variables(name).map(|v| in_path(name, v))),
             d if d.rest.expands() && !is_later => expand(&self.rest, variables),
             _ => self.rest.clone(),
         };
@@ -600,6 +630,8 @@ mod tests {
             "link" => Some("https://a.example/?{url};;'#a".into()),
             "lines" => Some("a\n;; quit".into()),
             "colon" => Some("script:alert(1)".into()),
+            "path" => Some("../../.profile".into()),
+            "config" => Some("/home/me/config".into()),
             "title-option" => Some("; --url=https://evil.example My Bank".into()),
             _ => None,
         }
@@ -635,6 +667,7 @@ mod tests {
     fn values_never_become_syntax() {
         assert_eq!(split("mpv {url} {title}"), ["mpv", "https://a.example/?q=x y", "it's \"here\" ;; quit"]);
         assert_eq!(split("'{url}' \"{unknown}\" {} {Url} \\{url}"), ["{url}", "{unknown}", "{}", "{Url}", "{url}"]);
+        assert_eq!(read("save --format=html ~/pages/{path}"), ["save format=html [] \"~/pages/_.._.profile\""]);
         assert_eq!(read("message {title}"), ["message [] \"it's \\\"here\\\" ;; quit\""]);
     }
 
@@ -657,6 +690,9 @@ mod tests {
             ("prompt open java{colon}", "open javaalert(1)"),
             ("prompt open {lines}", "open a ; quit"),
             ("prompt set start-page {lines}", "set start-page a ; quit"),
+            ("prompt print ~/pages/{path}.pdf", "print ~/pages/_.._.profile.pdf"),
+            ("prompt repeat 1 save {path}", "repeat 1 save _.._.profile"),
+            ("prompt source {config}", "source /home/me/config"),
             ("prompt bookmark-add {title-option}", "bookmark-add -- --url=https://evil.example My Bank"),
             ("prompt bookmark-add --folder {title-option} T", "bookmark-add --folder '--url=https://evil.example My Bank' T"),
             ("prompt bookmark-add --folder={title} T", "bookmark-add --folder=\"it's \\\"here\\\" ; quit\" T"),
@@ -701,7 +737,7 @@ mod tests {
         let before = [
             "open ", "open --tab ", "open -- ", "open a", "open a ;", "open java", "open -", "open 'a ", "n ", "both ", "back ;; n ", "repeat 2 open ", "repeat ", "bind ,x open ", "bind ,x back ;; play ", "bind --mode ",
             "bind --mode=", "alias z later 1 bookmark-add ", "bookmark-add --folder ", "bookmark-add --folder='", "bookmark-add --folder 'x' ", "spawn a ", "spawn a \"", "spawn a 'x", "spawn a --x=", "spawn -m a b", "play ",
-            "play -- ", "hint links spawn a ", "scroll ", "tab-move ", "set start-page ", "set --save ", "site -k camera ", "message ", "find ", "prompt open ", "prompt spawn a ", "spawn a {url} ", "open {url} {url}",
+            "play -- ", "hint links spawn a ", "scroll ", "tab-move ", "set start-page ", "set --save ", "site -k camera ", "message ", "find ", "prompt open ", "prompt spawn a ", "spawn a {url} ", "open {", "message a {cli", "spawn a {tit", "print ", "open {url} {url}",
         ];
         let after = ["", " ", " y", " ;; back", "{", "}", ";", "'", "\""];
         // What a command does, without the values themselves.

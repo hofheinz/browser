@@ -100,7 +100,7 @@ impl App {
     // ---- Downloads ----
 
     pub fn new_download(&mut self, id: u64, view: ViewId, size: Option<u64>, url: &str, name: &str) {
-        let name = file_name(name);
+        let name = crate::language::file_name(name);
         let directory = config::resolve(self.set("download.directory"), None);
         let path = unused(&directory.join(&name));
         let window = self.tabs.get(&view).map_or(self.active, |t| t.window);
@@ -129,14 +129,19 @@ impl App {
             let path = config::resolve(&answer, None);
             let path = if path.is_dir() { path.join(name) } else { path };
             let path = std::path::absolute(&path).unwrap_or(path);
-            // Also if it only leads to something that does not exist.
-            if path.symlink_metadata().is_err() {
-                return then(app, Some(path));
-            }
-            let choice = super::line::choice(&[('y', "yes", ""), ('n', "no", "no")]);
-            app.ask(Err(window), "", &format!("{} exists already. Replace it?", path.display()), choice, "", move |app, answer| {
-                then(app, answer.filter(|a| a != "no").map(|_| path));
-            });
+            app.ask_replace(window, path, then);
+        });
+    }
+
+    /// Asks first if there is such a file already.
+    pub fn ask_replace(&mut self, window: WindowId, path: PathBuf, then: impl FnOnce(&mut App, Option<PathBuf>) + 'static) {
+        // Also if it only leads to something that does not exist.
+        if path.symlink_metadata().is_err() {
+            return then(self, Some(path));
+        }
+        let choice = super::line::choice(&[('y', "yes", ""), ('n', "no", "no")]);
+        self.ask(Err(window), "", &format!("{} exists already. Replace it?", path.display()), choice, "", move |app, answer| {
+            then(app, answer.filter(|a| a != "no").map(|_| path));
         });
     }
 
@@ -507,15 +512,6 @@ pub fn refuse_visited_links(directory: &Path) -> std::io::Result<()> {
     fs::create_dir_all(directory.join("Visited Links"))
 }
 
-/// A name that cannot lead to another directory, and is not hidden.
-pub fn file_name(name: &str) -> String {
-    // Some characters are invisible, or change the order of the others: "exe.pdf" could be "fdp.exe".
-    let bad = |c: char| c == '/' || c.is_control() || crate::language::is_invisible(c);
-    let name = name.replace(bad, "_");
-    let name = name.trim().trim_start_matches('.');
-    if name.is_empty() { "download".into() } else { name.chars().take(150).collect() }
-}
-
 /// The same path, or with a number if there is such a file.
 fn unused(path: &Path) -> PathBuf {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
@@ -723,6 +719,7 @@ impl Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language::file_name;
 
     #[test]
     fn names_of_files() {
