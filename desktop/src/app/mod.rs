@@ -23,7 +23,7 @@ use crate::guard::{self, Guard, Step, is_web};
 use crate::keys::{self, Key, Mode, Name, Outcome, Typed};
 use crate::settings;
 use line::{Ask, Prompt};
-use page::Hints;
+use page::{Filling, Hints};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
@@ -190,8 +190,7 @@ pub struct App {
     held: bool,
     /// The keys that commands are typing right now.
     typing: Vec<String>,
-    /// The form that is being filled in, and how many fields it has for that.
-    filling: Option<(u64, u64)>,
+    filling: Option<Filling>,
     messages: VecDeque<(u64, String)>,
     /// What a caller from outside gets to read.
     output: Option<Answer>,

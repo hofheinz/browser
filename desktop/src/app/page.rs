@@ -19,6 +19,13 @@ pub struct Label {
     is_editable: bool,
 }
 
+/// A form that is being filled in.
+pub struct Filling {
+    id: u64,
+    all: Option<u64>,
+    done: Option<u64>,
+}
+
 pub struct Hints {
     view: ViewId,
     frames: Rc<Vec<Frame>>,
@@ -372,10 +379,11 @@ impl App {
                 return app.error("The page has changed in the meantime, so nothing was filled in.");
             }
             let id = app.number();
+            app.filling = Some(Filling { id, all: None, done: None });
             let how = json!({"letters": app.config.settings.is("form.typing"), "delay": app.config.settings.number("form.delay") as u64});
             app.ask_page(view, frame, &format!("br.fill({}, {id}, {how})", json!(fields)), move |app, found| {
                 match read(found).as_u64() {
-                    Some(n) if n > 0 => app.filling = Some((id, n)),
+                    Some(n) if n > 0 => app.fills(id, |f| f.all = Some(n)),
                     _ => return app.error("None of the fields fits to this page."),
                 }
                 if let (Some(tab), Some(id)) = (app.tabs.get_mut(&view), entry_id) {
@@ -401,9 +409,16 @@ impl App {
 
     /// Some of the fields that were to be filled in could be.
     pub fn filled(&mut self, data: &Value) {
-        let Some((_, all)) = self.filling.filter(|(id, _)| data[0] == *id) else { return };
+        self.fills(data[0].as_u64().unwrap_or(0), |f| f.done = Some(data[1].as_u64().unwrap_or(0)));
+    }
+
+    /// How many fields there are, and how many were filled in, can arrive in any order.
+    fn fills(&mut self, id: u64, change: impl FnOnce(&mut Filling)) {
+        let Some(f) = self.filling.as_mut().filter(|f| f.id == id) else { return };
+        change(f);
+        let (Some(all), Some(done)) = (f.all, f.done) else { return };
         self.filling = None;
-        match data[1].as_u64().unwrap_or(0) {
+        match done {
             n if n == all => self.message(format!("filled {n} field{}", if n == 1 { "" } else { "s" })),
             n => self.error(format!("Only {n} of {all} fields could be filled in.")),
         }
