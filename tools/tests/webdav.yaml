@@ -1,4 +1,4 @@
-# Settings of WsgiDAV for app/src/test/kotlin/minimal/browser/SyncTest.kt:
+# Settings of WsgiDAV for android/app/src/test/kotlin/minimal/browser/SyncTest.kt:
 #     wsgidav --config tools/tests/webdav.yaml --root <empty directory>
 host: localhost
 port: 8099

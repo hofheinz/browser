@@ -6,13 +6,13 @@ set -euo pipefail
 out=$1
 sdk=${ANDROID_HOME:?}
 adb=$sdk/platform-tools/adb
-name=$(sed -n 's/^ *applicationId = "\(.*\)"$/\1/p' app/build.gradle.kts)
+name=$(sed -n 's/^ *applicationId = "\(.*\)"$/\1/p' android/app/build.gradle.kts)
 port=8123
 
 key=$RUNNER_TEMP/test.keystore
 keytool -genkeypair -keystore "$key" -storepass android -alias test -keyalg EC -validity 10 -dname CN=test 2>/dev/null
 signer=$(ls "$sdk"/build-tools/*/apksigner | sort -V | tail -1)
-"$signer" sign --ks "$key" --ks-pass pass:android --out "$out/release.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+"$signer" sign --ks "$key" --ks-pass pass:android --out "$out/release.apk" android/app/build/outputs/apk/release/app-release-unsigned.apk
 
 mkdir -p "$RUNNER_TEMP/www"
 cat >"$RUNNER_TEMP/www/page.html" <<'PAGE'

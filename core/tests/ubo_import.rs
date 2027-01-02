@@ -5,7 +5,7 @@ use browser_core::store::{Decision, Store};
 
 #[test]
 fn accepts_converted_backup() {
-    let file = include_str!("../../testdata/ubo_import.records.jsonl");
+    let file = include_str!("../testdata/ubo_import.records.jsonl");
     let mut store = Store::new("test");
     let summary = store.import(file, false, false, 1_798_740_000_000).unwrap();
     assert_eq!(summary.errors, Vec::<String>::new());

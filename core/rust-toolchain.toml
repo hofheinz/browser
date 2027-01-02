@@ -1,6 +1,5 @@
-# Fixed, so that everyone gets the same program from the same sources.
+# Fixed, so that everyone gets the same result from the same sources.
 [toolchain]
 channel = "1.100.1"
 components = ["clippy"]
-targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
 profile = "minimal"

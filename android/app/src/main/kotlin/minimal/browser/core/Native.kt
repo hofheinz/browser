@@ -1,6 +1,6 @@
 package minimal.browser.core
 
-/** The library built from core/browser-jni. Everything is passed as bytes, texts in UTF-8. */
+/** The library built from android/jni. Everything is passed as bytes, texts in UTF-8. */
 internal object Native {
     init {
         System.loadLibrary("browser_jni")

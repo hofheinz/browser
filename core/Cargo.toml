@@ -1,16 +1,33 @@
-[workspace]
-members = ["browser-core", "browser-jni"]
-resolver = "2"
-
-[workspace.package]
+[package]
+name = "browser-core"
+description = "Platform-neutral core: site rules, content filtering, record store, encrypted sync format"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-only"
 publish = false
 
-[profile.release]
-opt-level = 3
-lto = true
-codegen-units = 1
-panic = "unwind"
-strip = "symbols"
+# For its own tests. Each program that contains it has a workspace with its own Cargo.lock.
+[workspace]
+
+[dependencies]
+addr = { version = "0.15", default-features = false, features = ["psl"] }
+idna = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+base64 = "0.23"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+hkdf = "0.13"
+sha2 = { version = "0.11", default-features = false }
+zeroize = "1"
+getrandom = "0.4"
+miniz_oxide = "0.9"
+unicode-normalization = "0.1"
+roxmltree = "0.21.3"
+
+[dependencies.adblock]
+version = "0.14"
+default-features = false
+# Not "single-thread": WebView asks from several threads.
+features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"]

@@ -10,7 +10,7 @@ fn strings(v: &Value) -> Vec<&str> {
 
 #[test]
 fn matches_ubo() {
-    let cases: Vec<Value> = serde_json::from_str(include_str!("../../testdata/ubo_rules.json")).unwrap();
+    let cases: Vec<Value> = serde_json::from_str(include_str!("../testdata/ubo_rules.json")).unwrap();
     let (mut checked, mut decided) = (0, 0);
     for case in &cases {
         let mut rules = RuleSet::default();

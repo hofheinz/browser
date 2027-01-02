@@ -1,4 +1,4 @@
-// Tests core/browser-core/resources/page.js in desktop Chromium, with a simulated app.
+// Tests core/resources/page.js in desktop Chromium, with a simulated app.
 //
 //     node --test tools/tests/page.test.mjs      (needs `playwright` or `playwright-core`)
 import assert from 'node:assert';
@@ -12,7 +12,7 @@ const { chromium } = (() => {
     try { return require('playwright'); } catch { return require('playwright-core'); }
 })();
 
-const SCRIPT = readFileSync(new URL('../../core/browser-core/resources/page.js', import.meta.url), 'utf8')
+const SCRIPT = readFileSync(new URL('../../core/resources/page.js', import.meta.url), 'utf8')
     .replaceAll('@BRIDGE@', 'theBridge').replace('@PART@', 'all')
     .replace('@SCRIPTLETS@', () => 'function setX(v){window.x=v} function bad(){throw 1} return {setX,bad};');
 

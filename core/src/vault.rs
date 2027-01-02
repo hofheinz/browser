@@ -503,7 +503,7 @@ mod tests {
     /// `tools/dev/check_vault.py`.
     #[test]
     fn matches_the_test_vector() {
-        let v: serde_json::Value = serde_json::from_str(include_str!("../../testdata/vault.json")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(include_str!("../testdata/vault.json")).unwrap();
         let text = |k: &str| v[k].as_str().unwrap();
         let vault = Vault::open(&v["vault"].to_string(), text("password")).unwrap();
         assert_eq!(*vault.to_key(), text("key"));
@@ -528,6 +528,6 @@ mod tests {
             "file": BASE64_URL_SAFE_NO_PAD.encode(vault.seal(DEVICE, 42, &snapshot)),
             "snapshot": snapshot,
         });
-        std::fs::write("../testdata/vault.json", serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+        std::fs::write("testdata/vault.json", serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
     }
 }

@@ -4,7 +4,7 @@ on:
   push:
     branches: ["main", "claude/**"]
     # The browser for Linux has its own workflow.
-    paths-ignore: ["desktop/**", "docs/**", ".github/workflows/desktop.yml", ".github/scripts/alpine.sh", ".github/scripts/release_desktop.sh"]
+    paths-ignore: ["desktop/**", "docs/**", "**.md", ".github/workflows/desktop.yml", ".github/scripts/alpine.sh", ".github/scripts/release_desktop.sh"]
   pull_request:
   schedule:
     # WebView updates itself, so the assumptions are checked even if the code does not change.
@@ -31,6 +31,8 @@ jobs:
         working-directory: core
       - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: core
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: android/jni
       - run: python3 -m unittest discover -s tools/tests
       - run: |
           pip install --only-binary=:all: pynacl==1.6.2
@@ -64,14 +66,14 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ hashFiles('**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
-            core/target
-          key: rust-android-${{ hashFiles('core/Cargo.lock', 'core/rust-toolchain.toml') }}
-      - run: ./gradlew --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:assembleRelease
+            android/jni/target
+          key: rust-android-${{ hashFiles('android/jni/Cargo.lock', 'android/jni/rust-toolchain.toml') }}
+      - run: android/gradlew -p android --console=plain -Pabis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug :app:assembleRelease
       - if: matrix.name == 'android-37'
         run: |
           pip install --only-binary=:all: wsgidav==4.4.1 cheroot==11.1.2 radicale==3.9.4
@@ -79,7 +81,7 @@ jobs:
           wsgidav --config tools/tests/webdav.yaml --root "$RUNNER_TEMP/dav" >"$RUNNER_TEMP/dav.log" 2>&1 &
           radicale --config tools/tests/calendar.ini --storage-filesystem-folder "$RUNNER_TEMP/calendars" >"$RUNNER_TEMP/calendars.log" 2>&1 &
           timeout 30 sh -c 'until curl -s -o /dev/null http://localhost:8099/ && curl -s -o /dev/null http://localhost:8098/; do sleep 1; done'
-          ./gradlew --console=plain -Pabis=x86_64 -Pwebdav=http://localhost:8099/ -Pcaldav=http://localhost:8098/ :app:testDebugUnitTest
+          android/gradlew -p android --console=plain -Pabis=x86_64 -Pwebdav=http://localhost:8099/ -Pcaldav=http://localhost:8098/ :app:testDebugUnitTest
       - env:
           # WebView 109 cannot do everything that the app needs.
           COMPLETE: ${{ matrix.name != 'android-33' && 1 || 0 }}

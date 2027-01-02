@@ -27,7 +27,7 @@ MIRRORED = {"back", "forward", "tab_next", "tab_prev", "open_in", "reopen"}
 SCALES = {"js": 1.7}
 
 source = pathlib.Path(sys.argv[1])
-target = pathlib.Path(__file__).parents[2] / "app/src/main/res/drawable"
+target = pathlib.Path(__file__).parents[2] / "android/app/src/main/res/drawable"
 target.mkdir(exist_ok=True)
 for name, symbol in ICONS.items():
     svg = (source / f"{symbol}.svg").read_text()

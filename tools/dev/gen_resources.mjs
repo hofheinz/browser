@@ -1,7 +1,7 @@
 // Collects uBlock Origin's scriptlets and redirect resources into one file for the filter engine.
 //
 //   git clone --depth 1 --branch 1.78.2 https://github.com/gorhill/uBlock ubo
-//   node tools/dev/gen_resources.mjs ubo > core/browser-core/resources/ubo.json
+//   node tools/dev/gen_resources.mjs ubo > core/resources/ubo.json
 //
 // Output: JSON array of adblock-rust "Resource" objects.
 

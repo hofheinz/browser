@@ -10,7 +10,7 @@ import java.io.FileNotFoundException
 
 /**
  * Folders that the user has chosen. The core reads and writes them as if they were on a server, see
- * `Folder` in core/browser-core/src/storage.rs. All other requests go to [web].
+ * `Folder` in core/src/storage.rs. All other requests go to [web].
  */
 class Folder(private val resolver: ContentResolver, private val web: Http) : Http {
     override fun send(request: ByteArray): ByteArray {

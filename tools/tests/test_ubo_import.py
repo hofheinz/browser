@@ -11,7 +11,7 @@ sys.path.insert(0, str(HERE.parent))
 import ubo_import  # noqa: E402
 
 BACKUP = (HERE / "ubo_backup.json").read_text(encoding="utf-8")
-# Also read by core/browser-core/tests/ubo_import.rs, which checks that the core accepts it.
+# Also read by core/tests/ubo_import.rs, which checks that the core accepts it.
 EXPECTED = HERE.parents[1] / "core/testdata/ubo_import.records.jsonl"
 
 

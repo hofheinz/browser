@@ -7,6 +7,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-browser-core = { path = "../../core/browser-core" }
+browser-core = { path = "../../core" }
 browser-manual = { path = "../manual" }
 serde_json = { version = "1", features = ["preserve_order"] }

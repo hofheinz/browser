@@ -10,7 +10,7 @@ A web browser controlled by commands, keys and a text file, like qutebrowser. Th
 - Dark pages, with one of two small style sheets and rules of your own
 - Any password manager, through two commands
 - Encrypted synchronisation of bookmarks, rules and filters with other computers and the
-  [Android app](../README.md)
+  [Android app](../android/README.md)
 
 **Status: new.** It is tested automatically on Alpine edge, but has hardly been used by people yet.
 
@@ -30,7 +30,7 @@ Every setting and command is explained in the manual, which is installed as manp
 | [browser-sync(7)](manual/browser-sync.7.md) | Synchronisation |
 | [browser-bookmarks(1)](manual/browser-bookmarks.1.md) | The program for bookmarks |
 
-[docs/DESKTOP.md](../docs/DESKTOP.md) explains how the browser works inside, and its limits.
+[DESIGN.md](DESIGN.md) explains how the browser works inside, and its limits.
 
 ## Installing
 

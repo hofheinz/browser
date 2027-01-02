@@ -1,8 +1,8 @@
-# Desktop browser: design
+# Browser for Linux: design
 
-How to install and use it is in [desktop/README.md](../desktop/README.md). This is about how it works, and
-why. Priorities, in order: secure (which includes
-privacy), configurable, minimal. The Android app is described in [DESIGN.md](DESIGN.md).
+How to install and use it is in [README.md](README.md). This is about how it works, and why. Priorities, in order:
+secure (which includes privacy), configurable, minimal. The app for Android is described in
+[android/DESIGN.md](../android/DESIGN.md).
 
 ## 1. Engine
 
@@ -39,7 +39,7 @@ desktop/                 a Cargo workspace of its own, with its own version, tag
   bookmarks/             the program browser-bookmarks
   packaging/             the package for Alpine
   tests/engine.rs        tests of the whole program with the real engine
-core/browser-core/       rules, filters, bookmarks, synchronisation: shared with Android
+core/                    rules, filters, bookmarks, synchronisation: shared with Android
 ```
 
 Another engine needs another directory next to `qt`. The logic is tested with a pretended engine that
@@ -380,7 +380,7 @@ or a page that adds the attribute `name` to a field, does not make old entries w
 `desktop/packaging/build.sh` builds the packages for Alpine: the browser, and its manpages and licences. The workflow `desktop.yml` does the same in a
 container with Alpine edge, installs the result, and tests it with Alpine's QtWebEngine and its sandbox: when
 `desktop/` or `core/` have changed, and every week, as Alpine changes as well. Versions are tags of the form
-`desktop-v0.1.0`, independent of those of the Android app. See [RELEASING.md](RELEASING.md).
+`desktop-v0.1.0`, independent of those of the Android app. See [RELEASING.md](../docs/RELEASING.md).
 
 The pages in `desktop/manual` are the only explanation of settings, commands and so on: the program
 `browser-manual` makes manpages of them when the package is built, and the browser shows the same text on its own pages

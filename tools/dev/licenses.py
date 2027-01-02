@@ -36,7 +36,7 @@ Material Symbols: Copyright Google LLC. Apache 2.0
 """
 # Result, workspace, its packages, target, and what is not from crates.io.
 PROGRAMS = [
-    ("app/src/main/assets/licenses.txt", "core", ["browser-jni"], "aarch64-linux-android", COMMON + ANDROID),
+    ("android/app/src/main/assets/licenses.txt", "android/jni", ["browser-jni"], "aarch64-linux-android", COMMON + ANDROID),
     # Qt, curl and zlib are packages of the distribution.
     ("desktop/packaging/licenses.txt", "desktop", ["browser", "browser-bookmarks"], "x86_64-unknown-linux-musl", COMMON),
 ]

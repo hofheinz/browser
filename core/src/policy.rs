@@ -304,7 +304,7 @@ impl<'a> Incoming<'a> {
             .unwrap_or(self.page)
     }
 
-    /// Types the request can have, most likely first. See `docs/DESIGN.md` for the measurements
+    /// Types the request can have, most likely first. See `android/DESIGN.md` for the measurements
     /// this is based on.
     pub fn kinds(&self) -> Vec<RequestType> {
         use RequestType::*;

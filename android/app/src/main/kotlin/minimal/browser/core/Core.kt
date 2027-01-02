@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 /** The message is meant for the user. */
 class CoreException(message: String) : Exception(message)
 
-/** What the settings mean for a page. See `PagePlan` in core/browser-core/src/policy.rs. */
+/** What the settings mean for a page. See `PagePlan` in core/src/policy.rs. */
 data class PagePlan(
     val trusted: Boolean,
     val host: String,

@@ -37,8 +37,8 @@ done
 "$adb" logcat -G 16M
 "$adb" logcat -c
 status=0
-apk=app/build/outputs/apk
-name=$(sed -n 's/^ *applicationId = "\(.*\)"$/\1/p' app/build.gradle.kts)
+apk=android/app/build/outputs/apk
+name=$(sed -n 's/^ *applicationId = "\(.*\)"$/\1/p' android/app/build.gradle.kts)
 "$adb" install -g -r "$apk/debug/app-debug.apk"
 "$adb" install -g -r "$apk/androidTest/debug/app-debug-androidTest.apk"
 timeout 1200 "$adb" shell am instrument -w ${TEST_ARGS:-} \

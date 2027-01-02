@@ -1,6 +1,6 @@
-# Design
+# Browser for Android: design
 
-This is about the app for Android and the shared core. For Linux, see [DESKTOP.md](DESKTOP.md).
+This is about the app and the shared core. For Linux, see [desktop/DESIGN.md](../desktop/DESIGN.md).
 
 Status: agreed and mostly built; section 9 lists what is missing. Priorities, in order: secure,
 configurable, minimal.
@@ -429,11 +429,11 @@ read it while a page of that site is open, so it could never be complete.
 ## 8. Structure
 
 ```
-core/browser-core/   Rust: rules, filter engine, records, merge, encryption, storage (no Android code)
-core/browser-jni/    Interface to Java
-app/                 Kotlin: WebViews (web/), interface (ui/), everything else
-tools/               ubo_import.py, tests, development scripts
-docs/                DESIGN.md, FORMAT.md
+core/          Rust: rules, filter engine, records, merge, encryption, storage (no Android code)
+android/app/   Kotlin: WebViews (web/), interface (ui/), everything else
+android/jni/   Rust: the library in the app, which consists of the core and its interface to Java
+docs/          FORMAT.md, RELEASING.md
+tools/         ubo_import.py, tests, development scripts
 ```
 
 Plain Android views, one activity, no UI framework. The core does no input or output on the network

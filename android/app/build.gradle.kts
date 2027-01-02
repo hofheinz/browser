@@ -4,11 +4,12 @@ plugins {
     id("com.android.application")
 }
 
-/** Builds core/browser-jni for the processor types given by the property "abis". */
+/** Builds the library in android/jni, which contains core, for the processor types given by the property "abis". */
 @CacheableTask
 abstract class BuildCore @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
-    @get:Internal abstract val core: DirectoryProperty
+    @get:Internal abstract val library: DirectoryProperty
+    @get:Internal abstract val repository: DirectoryProperty
     @get:Internal abstract val ndk: DirectoryProperty
     @get:Input abstract val ndkVersion: Property<String>
     @get:Input abstract val abis: ListProperty<String>
@@ -18,18 +19,20 @@ abstract class BuildCore @Inject constructor(private val exec: ExecOperations) :
 
     @TaskAction fun build() {
         output.get().asFile.deleteRecursively()
+        // Paths of the machine it was built on have no place in the app.
+        val cargo = System.getenv("CARGO_HOME") ?: (System.getProperty("user.home") + "/.cargo")
+        val paths = mapOf(cargo to "cargo", repository.get().asFile.path to "browser")
         val bin = ndk.get().asFile.resolve("toolchains/llvm/prebuilt").listFiles()!!.single().resolve("bin")
         for (abi in abis.get()) {
             val target = TARGETS.getValue(abi)
             val clang = target.replace("armv7-", "armv7a-") + minSdk.get() + "-clang"
             exec.exec {
-                workingDir(core)
-                commandLine("cargo", "build", "--locked", "--release", "--package", "browser-jni", "--target", target)
+                workingDir(library)
+                commandLine("cargo", "build", "--locked", "--release", "--target", target)
                 environment("CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER", bin.resolve(clang).path)
-                // Paths of the machine it was built on have no place in the app.
-                environment("CARGO_TARGET_${target.uppercase().replace('-', '_')}_RUSTFLAGS", REMAP.joinToString(" ") { "--remap-path-prefix=${it.first()}=${it.last()}" })
+                environment("CARGO_TARGET_${target.uppercase().replace('-', '_')}_RUSTFLAGS", paths.map { "--remap-path-prefix=${it.key}=${it.value}" }.joinToString(" "))
             }
-            core.get().file("target/$target/release/libbrowser_jni.so").asFile
+            library.get().file("target/$target/release/libbrowser_jni.so").asFile
                 .copyTo(output.get().file("$abi/libbrowser_jni.so").asFile)
         }
     }
@@ -40,7 +43,6 @@ abstract class BuildCore @Inject constructor(private val exec: ExecOperations) :
             "armeabi-v7a" to "armv7-linux-androideabi",
             "x86_64" to "x86_64-linux-android",
         )
-        val REMAP = listOf(listOf(System.getenv("CARGO_HOME") ?: (System.getProperty("user.home") + "/.cargo"), "cargo"))
     }
 }
 
@@ -78,7 +80,7 @@ fun version(): Pair<String, Int> {
 
 /** The name that people see, from the file NAME, which the desktop browser uses as well. */
 val appName = providers.environmentVariable("BROWSER_NAME").filter { it.isNotEmpty() }
-    .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("NAME")).asText).get().trim()
+    .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("../NAME")).asText).get().trim()
 require(Regex("[A-Za-z][A-Za-z0-9 ]*").matches(appName)) { "the name must consist of letters, digits and spaces: \"$appName\"" }
 
 android {
@@ -126,14 +128,17 @@ android {
 }
 
 val buildCore = tasks.register<BuildCore>("buildCore") {
-    core = rootProject.layout.projectDirectory.dir("core")
-    sources.from(rootProject.fileTree("core") { exclude("target", "testdata", "**/tests", "**/examples") })
+    library = rootProject.layout.projectDirectory.dir("jni")
+    repository = rootProject.layout.projectDirectory.dir("..")
+    for (part in listOf("jni", "../core")) {
+        sources.from(rootProject.fileTree(part) { exclude("target", "testdata", "tests", "examples") })
+    }
     ndk = androidComponents.sdkComponents.ndkDirectory
     ndkVersion = android.ndkVersion
     minSdk = 33
     abis = providers.gradleProperty("abis").orElse("arm64-v8a,armeabi-v7a,x86_64").map { it.split(',') }
     rustVersion = providers.exec {
-        workingDir(rootProject.file("core"))
+        workingDir(rootProject.file("jni"))
         commandLine("rustc", "--version")
     }.standardOutput.asText
 }
@@ -144,15 +149,15 @@ androidComponents.onVariants { variant ->
 
 // Unit tests use the core as well, built for the machine they run on.
 val buildHostCore = tasks.register<Exec>("buildHostCore") {
-    workingDir(rootProject.file("core"))
-    commandLine("cargo", "build", "--locked", "--release", "--package", "browser-jni")
+    workingDir(rootProject.file("jni"))
+    commandLine("cargo", "build", "--locked", "--release")
 }
 
 tasks.withType<Test>().configureEach {
     dependsOn(buildHostCore)
     // Robolectric loads classes several times, but Java loads a library only once.
     setForkEvery(1)
-    systemProperty("java.library.path", rootProject.file("core/target/release").path)
+    systemProperty("java.library.path", rootProject.file("jni/target/release").path)
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
     // Addresses of servers for tests of synchronisation, see SyncTest.
     for (name in listOf("webdav", "caldav")) systemProperty(name, providers.gradleProperty(name).getOrElse(""))

@@ -23,7 +23,7 @@ notes=$(mktemp)
   if last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "$tag" 2>/dev/null); then
     printf '\nChanges since %s:\n\n' "$last"
     # Without those that are only about the browser for Linux.
-    git log --no-merges --format='- %s' --invert-grep --grep='^Desktop:' "$last..HEAD" -- app core
+    git log --no-merges --format='- %s' --invert-grep --grep='^Desktop:' "$last..HEAD" -- android core
   fi
   printf '\nSHA-256: `%s`\n' "$(sha256sum "$apk" | cut -d' ' -f1)"
 } >"$notes"

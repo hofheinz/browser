@@ -21,7 +21,7 @@ default = ["qt"]
 qt = []
 
 [dependencies]
-browser-core = { path = "../core/browser-core" }
+browser-core = { path = "../core" }
 browser-manual = { path = "manual" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

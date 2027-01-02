@@ -1,4 +1,4 @@
-//! A web browser controlled by commands, keys and a configuration file. See docs/DESKTOP.md.
+//! A web browser controlled by commands, keys and a configuration file. See DESIGN.md.
 
 mod app;
 // Without an engine, which is only for tests, nothing uses all of it.

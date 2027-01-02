@@ -4,14 +4,15 @@ All but the last two sections are about the app for Android.
 
 ## Building
 
-Needs JDK 21, the Android SDK (`ANDROID_HOME`) with the NDK version given in `app/build.gradle.kts`,
+Needs JDK 21, the Android SDK (`ANDROID_HOME`) with the NDK version given in `android/app/build.gradle.kts`,
 and [rustup](https://rustup.rs), which gets the right version of Rust by itself.
 
 ```
+cd android
 ./gradlew :app:assembleRelease
 ```
 
-The result, `app/build/outputs/apk/release/app-release-unsigned.apk`, has to be signed before it can
+The result, `android/app/build/outputs/apk/release/app-release-unsigned.apk`, has to be signed before it can
 be installed. `-Pabis=arm64-v8a` builds only for the processors of current devices.
 
 ## Packages made by GitHub
@@ -85,7 +86,7 @@ All this means trusting GitHub with the key. The part of the workflow that runs 
 as plugins for building, has no access to it. The alternative is to build and sign locally:
 
 ```
-KEYSTORE=$(base64 < browser.keystore) KEYSTORE_PASSWORD=... .github/scripts/sign.sh app/build/outputs/apk/release/app-release-unsigned.apk signed
+KEYSTORE=$(base64 < browser.keystore) KEYSTORE_PASSWORD=... .github/scripts/sign.sh android/app/build/outputs/apk/release/app-release-unsigned.apk signed
 ```
 
 ## The browser for Linux
@@ -113,7 +114,7 @@ The name of both programs is in the file `NAME`: letters, digits and spaces. Fro
 | Android | the name below the icon, and the names of packages and exported settings |
 | Linux | `My Browser` in menus; otherwise `my-browser`: the program, `my-browser-bookmarks`, the package, manpages, icon, window class, `~/.config/my-browser`, `~/.local/share/my-browser` |
 
-To try another name without changing the file, set the variable `BROWSER_NAME` for `cargo` or `./gradlew`. Packages for
+To try another name without changing the file, set the variable `BROWSER_NAME` for `cargo` or `gradlew`. Packages for
 Alpine always take the one from the last commit.
 
 After a change:
@@ -125,7 +126,7 @@ After a change:
   ```
   `apk` sees the package as another one, so the old one has to be removed. Scripts, desktop settings and key
   bindings of window managers that call `browser` need the new name.
-- `README.md` and the texts in `docs/` and `desktop/manual/` can be adapted: `git grep -nw browser -- '*.md'`. For the
+- `README.md` and the other texts can be adapted: `git grep -nw browser -- '*.md'`. For the
   manual this is not necessary, as the name is replaced in code when pages are made. It must stay `browser` in code
   there.
 - If the repository is renamed as well, its address is in `desktop/packaging/APKBUILD` (`url`) and the README files.
@@ -133,7 +134,7 @@ After a change:
 
 What does not change, on purpose:
 
-- **`applicationId = "minimal.browser"`** in `app/build.gradle.kts`. Android knows the app by it. With another one, a new
+- **`applicationId = "minimal.browser"`** in `android/app/build.gradle.kts`. Android knows the app by it. With another one, a new
   version would be another app, next to the old one and without its data, which could only get there through
   synchronisation or an export. Users never see it. If it should change nevertheless, this line is enough.
 - The signing key, for the same reason. Only Android compares it.

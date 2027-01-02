@@ -40,7 +40,7 @@ class TestApp : App() {
 }
 
 /**
- * Opens all screens and writes pictures of them to app/build/screens. There is no WebView here, so
+ * Opens all screens and writes pictures of them to android/app/build/screens. There is no WebView here, so
  * no pages.
  */
 @RunWith(RobolectricTestRunner::class)

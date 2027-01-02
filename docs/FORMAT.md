@@ -1,7 +1,7 @@
 # Data format
 
 Version 1.1. This document is normative: any client (Android, desktop, scripts) can be written from
-it without looking at the Android app. The reference implementation is `core/browser-core`, and
+it without looking at the Android app. The reference implementation is `core`, and
 `core/testdata/` holds test vectors. Version 1.1 adds sections 3.12, 5.4 and 5.5.
 
 ## 1. Snapshot
@@ -226,7 +226,7 @@ setting = "min=" dp | "width=" dp | "prio=" number | gesture "=" name
 gesture = "tap" | "long" | "up" | "down" | "left" | "right"
 ```
 
-`#` starts a comment. The names of elements are listed in DESIGN.md, section 5.
+`#` starts a comment. The names of elements are listed in `android/DESIGN.md`, section 5.
 
 ### 3.10 `device`
 
