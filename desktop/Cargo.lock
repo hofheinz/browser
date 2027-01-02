@@ -130,6 +130,7 @@ dependencies = [
  "curl",
  "getrandom",
  "libc",
+ "regex",
  "serde",
  "serde_json",
 ]

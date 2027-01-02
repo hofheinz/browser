@@ -37,6 +37,7 @@ fn facts(d: &Definition) -> String {
         Kind::OneOf(all) => one_of(all, "or"),
         Kind::Colour => "A colour".into(),
         Kind::Text | Kind::Secret => "A text".into(),
+        Kind::Pattern => "A regular expression".into(),
         Kind::Words if matches!(d.name, "engine.flags" | "form.fields") => "Words".into(),
         Kind::Words => "A program".into(),
     };

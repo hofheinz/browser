@@ -456,6 +456,14 @@ fn pages_and_history() {
     let output = program(&b.directory).arg(":get {host}").output().unwrap();
     assert_eq!((output.status.code(), String::from_utf8_lossy(&output.stdout).trim()), (Some(0), "a.localhost"));
     assert_eq!(program(&b.directory).arg(":nonsense").output().unwrap().status.code(), Some(1));
+    // Everything that is no address is searched for.
+    let search = b.server.url("a", "/second?q={}");
+    b.ok(&format!("set search.default {search}"));
+    b.ok("open 3.14 is no address");
+    b.wait("{url}", &search.replace("{}", "3.14+is+no+address"));
+    b.ok("set open.address \\S+\\.(com|org)(/\\S*)?");
+    b.ok("open notes.net");
+    b.wait("{url}", &search.replace("{}", "notes.net"));
     b.ok("quit");
     assert_eq!(b.child.wait().unwrap().code(), Some(0));
 }

@@ -115,7 +115,7 @@ impl App {
         match call.name {
             // Pages.
             "open" => {
-                let url = if rest.trim().is_empty() { self.start_page() } else { self.address(rest) };
+                let url = if rest.trim().is_empty() { self.start_page() } else { self.address(rest)? };
                 // Something copied from elsewhere would run as the page that is open.
                 if language::is_script(&url) && !call.is_script {
                     return Err("this is a script and not an address. To run it nevertheless, type it after open".into());
@@ -150,7 +150,7 @@ impl App {
             "save" => self.save(w, call)?,
             "print" => self.print(w, rest)?,
             "download" => {
-                let url = if rest.trim().is_empty() { self.url(w)? } else { self.address(rest) };
+                let url = if rest.trim().is_empty() { self.url(w)? } else { self.address(rest)? };
                 self.backend.fetch(view?, &url, "");
             }
             "view-source" => {
@@ -473,22 +473,27 @@ impl App {
 
     // ---- Addresses ----
 
-    /// Makes an address of what somebody has typed.
-    pub fn address(&self, typed: &str) -> String {
+    /// Makes an address of what somebody has typed: what it is, or that of a search for it.
+    pub fn address(&self, typed: &str) -> Result<String> {
         let typed = typed.trim();
         let engines = self.config.settings.family("search.");
         let search = |engine: &str, words: &str| engine.replace("{}", &encode(words));
         if let Some((name, words)) = typed.split_once(' ')
             && let Some(engine) = engines.get(name)
         {
-            return search(engine, words.trim());
+            return Ok(search(engine, words.trim()));
         }
-        if let Some(url) = as_address(typed) {
-            return url;
+        if let Some(url) = as_address(typed, self.set("open.address")) {
+            return Ok(url);
         }
-        match engines.get(self.set("search.default")) {
-            Some(engine) => search(engine, typed),
-            None => format!("https://{typed}"),
+        match self.set("search.default") {
+            "" if typed.contains(char::is_whitespace) => Err(format!("\"{typed}\" is no address, and search.default is empty")),
+            "" => Ok(format!("https://{typed}")),
+            engine if engine.contains("{}") => Ok(search(engine, typed)),
+            name => match engines.get(name) {
+                Some(engine) => Ok(search(engine, typed)),
+                None => Err(format!("cannot search for \"{typed}\": search.default is \"{name}\", but there is no setting search.{name}")),
+            },
         }
     }
 
@@ -910,7 +915,7 @@ impl App {
 
     fn bookmark_add(&mut self, w: WindowId, call: &Ready) -> Result {
         let url = match call.option("url") {
-            Some(url) => self.address(url),
+            Some(url) => self.address(url)?,
             None => self.url(w)?,
         };
         let title = match call.rest.as_str() {
@@ -1139,38 +1144,31 @@ impl App {
     }
 }
 
-/// What was typed, if it is an address and not words to search for.
-fn as_address(typed: &str) -> Option<String> {
+/// What was typed, if it is an address and not words to search for. `pattern` decides if there is no scheme.
+fn as_address(typed: &str, pattern: &str) -> Option<String> {
     if typed.starts_with('/') || typed.starts_with("~/") {
         let path = config::resolve(typed, None);
         return path.exists().then(|| format!("file://{}", encode_path(&path.display().to_string())));
     }
     if let Some((scheme, after)) = typed.split_once(':') {
+        let scheme = scheme.to_ascii_lowercase();
         let valid = scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
-        let known = ["about", "blob", "browser", "data", "javascript", "view-source", "mailto", "tel", "magnet", "devtools"].contains(&scheme);
-        if valid && (after.starts_with("//") || known) {
+        let has_host = after.strip_prefix("//").is_some_and(|a| {
+            let host = a.split(['/', '?', '#']).next().unwrap_or("");
+            !matches!(scheme.as_str(), "http" | "https") || !host.is_empty() && !host.contains(char::is_whitespace)
+        });
+        let known = ["about", "blob", "browser", "data", "view-source", "mailto", "tel", "magnet", "devtools"].contains(&scheme.as_str());
+        if valid && (has_host || scheme == "javascript" || known && !after.is_empty() && !after.starts_with(char::is_whitespace)) {
             return Some(typed.into());
         }
     }
-    if typed.is_empty() || typed.contains(char::is_whitespace) {
+    if !settings::pattern(pattern).is_ok_and(|p| p.is_match(typed)) {
         return None;
     }
-    let name = typed.split(['/', '?', '#']).next().unwrap_or("");
-    let (name, port) = match name.rsplit_once(':') {
-        Some((n, p)) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => (n, true),
-        _ => (name, false),
-    };
-    let labels: Vec<&str> = name.split('.').collect();
-    let valid = labels.iter().all(|l| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_'));
-    let in_brackets = name.strip_prefix('[').and_then(|n| n.strip_suffix(']'));
-    let is_ip = name.parse::<std::net::Ipv4Addr>().is_ok() || in_brackets.is_some_and(|n| n.parse::<std::net::Ipv6Addr>().is_ok());
-    // "1.5" is a number, "e.g" and "main.rs" could be words. But whoever types them without a space
-    // more often means an address.
-    let has_end = labels.len() > 1 && labels.last().is_some_and(|l| l.len() > 1 && !l.chars().any(|c| c.is_ascii_digit()) || l.starts_with("xn--"));
-    if name == "localhost" || name.ends_with(".localhost") {
-        return Some(format!("http://{typed}"));
-    }
-    (is_ip || (valid && (has_end || port))).then(|| format!("https://{typed}"))
+    let name = typed.split(['/', '?', '#', ':']).next().unwrap_or("").to_ascii_lowercase();
+    // Nobody can have a certificate for it.
+    let is_here = name == "localhost" || name.ends_with(".localhost");
+    Some(format!("{}://{typed}", if is_here { "http" } else { "https" }))
 }
 
 fn encode(text: &str) -> String {
@@ -1235,24 +1233,41 @@ mod tests {
 
     #[test]
     fn what_is_typed() {
+        let usual = settings::find("open.address").unwrap().default;
         for (typed, url) in [
             ("example.org", "https://example.org"),
+            ("Example.ORG.", "https://Example.ORG."),
             ("example.org/a?b", "https://example.org/a?b"),
+            ("example.org?a=b.c d".split(' ').next().unwrap(), "https://example.org?a=b.c"),
+            ("my_nas.a-b.xn--p1ai/ä", "https://my_nas.a-b.xn--p1ai/ä"),
             ("http://a.example/", "http://a.example/"),
+            ("HTTP://a.example/a b", "HTTP://a.example/a b"),
+            ("ftp://a b", "ftp://a b"),
+            ("localhost", "http://localhost"),
             ("localhost:8000/x", "http://localhost:8000/x"),
+            ("a.localhost:8000#x", "http://a.localhost:8000#x"),
             ("127.0.0.1", "https://127.0.0.1"),
+            ("127.0.0.1:80/x", "https://127.0.0.1:80/x"),
             ("[::1]:80", "https://[::1]:80"),
+            ("[FE80::1]/x", "https://[FE80::1]/x"),
             ("nas:5000", "https://nas:5000"),
+            ("nas/", "https://nas/"),
             ("browser:help", "browser:help"),
             ("about:blank", "about:blank"),
+            ("javascript: 1", "javascript: 1"),
             ("bücher.example", "https://bücher.example"),
         ] {
-            assert_eq!(as_address(typed).as_deref(), Some(url), "{typed}");
+            assert_eq!(as_address(typed, usual).as_deref(), Some(url), "{typed}");
         }
-        for typed in ["", "two words", "word", "1.5", "what: why", "a..b", "what?", "C++", "/nonexistent/x", "std::fs"] {
-            assert_eq!(as_address(typed), None, "{typed}");
+        for typed in ["", "two words", "word", "1.5", "what: why", "about: why", "a..b", "what?", "C++", "/nonexistent/x", "std::fs", "example.org and more", "http://two words/", "https://", "and/or", "me@example.org", "x:y", "1:2:3", "example.org:x", "\u{1}.org"] {
+            assert_eq!(as_address(typed, usual), None, "{typed}");
         }
-        assert_eq!(as_address("/").as_deref(), Some("file:///"));
+        assert_eq!(as_address("/", usual).as_deref(), Some("file:///"));
+        // The whole text has to match.
+        for (pattern, typed, is_address) in [(r"\w+\.org|nas", "nas", true), (r"\w+\.org|nas", "nas1", false), (r"\w+\.org|nas", "x.org.example", false), ("", "x", false), (r"\S+", "word", true)] {
+            assert_eq!(as_address(typed, pattern).is_some(), is_address, "{pattern} {typed}");
+        }
+        assert!(as_address("http://x/", "").is_some());
         assert_eq!(encode("ä &x"), "%C3%A4+%26x");
         assert_eq!(percent_decode("a%20b%zz%"), "a b%zz%");
     }

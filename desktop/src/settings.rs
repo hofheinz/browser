@@ -3,6 +3,7 @@
 use crate::backend::{Colour, TextSize};
 use crate::{forms, language};
 use browser_manual::Entry;
+use regex::{Regex, RegexBuilder};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +17,8 @@ pub enum Kind {
     Secret,
     /// A list of words, where the first one can be a program.
     Words,
+    /// A regular expression.
+    Pattern,
 }
 
 #[derive(Debug)]
@@ -46,7 +49,7 @@ const fn number(min: f64, max: f64) -> Kind {
     Kind::Number { min, max }
 }
 
-use Kind::{Bool, OneOf, Secret, Text, Words};
+use Kind::{Bool, OneOf, Pattern, Secret, Text, Words};
 
 const DARK: &str = "#1d2021";
 const LIGHT: &str = "#d5c4a1";
@@ -55,6 +58,7 @@ pub const ALL: &[Definition] = &[
     // Start.
     def("start-page", Text, "browser:start"),
     def("session.restore", Bool, "false"),
+    def("open.address", Pattern, ADDRESS),
     def("search.default", Text, "duckduckgo"),
     def("languages", Text, "en-US,en;q=0.9"),
     def("user-agent", Text, ""),
@@ -228,6 +232,19 @@ pub fn colour(text: &str) -> Option<Colour> {
     }
 }
 
+/// What looks like an address without a scheme: the name of a server with a dot and without digits at its
+/// end, numbers of one, or any name with a port or a slash at the end, and then a path.
+const ADDRESS: &str = r"(([\w-]+\.)+([^\W\d_]{2,}|xn--[\w-]+)\.?|localhost|(\d{1,3}\.){3}\d{1,3}|\[[\da-f:.]+\]|[\w.-]+:\d+)([/?#]\S*)?|\[[\da-f:.]+\]:\d+([/?#]\S*)?|[\w-]+/";
+
+/// For a whole text, with small and capital letters alike.
+pub fn pattern(text: &str) -> Result<Regex, String> {
+    // Only the last line says what is wrong.
+    let error = |e: regex::Error| e.to_string().lines().last().unwrap_or("").trim_start_matches("error: ").to_string();
+    // On its own first, so that a bracket too many cannot end what is around it.
+    Regex::new(text).map_err(error)?;
+    RegexBuilder::new(&format!("^(?:{text})$")).case_insensitive(true).build().map_err(error)
+}
+
 /// Name and size of a font.
 pub fn font(text: &str) -> Option<(&str, TextSize)> {
     let (families, size) = text.trim().rsplit_once(' ')?;
@@ -282,6 +299,13 @@ pub fn check(name: &str, value: &str) -> Result<String, String> {
         Kind::Words => language::words(value).map(|_| value.into()),
         Kind::Text if name == "font" && font(value).is_none() => wrong("a name and a size, like \"monospace 10\" or \"monospace 14px\""),
         Kind::Text if name == "hint.letters" && (value.chars().count() < 2 || value.chars().any(char::is_whitespace)) => wrong("at least two letters"),
+        Kind::Pattern => match pattern(value) {
+            Ok(_) => Ok(value.into()),
+            Err(e) => Err(format!("{name} must be a regular expression: {e}")),
+        },
+        Kind::Text if name == "search.default" && (value.contains("://") || value.contains(char::is_whitespace)) && !value.contains("{}") => {
+            wrong("the name of a search engine, like w for the one in search.w, or an address that contains {}")
+        }
         Kind::Text if name.starts_with("search.") && name != "search.default" && !value.is_empty() && !value.contains("{}") => wrong("an address that contains {}"),
         _ => Ok(value.into()),
     }
@@ -466,6 +490,13 @@ mod tests {
         let mut s = Settings::default();
         s.set("search.w", "https://w.example/?q={}").unwrap();
         s.set("search.default", "w").unwrap();
+        s.set("search.default", "https://x.example/?q={}").unwrap();
+        for wrong in ["https://x.example/", "two words"] {
+            assert!(s.set("search.default", wrong).unwrap_err().contains("the name of a search engine"));
+        }
+        assert_eq!(s.set("open.address", "a)|(b").unwrap_err(), "open.address must be a regular expression: unopened group");
+        s.set("open.address", r"\S+\.(org|example)").unwrap();
+        s.reset("open.address");
         assert_eq!(s.family("search.").keys().collect::<Vec<_>>(), ["duckduckgo", "w"]);
         assert!(s.family("hint.").contains_key("links") && !s.family("hint.").contains_key("letters"));
         s.set("search.duckduckgo", "").unwrap();

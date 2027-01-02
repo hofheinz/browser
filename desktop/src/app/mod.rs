@@ -345,8 +345,10 @@ impl App {
                     }
                 }
                 None => {
-                    let url = self.address(argument);
-                    self.open_from_outside(&url);
+                    match self.address(argument) {
+                        Ok(url) => self.open_from_outside(&url),
+                        Err(e) => self.error(e),
+                    }
                 }
             }
         }
@@ -719,7 +721,7 @@ impl App {
     }
 
     fn start_page(&self) -> String {
-        self.address(self.set("start-page"))
+        self.address(self.set("start-page")).unwrap_or_else(|_| "browser:start".into())
     }
 
     // ---- Events ----

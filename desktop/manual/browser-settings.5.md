@@ -22,6 +22,8 @@ accepts one of these:
 - *one of several words*.
 - *a colour*: `#rrggbb`, or `#rgb` for short.
 - *a text*.
+- *a regular expression*, as for `grep -E`, where `\w` is also a letter or digit, `\d` a digit, `\s` a space
+  and `\S` anything else. It has to fit the whole text, and capital letters make no difference.
 - *a program*: its name and arguments, separated by spaces, with quotes around those that contain some. It
   is started directly and not by a shell; `sh -c '…'` gets one. Names in braces such as `{file}` are
   replaced when it is started. See *Programs* in [browser(5)](browser.5.md).
@@ -50,9 +52,36 @@ crash. Each page is only loaded when its tab is shown. To do this only once, end
 
 A text. Default: `duckduckgo`.
 
-Name of the search engine for words that do not begin with the name of one: `w` stands for the address in
-`search.w`. If there is no engine with this name, nothing is ever searched for, and single words are opened
-as names of servers.
+The search engine for everything that is typed after `open` and is no address. It is the name of one, so that
+`w` stands for the address in `search.w`, or an address with `{}` in the place of the words:
+
+```conf
+set search.default https://en.wikipedia.org/w/index.php?search={}
+```
+
+To search with another one, begin with its name, as in `open w two words`. If this is empty, nothing is ever
+searched for by itself, and single words are opened as names of servers.
+
+### `open.address`
+
+A regular expression. Default: `(([\w-]+\.)+([^\W\d_]{2,}|xn--[\w-]+)\.?|localhost|(\d{1,3}\.){3}\d{1,3}|\[[\da-f:.]+\]|[\w.-]+:\d+)([/?#]\S*)?|\[[\da-f:.]+\]:\d+([/?#]\S*)?|[\w-]+/`.
+
+What is an address, if it does not say so itself. Something like `https://…`, `browser:help` or the path of
+a file that exists always is one. Of everything else, `open` loads what fits with `https:`, and searches for
+the rest with `search.default`. By default, these fit, also with a path after them:
+
+- names with a dot, if the last part has at least two letters and nothing else: `example.org`, but not
+  `3.14` or `notes.v2`,
+- `localhost`, and numbers of servers such as `192.168.1.1` or `[::1]`,
+- any name with a port, such as `nas:5000`,
+- any name with a slash at its end, such as `nas/`.
+
+With the first of these, every single word is an address; with the second, only what ends with one of these:
+
+```conf
+set open.address \S+
+set open.address \S+\.(com|org|net|ch|de)(/\S*)?
+```
 
 ### `languages`
 

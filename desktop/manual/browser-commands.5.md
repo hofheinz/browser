@@ -41,9 +41,10 @@ like this:
 
 - The name of a search engine and words search there: `w alpine linux`, if there is a setting `search.w`.
 - Something with a scheme is opened as it is: `http://example.org`, `browser:settings`.
-- Something without spaces that looks like the name of a server is opened with `https:`. It has to contain a
-  dot, or a port as in `nas:5000`. `localhost` is opened with `http:`.
 - Something that begins with `/` or `~/` is a file or directory of this computer, if it exists.
+- What fits the expression in `open.address` is opened with `https:`, by default names with a dot such as
+  `example.org`, or with a port or a slash at the end as in `nas:5000` and `nas/`. `localhost` is opened with
+  `http:`.
 - Everything else is searched for with the engine in `search.default`.
 
 An address that begins with `javascript:` is a script for the current page. It only runs if it was typed
