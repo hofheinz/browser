@@ -166,7 +166,7 @@ fn run() -> Result<ExitCode, String> {
             return Ok(if answer.failed { ExitCode::FAILURE } else { ExitCode::SUCCESS });
         }
     };
-    let (config, mut mistakes) = Config::load(&paths.config);
+    let (config, mut mistakes) = Config::load(&paths.config, true);
     let s = &config.settings;
     let scheme = format!("x{}", random_hex());
     let guard = guard::Guard::open(&paths.data.join("rules"), &paths.data, &languages(s.get("languages")), &scheme);

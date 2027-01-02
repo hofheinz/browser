@@ -131,7 +131,7 @@ The same targets as in the Android app: WebDAV, CalDAV, CardDAV, or a folder tha
 set sync.kind webdav
 set sync.url https://dav.example.org/browser
 set sync.user name
-set sync.password my-password-tool dav
+set --output sync.password my-password-tool dav
 ```
 
 Then `:sync-connect` asks for the password that encrypts the data, which has to be the same as on the phone. By

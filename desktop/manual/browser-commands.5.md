@@ -150,7 +150,8 @@ Opens the developer tools of the engine for this page in a new tab.
 Changes the size of the page: `in` and `out` by one step, `reset` to the usual one, or a number from 30 to
 300 to this percentage. Without an argument, the count is the percentage. This lasts until another page is
 loaded in the tab. With `--keep`, it also applies to all pages of this site in the future, as the switch
-`zoom`. For the size of all sites, see `site`.
+`zoom`. All pages of the browser itself, such as `browser:help`, are one site in this sense. For the size of
+everything, see `site`.
 
 ### `find`
 
@@ -624,10 +625,18 @@ stays as it is. `bar` and `source` have no `--save`.
 
 ### `set`
 
-`set [--save] <setting> [<value>…]`
+`set [--save] [-o|--output] <setting> [<value>…]`
 
 Changes a setting. Without a value, shows it. All of them are explained in
-[browser-settings(5)](browser-settings.5.md). An empty value is written as `''`.
+[browser-settings(5)](browser-settings.5.md). An empty value is written as `''`. With `--output`, the value is
+a program, and the first line that it writes becomes the setting:
+
+```conf
+set --output start-page sh -c 'cat ~/.start-page'
+```
+
+With `--save` as well, the program is written into the file, and not what it says now. More about this is in
+[browser(5)](browser.5.md).
 
 ### `toggle`
 
@@ -681,10 +690,11 @@ and their elements are explained in [browser(5)](browser.5.md).
 
 ### `source`
 
-`source <file>…`
+`source [-o|--output] <file>…`
 
 Runs the commands in another file. In the configuration, its name is relative to the file it is written in.
-The browser does not notice when that file is changed; `config-reload` reads it again.
+The browser does not notice when that file is changed; `config-reload` reads it again. With `--output`, runs
+the commands that a program writes: `source --output my-colours --dark`.
 
 ### `config-reload`
 

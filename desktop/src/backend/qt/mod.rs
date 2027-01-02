@@ -101,7 +101,7 @@ unsafe extern "C" {
     safe fn br_window_fullscreen(window: u32, on: bool);
     safe fn br_window_activate(window: u32);
     safe fn br_window_width(window: u32) -> i32;
-    fn br_draw(window: u32, area: u8, lines: i32, height: i32, background: u32, items: *const RawItem, count: usize);
+    fn br_draw(window: u32, area: u8, lines: i32, height: i32, background: u32, at_top: bool, items: *const RawItem, count: usize);
     safe fn br_input_show(window: u32, area: u8, line: i32, x: i32, width: i32, secret: bool, foreground: u32, background: u32);
     fn br_input_set(window: u32, text: Text, cursor: i32, selected: i32);
     safe fn br_input_cursor(window: u32, shape: u8, width: i32, blink: i32, colour: u32);
@@ -576,7 +576,7 @@ impl Backend for Qt {
             align: i.align as u8,
         };
         let items: Vec<RawItem> = d.items.iter().map(raw).collect();
-        unsafe { br_draw(window, area as u8, d.lines, d.height, d.background, items.as_ptr(), items.len()) }
+        unsafe { br_draw(window, area as u8, d.lines, d.height, d.background, d.at_top, items.as_ptr(), items.len()) }
     }
     fn show_input(&self, window: WindowId, i: &Input) {
         br_input_show(window, i.area as u8, i.line, i.x, i.width, i.secret, i.foreground, i.background);

@@ -5,7 +5,7 @@ use super::{App, Paths, now};
 use crate::backend::WindowId;
 use crate::config;
 use crate::http::Network;
-use crate::programs::Program;
+use crate::settings::Settings;
 use browser_core::sharing::Share;
 use browser_core::storage::{Account, Kind};
 use serde_json::{Value, json};
@@ -29,8 +29,18 @@ pub struct State {
     pub error: Option<String>,
     pub is_running: bool,
     is_waiting: bool,
+    /// The account that is used now, named like `account`.
+    current: String,
     /// Typed by the user for an account, until the browser ends.
     password: Option<(String, String)>,
+    /// Whether programs are running that say which account it is.
+    is_preparing: bool,
+}
+
+/// Kind, address and user, unless a program is to say so.
+fn name_of(s: &Settings) -> Option<String> {
+    let is_known = s.awaits("sync.url").is_none() && s.awaits("sync.user").is_none();
+    is_known.then(|| format!("{} {} {}", s.get("sync.kind"), s.get("sync.url"), s.get("sync.user")))
 }
 
 impl State {
@@ -54,53 +64,63 @@ impl State {
 }
 
 impl App {
-    fn account_name(&self) -> String {
-        format!("{} {} {}", self.set("sync.kind"), self.set("sync.url"), self.set("sync.user"))
-    }
-
     pub fn is_sync_on(&self) -> bool {
-        !self.set("sync.url").is_empty()
+        !self.set("sync.url").is_empty() || self.config.settings.awaits("sync.url").is_some()
     }
 
     pub fn is_sync_connected(&self) -> bool {
-        self.is_sync_on() && !self.sync.key.is_empty() && self.sync.account == self.account_name()
+        self.is_sync_on() && !self.sync.key.is_empty() && name_of(&self.config.settings).is_none_or(|n| n == self.sync.account)
     }
 
     /// The account with its password, which may have to be asked for.
     pub fn with_account(&mut self, window: WindowId, may_ask: bool, then: impl FnOnce(&mut App, Account) + 'static) {
-        let kind = match self.set("sync.kind") {
+        if std::mem::replace(&mut self.sync.is_preparing, true) && !may_ask {
+            return;
+        }
+        self.with_late(&["sync.url", "sync.user"], move |app, settings| {
+            app.sync.is_preparing = false;
+            match settings {
+                Ok(s) => app.with_password(&s, window, may_ask, then),
+                Err(e) => app.sync_failed(e),
+            }
+        });
+    }
+
+    fn with_password(&mut self, s: &Settings, window: WindowId, may_ask: bool, then: impl FnOnce(&mut App, Account) + 'static) {
+        let kind = match s.get("sync.kind") {
             "caldav" => Kind::CalDav,
             "carddav" => Kind::CardDav,
             "folder" => Kind::Folder,
             _ => Kind::WebDav,
         };
-        let mut url = self.set("sync.url").to_string();
+        let name = name_of(s).unwrap_or_default();
+        self.sync.current.clone_from(&name);
+        let mut url = s.get("sync.url").to_string();
         if kind == Kind::Folder {
             url = config::resolve(&url, None).display().to_string();
         }
-        let account = Account { kind, url, user: self.set("sync.user").into(), ..Account::default() };
+        let account = Account { kind, url, user: s.get("sync.user").into(), ..Account::default() };
         if kind == Kind::Folder || account.user.is_empty() {
             return then(self, account);
         }
-        let name = self.account_name();
         if let Some((_, password)) = self.sync.password.clone().filter(|(n, _)| *n == name) {
             return then(self, Account { password, ..account });
         }
-        let command = self.set("sync.password").to_string();
-        if !command.is_empty() {
-            let words = crate::language::words(&command).unwrap_or_default().iter().map(|w| w.expand(&|_| None)).collect();
-            return self.run_program(Program { words, ..Program::default() }, move |app, result| match result {
-                // The first line, as password managers write other things below it.
-                Ok(text) => {
-                    let password = String::from_utf8_lossy(&text).lines().next().unwrap_or("").to_string();
-                    then(app, Account { password, ..account });
-                }
-                Err(e) => app.sync_failed(format!("the setting sync.password: {e}")),
-            });
-        }
-        if !may_ask {
+        if std::mem::replace(&mut self.sync.is_preparing, true) && !may_ask {
             return;
         }
+        self.with_late(&["sync.password"], move |app, settings| {
+            app.sync.is_preparing = false;
+            match settings.map(|s| s.get("sync.password").to_string()) {
+                Ok(password) if !password.is_empty() => then(app, Account { password, ..account }),
+                Ok(_) if may_ask => app.ask_password(window, name, account, then),
+                Ok(_) => {}
+                Err(e) => app.sync_failed(e),
+            }
+        });
+    }
+
+    fn ask_password(&mut self, window: WindowId, name: String, account: Account, then: impl FnOnce(&mut App, Account) + 'static) {
         let text = format!("password of {} for {}", account.user, account.url);
         self.ask(Err(window), "", &text, super::line::Form::Line { secret: true, files: false }, "", move |app, answer| {
             if let Some(password) = answer.filter(|a| !a.is_empty()) {
@@ -123,7 +143,7 @@ impl App {
 
     pub fn sync_connect(&mut self, window: WindowId) -> Result<(), String> {
         if !self.is_sync_on() {
-            return Err("first say where to, for example: set --save sync.url https://…, and the same for sync.kind, sync.user and sync.password. browser:sync explains them".into());
+            return Err("first say where to, for example: set --save sync.url https://…, and the same for sync.kind and sync.user. browser:sync explains them".into());
         }
         let secret = || super::line::Form::Line { secret: true, files: false };
         self.ask(Err(window), "", "password that encrypts the data, the same on all devices", secret(), "", move |app, password| {
@@ -131,7 +151,7 @@ impl App {
             app.with_account(window, true, move |app, account| {
                 app.sync.is_running = true;
                 let guard = app.guard.clone();
-                let name = app.account_name();
+                let name = app.sync.current.clone();
                 app.work(move || {
                     let result = guard.engine.sync_connect(&Network, &account, &password);
                     Box::new(move |app| match result {
@@ -184,6 +204,9 @@ impl App {
         }
         let window = self.active;
         self.with_account(window, by_user, move |app, account| {
+            if app.sync.current != app.sync.account {
+                return app.sync_failed("this is another account than the one that is connected. The command is sync-connect".into());
+            }
             let account = Account { url: app.sync.place.clone(), ..account };
             if by_user {
                 app.sync.error = None;

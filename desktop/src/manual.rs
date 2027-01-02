@@ -36,7 +36,7 @@ fn facts(d: &Definition) -> String {
         Kind::Number { min, max } => format!("A number from {min} to {max}"),
         Kind::OneOf(all) => one_of(all, "or"),
         Kind::Colour => "A colour".into(),
-        Kind::Text => "A text".into(),
+        Kind::Text | Kind::Secret => "A text".into(),
         Kind::Words if d.name == "engine.flags" => "Words".into(),
         Kind::Words => "A program".into(),
     };
@@ -127,7 +127,7 @@ fn switches_of_sites() {
 fn bars_and_values() {
     let values = first_column(page("config").section("Values"), "{");
     let elements: BTreeSet<String> = ELEMENTS.iter().filter(|e| !matches!(**e, "tabs" | "space" | "text" | "button")).map(|e| format!("{{{e}}}")).collect();
-    let others: BTreeSet<String> = ["origin", "site", "count", "selection", "clipboard", "primary", "config", "link"].map(|n| format!("{{{n}}}")).into();
+    let others: BTreeSet<String> = ["scheme", "path", "origin", "site", "count", "selection", "clipboard", "primary", "config", "link"].map(|n| format!("{{{n}}}")).into();
     assert_eq!(values, elements.union(&others).cloned().collect());
     // No others are in the code.
     let code = include_str!("app/show.rs").split_once("fn tab_value").unwrap().1.split_once("fn version").unwrap().0;
@@ -144,7 +144,7 @@ fn bars_and_values() {
             "foreground" | "background" => "#123",
             "align" => "left",
             "bold" => "true",
-            "width" | "min" | "max" => "1",
+            "width" | "min" | "max" | "padding" => "1",
             _ => "stop",
         };
         assert!(crate::bars::parse("top", None, &format!("text({key}={value})")).is_ok(), "{key}");
@@ -174,7 +174,7 @@ fn examples() {
             match kind.as_str() {
                 "conf" => {
                     std::fs::write(&path, text).unwrap();
-                    let (_, mistakes) = config::Config::load(&path);
+                    let (_, mistakes) = config::Config::load(&path, false);
                     assert!(mistakes.is_empty(), "{}: {mistakes:?}", p.title());
                 }
                 "rules" => Store::new("test").set_rules_text(text, 0).unwrap(),

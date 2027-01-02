@@ -4,6 +4,7 @@ pub use browser_core::files::write;
 use crate::bars::{self, Bar};
 use crate::keys::{self, Bindings, Mode};
 use crate::language::{self, Ready, quote};
+use crate::programs::Program;
 use crate::settings::{self, Settings};
 use std::collections::BTreeMap;
 use std::fs;
@@ -20,6 +21,10 @@ pub struct Config {
     pub bars: Vec<Bar>,
     /// Whether `bars` are still the built-in ones.
     default_bars: bool,
+    /// Whether programs may not run that say what is set.
+    without_programs: bool,
+    /// Whether there are such programs, so that something is missing.
+    pub is_incomplete: bool,
 }
 
 /// A mistake in a file.
@@ -45,24 +50,27 @@ impl Config {
     pub fn new() -> Self {
         let mut config = Self::default();
         let mut mistakes = Vec::new();
-        config.run(DEFAULT, Path::new("default.conf"), 0, &mut mistakes);
+        config.run(DEFAULT, Path::new("default.conf"), None, 0, &mut mistakes);
         debug_assert!(mistakes.is_empty(), "{mistakes:?}");
         config.default_bars = true;
         config
     }
 
-    pub fn load(path: &Path) -> (Self, Vec<Mistake>) {
-        let mut config = Self::new();
+    /// Reads a file, and runs the programs that say what is set. Without them, something is missing.
+    pub fn load(path: &Path, with_programs: bool) -> (Self, Vec<Mistake>) {
+        let mut config = Self { without_programs: !with_programs, ..Self::new() };
         let mut mistakes = Vec::new();
         match fs::read_to_string(path) {
-            Ok(text) => config.run(&text, path, 0, &mut mistakes),
+            Ok(text) => config.run(&text, path, path.parent(), 0, &mut mistakes),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => mistakes.push(Mistake { file: path.into(), line: 0, text: e.to_string() }),
         }
+        config.without_programs = false;
         (config, mistakes)
     }
 
-    fn run(&mut self, text: &str, path: &Path, depth: usize, mistakes: &mut Vec<Mistake>) {
+    /// `directory` is where other files are looked for.
+    fn run(&mut self, text: &str, path: &Path, directory: Option<&Path>, depth: usize, mistakes: &mut Vec<Mistake>) {
         for (i, line) in text.lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -78,15 +86,18 @@ impl Config {
             };
             for call in calls {
                 let ready = call.expand(&|_| None, None, &self.aliases);
-                if ready.name == "source" {
-                    let other = resolve(&ready.rest, path.parent());
-                    if depth > 10 {
-                        mistakes.push(mistake("files include each other".into()));
-                    } else {
-                        match fs::read_to_string(&other) {
-                            Ok(text) => self.run(&text, &other, depth + 1, mistakes),
-                            Err(e) => mistakes.push(mistake(format!("{}: {e}", other.display()))),
-                        }
+                if ready.name == "source" && depth > 10 {
+                    mistakes.push(mistake("files include each other".into()));
+                } else if ready.name == "source" && ready.is("output") {
+                    match self.output_of(&ready.rest) {
+                        Ok(text) => self.run(&text, Path::new(&format!("output of {}", ready.rest)), directory, depth + 1, mistakes),
+                        Err(e) => mistakes.push(mistake(e)),
+                    }
+                } else if ready.name == "source" {
+                    let other = resolve(&ready.rest, directory);
+                    match fs::read_to_string(&other) {
+                        Ok(text) => self.run(&text, &other, other.parent(), depth + 1, mistakes),
+                        Err(e) => mistakes.push(mistake(format!("{}: {e}", other.display()))),
                     }
                 } else if let Err(e) = self.apply(&ready).unwrap_or_else(|| Err(format!("{} does not belong into a configuration file", ready.name))) {
                     mistakes.push(mistake(e));
@@ -95,11 +106,42 @@ impl Config {
         }
     }
 
+    fn output_of(&mut self, program: &str) -> Result<String, String> {
+        let program = Program::from_text(program)?;
+        if self.without_programs {
+            self.is_incomplete = true;
+            return Ok(String::new());
+        }
+        program.output()
+    }
+
+    fn set(&mut self, call: &Ready) -> Result<(), String> {
+        let (name, rest) = (call.argument(0).unwrap_or(""), call.rest.as_str());
+        settings::check(name, self.settings.get_or_empty(name))?;
+        if call.is("output") {
+            Program::from_text(rest)?;
+            if settings::is_late(name) {
+                self.settings.set_later(name, rest);
+                return Ok(());
+            }
+            let output = self.output_of(rest)?;
+            return if self.is_incomplete { Ok(()) } else { self.settings.set_from(name, rest, &output) };
+        }
+        if rest.starts_with("--output ") {
+            return Err(format!("the option belongs in front of the name: set --output {name} …"));
+        }
+        // It may well be meant as a program, and would go to somebody else.
+        if settings::find(name).is_some_and(|d| d.kind == settings::Kind::Secret) && rest.contains(char::is_whitespace) && !rest.starts_with(['\'', '"']) {
+            return Err(format!("{name} needs quotes, as it contains spaces. If it is the output of a program: set --output {name} …"));
+        }
+        self.settings.set(name, &unquoted(rest))
+    }
+
     /// Runs one of the commands that change the configuration, or returns nothing.
     pub fn apply(&mut self, call: &Ready) -> Option<Result<(), String>> {
         let first = call.argument(0).unwrap_or("");
         Some(match call.name {
-            "set" => self.settings.set(first, &unquoted(&call.rest)),
+            "set" => self.set(call),
             "reset" => settings::check(first, self.settings.get_or_empty(first)).map(|_| self.settings.reset(first)),
             "toggle" => match settings::find(first).map(|d| d.kind) {
                 Some(settings::Kind::Bool) => {
@@ -246,13 +288,14 @@ fn edited(text: &str, path: &Path, call: &Ready) -> String {
         "unbind" => {
             let rest: Vec<&str> = lines.iter().copied().filter(|l| !same(l)).collect();
             let mut config = Config::new();
-            config.run(&rest.join("\n"), path, 0, &mut Vec::new());
+            config.without_programs = true;
+            config.run(&rest.join("\n"), path, path.parent(), 0, &mut Vec::new());
             let is_bound = mode(call).ok().zip(keys::parse(first).ok()).is_some_and(|(m, k)| config.bindings.get(m, &k).is_some());
             // To remove what is not there would be a mistake at the next start.
-            is_bound.then(|| format!("unbind {mode_option}{}", quote(first)))
+            (is_bound || config.is_incomplete).then(|| format!("unbind {mode_option}{}", quote(first)))
         }
         "bind" => Some(format!("bind {mode_option}{} {}", quote(first), call.rest).trim_end().to_string()),
-        name => Some(format!("{name} {} {}", quote(first), call.rest).trim_end().to_string()),
+        name => Some(format!("{name} {}{} {}", if call.is("output") { "--output " } else { "" }, quote(first), call.rest).trim_end().to_string()),
     };
     let from = match &wanted {
         Some(("bind", _)) => {
@@ -287,7 +330,7 @@ mod tests {
     fn with(text: &str) -> (Config, Vec<String>) {
         let mut config = Config::new();
         let mut mistakes = Vec::new();
-        config.run(text, Path::new("c"), 0, &mut mistakes);
+        config.run(text, Path::new("c"), None, 0, &mut mistakes);
         (config, mistakes.iter().map(Mistake::to_string).collect())
     }
 
@@ -371,12 +414,58 @@ mod tests {
     }
 
     #[test]
+    fn output_of_programs() {
+        let (c, mistakes) = with("set --output scroll.step echo 70\ntoggle images\nset --output images sh -c 'printf \"yes\\nno\"'\nset -o sync.user false\nset --output font echo x\nset --output scroll.step false\nset --output fnt echo x\nset --output images\nset images --output echo yes");
+        assert_eq!((c.settings.get("scroll.step"), c.settings.is("images"), c.settings.awaits("sync.user")), ("70", true, Some("false")));
+        assert_eq!(c.settings.shown("scroll.step"), "70 (output of echo 70)");
+        assert_eq!(
+            mistakes,
+            [
+                "c:5: font must be a name and a size, like \"monospace 10\" or \"monospace 14px\", not \"x\"",
+                "c:6: false: ended with status 1",
+                "c:7: unknown setting \"fnt\"; maybe you meant \"font\"",
+                "c:8: a program is missing",
+                "c:9: the option belongs in front of the name: set --output images …",
+            ]
+        );
+        // Whole files, where `||` is for the shell.
+        let (c, mistakes) = with("source --output sh -c 'false || echo \"set scroll.step 80\"; echo; echo \"# x\"; echo bind q'\nsource --output false");
+        assert_eq!(c.settings.get("scroll.step"), "80");
+        assert!(mistakes.len() == 2 && mistakes[0].starts_with("output of sh -c ") && mistakes[0].ends_with(":4: bind: command is missing"), "{mistakes:?}");
+        // Secrets that look like a program are not sent to anybody.
+        let (c, mistakes) = with("set sync.password pass show x");
+        assert!(c.settings.get("sync.password").is_empty() && mistakes[0].contains("set --output sync.password"), "{mistakes:?}");
+        let (c, mistakes) = with("set sync.password ' a b '\nset sync.user me");
+        assert_eq!((c.settings.get("sync.password"), c.settings.shown("sync.password").as_str(), mistakes.len()), (" a b ", "(not shown)", 0));
+    }
+
+    #[test]
+    fn without_programs() {
+        let directory = std::env::temp_dir().join(format!("browser-programs-{}", std::process::id()));
+        let (path, mark) = (directory.join("config"), directory.join("mark"));
+        write(&path, format!("set --output scroll.step sh -c 'echo x >> {0}; echo 70'\nsource --output touch {0}\nset --output sync.url touch {0}\nset images no\n", mark.display()).as_bytes()).unwrap();
+        let (c, mistakes) = Config::load(&path, false);
+        assert!(c.is_incomplete && mistakes.is_empty() && !mark.exists() && !c.settings.is("images"), "{mistakes:?}");
+        let (c, mistakes) = Config::load(&path, true);
+        assert!(!c.is_incomplete && mistakes.is_empty() && c.settings.get("scroll.step") == "70", "{mistakes:?}");
+        assert_eq!(fs::read_to_string(&mark).unwrap(), "x\n");
+        // To change the file is no reason to run anything.
+        save(&path, &ready("unbind q")).unwrap();
+        save(&path, &ready("set --save --output scroll.step echo {url} || x")).unwrap();
+        save(&path, &ready("set images yes")).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("set --output scroll.step echo {url} || x\nsource ") && text.ends_with("set images yes\nunbind q\n"), "{text}");
+        assert_eq!(fs::read_to_string(&mark).unwrap(), "x\n");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
     fn files() {
         let directory = std::env::temp_dir().join(format!("browser-config-{}", std::process::id()));
         let path = directory.join("sub/config");
         write(&path, b"source more\nset images no\n").unwrap();
         write(&path.with_file_name("more"), b"set scroll.step 7\nsource config\n").unwrap();
-        let (c, mistakes) = Config::load(&path);
+        let (c, mistakes) = Config::load(&path, true);
         assert_eq!((c.settings.get("scroll.step"), c.settings.is("images")), ("7", false));
         assert!(mistakes.iter().any(|m| m.text == "files include each other"));
         use std::os::unix::fs::PermissionsExt;

@@ -106,6 +106,8 @@ pub struct Drawing {
     pub height: i32,
     pub background: Colour,
     pub items: Vec<Item>,
+    /// Only for [`Area::Over`], which can be at both edges of the page.
+    pub at_top: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

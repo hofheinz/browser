@@ -12,7 +12,7 @@ First, say where the data should be, in `~/.config/browser/config`:
 set sync.kind webdav
 set sync.url https://dav.example.org/files/me/browser
 set sync.user me
-set sync.password pass show dav.example.org
+set --output sync.password pass show dav.example.org
 ```
 
 Then type `:sync-connect`. It asks for a password that encrypts the data. On the first device, choose one
@@ -27,7 +27,8 @@ but any device that is connected still has all the data, and can begin again at 
 If there are bookmarks on both devices already, all of them are kept, and the same ones appear twice. So it
 is best to connect a new device before anything is imported there.
 
-The password of the account is something else. If `sync.password` is empty, the browser asks for it, and
+The password of the account is something else. Here, a program says it, as explained in
+[browser-settings(5)](browser-settings.5.md). If `sync.password` is empty, the browser asks for it, and
 remembers it until it ends or an error occurs. It only synchronises by itself while it knows this password.
 After a start or an error, the command `sync` asks for it again.
 

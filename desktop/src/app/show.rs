@@ -177,7 +177,7 @@ impl App {
         let mut hits = BTreeMap::new();
         let mut drawings = Vec::new();
         for (area, edge) in [(Area::Top, Edge::Top), (Area::Bottom, Edge::Bottom)] {
-            let mut drawing = Drawing { lines: 0, height, background, items: Vec::new() };
+            let mut drawing = Drawing { height, background, at_top: edge == Edge::Top, ..Drawing::default() };
             for bar in self.config.bars.iter().filter(|b| b.edge == edge && tabs.len() >= b.tabs && !w.fullscreen) {
                 let (items, places) = draw.bar(bar, drawing.lines, &content);
                 drawing.items.extend(items);
@@ -193,8 +193,11 @@ impl App {
     /// Messages, questions, the line for typing and proposals for it.
     fn over(&self, window: WindowId, width: i32, height: i32) -> (Drawing, Vec<Place>, Option<Input>) {
         let w = &self.windows[&window];
-        let gap = (self.backend.measure("0", false) / 2).max(1);
+        let gap = bars::side_padding(&self.config.settings, &|text, bold| self.backend.measure(text, bold));
+        // Between parts of a line.
+        let space = (self.backend.measure("0", false) / 2).max(1);
         let mut rows = Rows { app: self, width, gap, items: Vec::new(), lines: 0, places: Vec::new() };
+        let mut blocks = vec![0];
         let mut input = None;
         let (foreground, background) = (self.colour("color.prompt.foreground"), self.colour("color.prompt.background"));
         let s = &self.config.settings;
@@ -214,16 +217,18 @@ impl App {
             let text = format!("{text} {}{end} ends this.", first.map_or(String::new(), |k| format!("{k}, then ")));
             rows.text(&text, 3, self.colour("color.question.foreground"), self.colour("color.question.background"));
         }
+        blocks.push(rows.lines);
         if let Some(m) = &w.message {
             let background = self.colour(if m.is_error { "color.error.background" } else { "color.message.background" });
             rows.text(&m.text, 12, self.colour("color.message.foreground"), background);
         }
+        blocks.push(rows.lines);
         if let Some(prompt) = &w.prompt {
             let most = self.config.settings.number("completion.lines") as usize;
             let first = prompt.chosen.map_or(0, |c| (c + 1 + most / 2).saturating_sub(most)).min(prompt.proposals.len().saturating_sub(most));
             let shown: Vec<_> = prompt.proposals.iter().enumerate().skip(first).take(most).collect();
             let widest = shown.iter().map(|(_, p)| rows.measure(&p.text, false)).max().unwrap_or(0);
-            let column = if shown.iter().all(|(_, p)| p.more.is_empty()) { width } else { (widest + 4 * gap).min(width * 3 / 5) };
+            let column = if shown.iter().all(|(_, p)| p.more.is_empty()) { width } else { (gap + widest + 3 * space).min(width * 3 / 5) };
             for (i, p) in shown {
                 let (f, more, b) = if prompt.chosen == Some(i) {
                     let f = self.colour("color.completion.current.foreground");
@@ -232,10 +237,11 @@ impl App {
                     (self.colour("color.completion.foreground"), self.colour("color.completion.more"), self.colour("color.completion.background"))
                 };
                 let line = rows.line(b);
-                rows.write(line, gap, column - 2 * gap, &p.text, f, false);
-                rows.write(line, column + gap, width - column - 2 * gap, &p.more, more, false);
+                rows.write(line, gap, column - gap - space, &p.text, f, false);
+                rows.write(line, column + space, width - column - space - gap, &p.more, more, false);
                 rows.places.push((line, 0, width, Over::Proposal(i)));
             }
+            blocks.push(rows.lines);
             let line = rows.line(background);
             // Something is left for the line, however long this is.
             let x = gap + rows.measure(&prompt.label, false).min(width * 3 / 5);
@@ -271,12 +277,12 @@ impl App {
                         rows.write(line, x, a, &key_text, f, true);
                         rows.write(line, x + a, t, &text, f, false);
                         rows.places.push((line, x, x + a + t, Over::Choice(*key)));
-                        x += a + t + 4 * gap;
+                        x += a + t + 4 * space;
                     }
                 }
                 Form::Line { secret, .. } => {
                     let text = format!("{}:", ask.text);
-                    let wide = gap + rows.measure(&text, false) + gap;
+                    let wide = gap + rows.measure(&text, false) + space;
                     // On one line, if enough is left for the answer.
                     let fits = wide < width / 2;
                     if !fits {
@@ -286,13 +292,27 @@ impl App {
                     let x = if fits { wide } else { gap };
                     if fits {
                         rows.write(line, gap, wide - gap, &text, f, false);
-                        rows.items.push(Item { line, x: x - gap / 2, width: width - x + gap, background, ..Item::default() });
+                        rows.items.push(Item { line, x: x - space / 2, width: width - x + space, background, ..Item::default() });
                     }
                     input = Some(Input { area: Area::Over, line, x, width: width - x - gap, secret: *secret, foreground, background, cursor });
                 }
             }
         }
-        (Drawing { lines: rows.lines, height, background, items: rows.items }, rows.places, input)
+        let (mut items, mut places) = (rows.items, rows.places);
+        let at_top = s.get("prompt.position") == "top";
+        if at_top {
+            // What is typed stays at the edge, and everything else follows in the opposite order.
+            blocks.push(rows.lines);
+            let other = |line: i32| {
+                let i = blocks.partition_point(|b| *b <= line);
+                let (from, to) = (blocks[i - 1], blocks[i]);
+                rows.lines - to + line - from
+            };
+            items.iter_mut().for_each(|i| i.line = other(i.line));
+            places.iter_mut().for_each(|(line, ..)| *line = other(*line));
+            input.iter_mut().for_each(|i| i.line = other(i.line));
+        }
+        (Drawing { lines: rows.lines, height, background, items, at_top }, places, input)
     }
 
     // ---- Mouse ----
@@ -334,6 +354,8 @@ impl App {
             "url" => tab.address().into(),
             "title" => tab.name().into(),
             "host" => host::of_url(tab.address()).unwrap_or("").into(),
+            "scheme" => bars::parts(tab.address()).0.trim_end_matches("://").into(),
+            "path" => bars::parts(tab.address()).2.into(),
             "origin" => guard::origin(tab.address()).unwrap_or_default(),
             "site" => guard::site(tab.address()),
             "hover" => tab.hover.clone(),
@@ -406,7 +428,7 @@ impl App {
             "version" => self.version(),
             "config" => self.paths.config.display().to_string(),
             // Known, but there is no tab.
-            _ if ELEMENTS.contains(&name) || matches!(name, "origin" | "site") => String::new(),
+            _ if ELEMENTS.contains(&name) || matches!(name, "origin" | "site" | "scheme" | "path") => String::new(),
             _ => return None,
         })
     }
@@ -491,7 +513,7 @@ impl App {
         let mut rows = String::new();
         for name in s.names() {
             let Some(d) = settings::find(&name) else { continue };
-            let value = escape(s.get(&name));
+            let value = escape(&s.shown(&name));
             let value = if s.is_default(&name) { value } else { format!("<b>{value}</b>") };
             let (link, about) = d.help().map_or(("", String::new()), |e| (e.name, e.summary(1)));
             rows += &format!("<tr><td><a href=\"#{}\">{}</a><td>{value}<td>{}", escape(link), escape(&name), escape(&about));

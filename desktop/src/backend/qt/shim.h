@@ -122,7 +122,7 @@ void br_window_title(uint32_t window, Text);
 void br_window_fullscreen(uint32_t window, bool on);
 void br_window_activate(uint32_t window);
 int32_t br_window_width(uint32_t window);
-void br_draw(uint32_t window, uint8_t area, int32_t lines, int32_t height, uint32_t background, const Item *, size_t);
+void br_draw(uint32_t window, uint8_t area, int32_t lines, int32_t height, uint32_t background, bool atTop, const Item *, size_t);
 void br_input_show(uint32_t window, uint8_t area, int32_t line, int32_t x, int32_t width, bool secret, uint32_t foreground, uint32_t background);
 void br_input_set(uint32_t window, Text text, int32_t cursor, int32_t selected);
 void br_input_cursor(uint32_t window, uint8_t shape, int32_t width, int32_t blink, uint32_t colour);

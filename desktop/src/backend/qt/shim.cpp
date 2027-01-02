@@ -377,6 +377,7 @@ public:
     Input *input;
     QWidget *current = nullptr;
     bool closing = false;
+    bool isOverAtTop = false;
 
     QRect content() const {
         const int top = bars[AreaTop]->isHidden() ? 0 : bars[AreaTop]->height();
@@ -388,7 +389,7 @@ public:
         const QRect r = content();
         bars[AreaTop]->move(0, 0);
         bars[AreaBottom]->move(0, r.bottom() + 1);
-        bars[AreaOver]->move(0, r.bottom() + 1 - bars[AreaOver]->height());
+        bars[AreaOver]->move(0, isOverAtTop ? r.top() : r.bottom() + 1 - bars[AreaOver]->height());
         if (current) current->setGeometry(r);
         bars[AreaOver]->raise();
     }
@@ -646,7 +647,13 @@ void connectPage(Page *p) {
         const QUrl next = std::exchange(p->next, {});
         const auto same = [&](const QUrl &u) { return u.matches(next, QUrl::RemoveFragment); };
         if (next.isValid() && i.status() == QWebEngineLoadingInfo::LoadSucceededStatus && !same(i.url()) && !same(p->url()) && !i.isDownload()) {
-            emitEvent(EventFailed, id, -1, 0, {}, utf8(next));
+            // Or that one is only about to begin.
+            p->next = next;
+            QTimer::singleShot(500, p, [id, p, next] {
+                if (p->next != next || p->isLoading()) return;
+                p->next.clear();
+                emitEvent(EventFailed, id, -1, 0, {}, utf8(next));
+            });
         }
         if (i.status() == QWebEngineLoadingInfo::LoadFailedStatus) emitEvent(EventFailed, id, i.errorDomain(), i.errorCode(), i.errorString().toUtf8(), utf8(i.url()));
     });
@@ -1031,11 +1038,12 @@ int32_t br_window_width(uint32_t id) {
     return w ? w->width() : 0;
 }
 
-void br_draw(uint32_t id, uint8_t area, int32_t lines, int32_t height, uint32_t background, const Item *items, size_t count) {
+void br_draw(uint32_t id, uint8_t area, int32_t lines, int32_t height, uint32_t background, bool atTop, const Item *items, size_t count) {
     Window *w = window(id);
     if (!w || area > 2) return;
     Bar *b = w->bars[area];
-    const bool moved = b->lines != lines || b->lineHeight != height;
+    const bool moved = b->lines != lines || b->lineHeight != height || (area == AreaOver && w->isOverAtTop != atTop);
+    if (area == AreaOver) w->isOverAtTop = atTop;
     b->lines = lines;
     b->lineHeight = qMax(1, height);
     b->background = QColor::fromRgba(background);

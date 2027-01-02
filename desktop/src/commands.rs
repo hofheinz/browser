@@ -143,6 +143,7 @@ pub const LINE: &[&str] = &[
 pub const TEXT: &[&str] = &["copy", "cut", "paste", "undo", "redo", "select-all", "unselect"];
 const WHERE: [Opt; 5] = [flag("tab", 't'), flag("background", 'b'), flag("window", 'w'), flag("private", 'p'), flag("here", ' ')];
 const SAVE: Opt = flag("save", ' ');
+const OUTPUT: Opt = flag("output", 'o');
 
 pub const ALL: &[Definition] = &[
     // Pages.
@@ -222,7 +223,7 @@ pub const ALL: &[Definition] = &[
     command("sync-disconnect", &[], &[], Rest::None),
     command("sync-share", &[], &[needed("group", Nothing), needed("with", OneOf(&["all", "kind", "none"]))], Rest::None),
     // Configuration.
-    command("set", &[SAVE], &[needed("setting", Setting)], maybe_text("value", Value)),
+    command("set", &[SAVE, OUTPUT], &[needed("setting", Setting)], maybe_text("value", Value)),
     command("toggle", &[SAVE], &[needed("setting", Setting)], Rest::None),
     command("cycle", &[SAVE], &[needed("setting", Setting)], text("values", Nothing)),
     command("reset", &[SAVE], &[needed("setting", Setting)], Rest::None),
@@ -230,7 +231,7 @@ pub const ALL: &[Definition] = &[
     command("unbind", &[value("mode", "mode"), SAVE, flag("all", ' ')], &[maybe("keys", Nothing)], Rest::None),
     command("alias", &[SAVE], &[needed("name", Nothing)], Rest::Line { name: "command", optional: false }),
     command("bar", &[value("tabs", "number"), flag("none", ' ')], &[maybe("edge", OneOf(&["top", "bottom"]))], Rest::Raw { name: "elements", optional: true }),
-    command("source", &[], &[], text("file", File)),
+    command("source", &[OUTPUT], &[], text("file", File)),
     command("config-reload", &[], &[], Rest::None),
     // Programs.
     command("spawn", &[flag("shell", 's'), flag("message", 'm'), flag("commands", 'c')], &[], Rest::Raw { name: "program", optional: false }),

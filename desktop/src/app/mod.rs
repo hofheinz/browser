@@ -173,6 +173,8 @@ pub struct App {
     line_height: i32,
     replies: HashMap<u64, Replied>,
     gathers: HashMap<u64, Gather>,
+    /// How often the configuration was read again.
+    reloads: u64,
     timers: HashMap<u64, Then>,
     clearing: HashMap<u64, (BTreeSet<String>, bool)>,
     /// As long as cookies from earlier sessions are loaded.
@@ -240,6 +242,7 @@ impl App {
             line_height: 1,
             replies: HashMap::new(),
             gathers: HashMap::new(),
+            reloads: 0,
             timers: HashMap::new(),
             clearing: HashMap::new(),
             old_cookies: None,
@@ -600,6 +603,10 @@ impl App {
         tab.progress = 0;
         if tab.url.is_empty() {
             tab.url = url.into();
+            let zoom = self.guard.plan(url).zoom;
+            if std::mem::replace(&mut tab.zoom, zoom) != zoom {
+                self.backend.zoom(view, zoom);
+            }
         }
         self.backend.load(view, url);
     }

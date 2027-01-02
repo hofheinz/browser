@@ -193,13 +193,13 @@ fn place(text: &str, aliases: &BTreeMap<String, String>) -> Place {
         let Some(d) = commands::find(&name).filter(|d| !matches!(d.name, "js" | "bar" | "keys" | "download-open")) else { return Place::Code };
         let mut given: Vec<String> = Vec::new();
         let mut fixed = String::new();
-        let mut is_shell = false;
+        let (mut is_shell, mut is_output) = (false, false);
         let mut options_end = false;
         loop {
             left = left.trim_start();
             let is_option = !options_end && is_option(left);
             if !is_option && given.len() == d.arguments.len() && !matches!(d.rest, Rest::None) {
-                if let Some(end) = separator(left, d.name).filter(|_| matches!(d.rest, Rest::Text { .. })) {
+                if let Some(end) = separator(left, d.name == "set" || is_output).filter(|_| matches!(d.rest, Rest::Text { .. })) {
                     text = left[end + 2..].to_string();
                     continue 'commands;
                 }
@@ -240,6 +240,7 @@ fn place(text: &str, aliases: &BTreeMap<String, String>) -> Place {
             let (name, value) = shown.split_once('=').map_or((shown.as_str(), None), |(n, v)| (n, Some(v.to_string())));
             let Some(option) = d.option(name) else { return Place::Code };
             is_shell |= option.name == "shell";
+            is_output |= option.name == "output";
             if option.name == "fixed" {
                 fixed = value.clone().unwrap_or_default();
             }
@@ -280,7 +281,7 @@ fn place(text: &str, aliases: &BTreeMap<String, String>) -> Place {
             }
         }
         let is_later = matches!(d.name, "set" | "cycle") && given.first().is_some_and(|name| crate::settings::is_template(name));
-        if is_later || is_script(left) {
+        if is_later || is_output || is_script(left) {
             return Place::Code;
         }
         return Place::Text { before: left.into(), options: !options_end, outer, is_file: is_file(d) };
@@ -356,7 +357,7 @@ pub fn value(text: &str, value: &str, aliases: &BTreeMap<String, String>) -> Opt
 
 /// Whether a name of a file can be in a command as it is.
 pub fn is_harmless(text: &str) -> bool {
-    !text.contains(char::is_control) && separator(text, "").is_none() && !text.match_indices('{').any(|(i, _)| variable(&text[i..]).is_some())
+    !text.contains(char::is_control) && separator(text, false).is_none() && !text.match_indices('{').any(|(i, _)| variable(&text[i..]).is_some())
 }
 
 /// A value as a part of a path: only a name there, unless it is a path of the browser itself.
@@ -531,6 +532,8 @@ impl Call {
             options.insert("fixed", beginning(fixed.insert(variables, aliases)));
         }
         let mut rest = match self.definition {
+            // A program that may have a script.
+            _ if options.contains_key("output") => self.rest.clone(),
             d if d.name == "prompt" => insert(options.get("fixed").map_or("", |f| f), &self.rest, variables, aliases),
             d if is_file(d) => expand(&self.rest, &|name| variables(name).map(|v| in_path(name, v))),
             d if d.rest.expands() && !is_later => expand(&self.rest, variables),
@@ -557,12 +560,12 @@ fn is_option(text: &str) -> bool {
     text.starts_with('-') && text.len() > 1 && !text[1..].starts_with(|c: char| c.is_ascii_digit() || c.is_whitespace())
 }
 
-/// Where a text that is taken as it is ends. Settings can be programs with a script, in which `||` is
-/// far more likely.
-fn separator(text: &str, command: &str) -> Option<usize> {
+/// Where a text that is taken as it is ends. It can be a program with a script, in which `||` is far
+/// more likely.
+fn separator(text: &str, is_program: bool) -> Option<usize> {
     let is_alone = |at: &usize| text[..*at].chars().next_back().is_none_or(char::is_whitespace) && text[at + 2..].chars().next().is_none_or(char::is_whitespace);
     let first = |s: &str| text.match_indices(s).map(|(at, _)| at).find(is_alone);
-    first(";;").into_iter().chain(first("||").filter(|_| command != "set")).min()
+    first(";;").into_iter().chain(first("||").filter(|_| !is_program)).min()
 }
 
 /// Where the last command of a line begins that somebody is typing.
@@ -573,8 +576,9 @@ pub fn last_command(line: &str) -> usize {
         let name = rest.split_whitespace().next().unwrap_or("");
         // The text of a program belongs to it, whatever it is.
         let is_raw = commands::find(name).is_some_and(|d| matches!(d.rest, Rest::Raw { .. }));
+        let is_program = name == "set" || rest.split_whitespace().skip(1).take_while(|w| w.starts_with('-')).any(|w| matches!(w, "--output" | "-o"));
         // One at the end can still become something else.
-        match separator(rest, name).filter(|at| !is_raw && at + 2 < rest.len()) {
+        match separator(rest, is_program).filter(|at| !is_raw && at + 2 < rest.len()) {
             Some(at) => start += at + 2,
             None => return start,
         }
@@ -627,7 +631,7 @@ fn arguments(definition: &'static Definition, text: &str) -> Result<(Call, Strin
         if !is_option && call.arguments.len() == definition.arguments.len() && !matches!(definition.rest, Rest::None) {
             let end = match definition.rest {
                 Rest::Line { .. } | Rest::Raw { .. } => text.len(),
-                _ => separator(text, definition.name).unwrap_or(text.len()),
+                _ => separator(text, definition.name == "set" || call.options.contains_key("output")).unwrap_or(text.len()),
             };
             call.rest = text[..end].trim_end().into();
             text = &text[end..];

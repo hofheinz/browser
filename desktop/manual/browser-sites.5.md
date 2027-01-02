@@ -109,7 +109,13 @@ so, many pages are dark by themselves. On a phone, `css` inverts all colours exc
 
 A number from 30 to 300. Default: `100`.
 
-Size of pages in percent.
+Size of pages in percent. The pages of the browser itself, such as `browser:help`, have the host
+`browser-scheme` here, so that they can have a size of their own:
+
+```rules
+zoom: * 120
+zoom: browser-scheme 100
+```
 
 ### `camera`
 

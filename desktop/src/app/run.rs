@@ -8,6 +8,7 @@ use crate::guard::{self, is_web};
 use crate::keys::{self, Mode};
 use crate::language::{self, Ready};
 use crate::programs::Program;
+use crate::settings::{self, Settings};
 use browser_core::store::Change;
 use browser_core::{bookmarks, host, switches};
 use std::collections::BTreeMap;
@@ -371,13 +372,13 @@ impl App {
             "sync-share" => self.sync_share(first, call.argument(1).unwrap_or(""))?,
 
             // Configuration.
-            "set" if rest.is_empty() => {
-                let value = crate::settings::check(first, self.config.settings.family(first).get("").map_or("", |v| v)).map(|_| ());
-                if crate::settings::find(first).is_none() {
-                    value?;
+            "set" if rest.is_empty() && !call.is("output") => {
+                if settings::find(first).is_none() {
+                    settings::check(first, "")?;
                 }
-                self.message(format!("{first} = {}", self.config.settings.get(first)));
+                self.message(format!("{first} = {}", self.config.settings.shown(first)));
             }
+            "source" if call.is("output") => self.run_lines(w, Program::from_text(rest)?),
             "set" | "toggle" | "cycle" | "reset" | "bind" | "unbind" | "alias" | "bar" => self.configure(call)?,
             "source" => {
                 let path = config::resolve(rest, self.paths.config.parent());
@@ -633,7 +634,7 @@ impl App {
         self.tabs.get_mut(&view).expect("current").zoom = zoom;
         self.backend.zoom(view, zoom);
         if call.is("keep") && zoom != site {
-            let host = guard::site(&self.url(w)?);
+            let host = host::site(guard::host(&self.url(w)?)).to_string();
             if !host.is_empty() {
                 let value = if zoom == usual { serde_json::Value::Null } else { zoom.to_string().into() };
                 self.guard.engine.apply(&[Change::new("switch", format!("zoom: {host}"), value)])?;
@@ -782,11 +783,11 @@ impl App {
 
     fn site(&mut self, w: WindowId, call: &Ready) -> Result {
         let url = self.url(w)?;
-        let exact = host::of_url(&url).unwrap_or("").to_string();
+        let exact = guard::host(&url).to_string();
         let scope = match (call.is("everywhere"), call.is("host")) {
             (true, _) => "*".to_string(),
             (_, true) => exact.clone(),
-            _ => guard::site(&url),
+            _ => host::site(&exact).to_string(),
         };
         if scope.is_empty() {
             return Err("this page does not belong to a site".into());
@@ -922,6 +923,22 @@ impl App {
     // ---- Configuration ----
 
     fn configure(&mut self, call: &Ready) -> Result {
+        let name = call.argument(0).unwrap_or("");
+        if call.name != "set" || !call.is("output") || settings::find(name).is_none() || settings::is_late(name) {
+            return self.change(call, |c| c.apply(call).unwrap_or(Ok(())));
+        }
+        // At the start, everything waits for such programs, but not now.
+        let (call, name) = (call.clone(), name.to_string());
+        self.run_program(Program::from_text(&call.rest)?, move |app, result| {
+            let text = result.map(|t| String::from_utf8_lossy(&t).into_owned());
+            if let Err(e) = text.and_then(|t| app.change(&call, |c| c.settings.set_from(&name, &call.rest, &t))) {
+                app.error(format!("set: {e}"));
+            }
+        });
+        Ok(())
+    }
+
+    fn change(&mut self, call: &Ready, how: impl FnOnce(&mut Config) -> Result) -> Result {
         let old = self.config.clone();
         if call.name == "bar" {
             // Typed by hand, it adds to what is there.
@@ -929,7 +946,7 @@ impl App {
                 self.config.restart_bars();
             }
         }
-        self.config.apply(call).unwrap_or(Ok(()))?;
+        how(&mut self.config)?;
         self.configured(Some(&old));
         let changed = matches!(call.name, "toggle" | "cycle").then(|| {
             let name = call.argument(0).unwrap_or("");
@@ -956,7 +973,25 @@ impl App {
     /// Reads the file again. What was only changed for now is forgotten.
     pub fn reload_config(&mut self) {
         self.config_seen();
-        let (new, mistakes) = Config::load(&self.paths.config);
+        let path = self.paths.config.clone();
+        let (new, mistakes) = Config::load(&path, false);
+        self.reloads += 1;
+        if !new.is_incomplete {
+            return self.reloaded(new, mistakes);
+        }
+        // Programs can take their time.
+        let number = self.reloads;
+        self.meanwhile(
+            move || Config::load(&path, true),
+            move |app, (new, mistakes)| {
+                if app.reloads == number {
+                    app.reloaded(new, mistakes);
+                }
+            },
+        );
+    }
+
+    fn reloaded(&mut self, new: Config, mistakes: Vec<config::Mistake>) {
         let old = std::mem::replace(&mut self.config, new);
         self.configured(Some(&old));
         self.report(&mistakes);
@@ -971,14 +1006,22 @@ impl App {
 
     // ---- Other programs ----
 
-    pub fn run_program(&mut self, program: Program, then: impl FnOnce(&mut App, std::result::Result<Vec<u8>, String>) + 'static) {
+    /// Does something in another thread, and then something with the result in this one.
+    fn meanwhile<T: Send + 'static>(&mut self, job: impl FnOnce() -> T + Send + 'static, then: impl FnOnce(&mut App, T) + 'static) {
         let id = self.number();
         // What follows stays on this thread.
         self.replies.insert(id, Box::new(|_, _| {}));
         let (to, from) = std::sync::mpsc::channel();
-        self.timers.insert(id, Box::new(move |app| then(app, from.recv().unwrap_or(Err("the program could not be started".into())))));
+        self.timers.insert(
+            id,
+            Box::new(move |app| {
+                if let Ok(result) = from.recv() {
+                    then(app, result);
+                }
+            }),
+        );
         self.work(move || {
-            let _ = to.send(program.run());
+            let _ = to.send(job());
             Box::new(move |app| {
                 app.replies.remove(&id);
                 if let Some(then) = app.timers.remove(&id) {
@@ -986,6 +1029,40 @@ impl App {
                 }
             })
         });
+    }
+
+    pub fn run_program(&mut self, program: Program, then: impl FnOnce(&mut App, std::result::Result<Vec<u8>, String>) + 'static) {
+        self.meanwhile(move || program.run(), then);
+    }
+
+    /// Runs a program, and then what it has written as commands.
+    fn run_lines(&mut self, w: WindowId, program: Program) {
+        self.run_program(program, move |app, result| match result {
+            Err(e) => app.error(e),
+            Ok(text) => {
+                for line in String::from_utf8_lossy(&text).lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+                    app.run(w, line, None);
+                }
+            }
+        });
+    }
+
+    /// The settings, with the values of those that wait for a program until they are needed.
+    pub fn with_late(&mut self, names: &[&'static str], then: impl FnOnce(&mut App, std::result::Result<Settings, String>) + 'static) {
+        let mut settings = self.config.settings.clone();
+        let programs: Vec<(&'static str, String)> = names.iter().filter_map(|n| Some((*n, settings.awaits(n)?.to_string()))).collect();
+        if programs.is_empty() {
+            return then(self, Ok(settings));
+        }
+        let job = move || {
+            // One after the other, as they may ask the user for something.
+            for (name, program) in programs {
+                let output = Program::from_text(&program).and_then(|p| p.run());
+                output.and_then(|t| settings.set_from(name, &program, &String::from_utf8_lossy(&t))).map_err(|e| format!("{name}: {e}"))?;
+            }
+            Ok(settings)
+        };
+        self.meanwhile(job, then);
     }
 
     /// Runs a command from the configuration, where `{name}` stands for values.
@@ -1021,15 +1098,15 @@ impl App {
             words
         };
         let environment = VARIABLES.iter().filter_map(|n| Some((format!("BROWSER_{}", n.to_uppercase()), value(n)?))).collect();
-        let (show, commands) = (call.is("message"), call.is("commands"));
-        self.run_program(Program { words, environment, input: Vec::new() }, move |app, result| match result {
+        let show = call.is("message");
+        let program = Program { words, environment, input: Vec::new() };
+        if call.is("commands") {
+            self.run_lines(w, program);
+            return Ok(());
+        }
+        self.run_program(program, move |app, result| match result {
             Err(e) => app.error(e),
             Ok(text) if show => app.message(String::from_utf8_lossy(&text).trim_end()),
-            Ok(text) if commands => {
-                for line in String::from_utf8_lossy(&text).lines().filter(|l| !l.trim().is_empty()) {
-                    app.run(w, line, None);
-                }
-            }
             Ok(_) => {}
         });
         Ok(())

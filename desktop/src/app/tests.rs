@@ -227,7 +227,7 @@ impl Bench {
         fake.frames.borrow_mut().push(Frame { url: "https://a.example/x".into(), ..Frame::default() });
         let guard = Arc::new(Guard::open(&paths.data.join("rules"), &paths.data, &[], "xq").unwrap());
         guard.set_waker(fake.waker());
-        let (config, mistakes) = Config::load(&paths.config);
+        let (config, mistakes) = Config::load(&paths.config, true);
         let shell = Shell::new(App::new(fake.clone(), guard, paths, config));
         let request = Request { arguments: arguments.iter().map(|a| a.to_string()).collect() };
         shell.act(move |app| app.start(request, mistakes));
@@ -458,6 +458,19 @@ fn bars_are_drawn_and_clicked() {
     b.command("bar --none");
     assert!(line(Area::Bottom).is_empty());
     b.command("site --everywhere --keep zoom 120");
+    // That is for new tabs as well, whatever they show.
+    for (view, url) in [(4, "https://c.example/"), (5, "browser:help")] {
+        b.command(&format!("open --tab {url}"));
+        assert!(b.calls().contains(&format!("zoom {view} 120")), "{url}");
+    }
+    // Own pages have a size of their own if they are to.
+    b.command("zoom --keep 90");
+    assert_eq!(b.shell.app.borrow().guard.plan("browser:help").zoom, 90);
+    b.command("site --keep zoom 80");
+    b.command("open --tab browser:start ;; open --tab https://d.example/");
+    let calls = b.calls();
+    assert!(calls.contains(&"zoom 6 80".into()) && calls.contains(&"zoom 7 120".into()), "{calls:?}");
+    b.command("tab-close ;; tab-close ;; tab-close ;; tab-close ;; tab-select 1");
     b.command("zoom reset");
     assert_eq!(b.calls().last(), Some(&"zoom 2 120".into()));
     b.command("site --everywhere --keep zoom default");
@@ -543,7 +556,7 @@ fn closed_sites_leave_nothing() {
     let fake = Rc::new(Fake::default());
     let paths = Paths { config: directory.join("config/config"), data: directory.join("data"), runtime: directory.join("run") };
     let guard = Arc::new(Guard::open(&paths.data.join("rules"), &paths.data, &[], "xq").unwrap());
-    let config = Config::load(&paths.config).0;
+    let config = Config::load(&paths.config, true).0;
     let shell = Shell::new(App::new(fake.clone(), guard, paths, config));
     fs::create_dir_all(directory.join("data/sites")).unwrap();
     fs::write(directory.join("data/sites/Cookies"), "").unwrap();
@@ -1488,9 +1501,64 @@ fn password_belongs_to_an_account() {
     assert_eq!(password(), None);
 }
 
+/// Nothing is special about the password: everything can be the output of a program.
+#[test]
+fn accounts_from_programs() {
+    let b = Bench::at("account-programs", "set --output sync.url echo https://dav.example/\nset --output sync.user sh -c 'echo me; echo x'\nset --output sync.password sh -c 'echo \"s e\"; echo user: me'", &["https://a.example/x"]);
+    let account = |b: &Bench| {
+        let found = Rc::new(RefCell::new(None));
+        let to = found.clone();
+        b.app(|a| a.with_account(W, false, move |_, account| *to.borrow_mut() = Some(account)));
+        // Only one at a time, as each can ask the user for something.
+        b.app(|a| a.with_account(W, false, |_, _| panic!("twice")));
+        b.until(|a| found.borrow().is_some() || a.sync.error.is_some());
+        found.take()
+    };
+    let a = account(&b).unwrap();
+    assert_eq!((a.url.as_str(), a.user.as_str(), a.password.as_str()), ("https://dav.example/", "me", "s e"));
+    assert!(b.app(|a| a.is_sync_on() && !a.is_sync_connected()));
+    assert_eq!(b.command("set sync.password").lines, ["sync.password = (output of sh -c 'echo \"s e\"; echo user: me')"]);
+    assert!(b.shell.internal("browser:settings").unwrap().contains("<b>(output of echo https://dav.example/)</b>"));
+    b.command("set sync.password hunter2");
+    assert_eq!(b.command("set sync.password").lines, ["sync.password = (not shown)"]);
+    assert!(!b.shell.internal("browser:settings").unwrap().contains("hunter2"));
+    b.keys(":");
+    b.type_in("set sync.password ");
+    assert!(!b.lines().iter().any(|l| l.contains("hunter2")));
+    b.keys("<Escape>");
+    b.command("set --output sync.user false");
+    assert!(account(&b).is_none());
+    assert_eq!(b.app(|a| a.sync.error.clone()).as_deref(), Some("sync.user: false: ended with status 1"));
+}
+
+#[test]
+fn settings_from_programs() {
+    let b = Bench::at("programs", "set --output scroll.step echo 70\nset --output tab.text echo 'no {title}'\nsource --output echo 'set images no'", &["https://a.example/x"]);
+    assert_eq!(b.app(|a| (a.set("scroll.step").to_string(), a.set("tab.text").to_string(), a.config.settings.is("images"))), ("70".into(), "no {title}".into(), false));
+    // While it runs, nothing waits. Values of pages are not for such programs.
+    b.command("set --save --output scroll.step echo 80 {url}");
+    b.until(|a| a.messages.back().is_some_and(|(_, t)| t.starts_with("set: ")));
+    assert_eq!(b.get("{message}"), "set: scroll.step must be a number from 1 to 10000, not \"80 {url}\"");
+    b.command("set --save --output scroll.step echo 90");
+    b.until(|a| a.set("scroll.step") == "90");
+    b.command("source --output printf 'set scroll.step 91\\nzoom 110\\n'");
+    b.until(|a| a.set("scroll.step") == "91");
+    assert!(b.calls().contains(&"zoom 2 110".into()));
+    // Changed for now only, so that is gone again.
+    b.command("config-reload");
+    assert_eq!(b.app(|a| a.set("scroll.step").to_string()), "91");
+    b.until(|a| a.set("scroll.step") == "90");
+    assert!(!b.app(|a| a.config.settings.is("images")));
+    b.command("set scroll.step 50 ;; reset images");
+    fs::write(b.directory.join("config/config"), "set lists.update false").unwrap();
+    b.command("config-reload");
+    assert_eq!(b.app(|a| a.set("scroll.step").to_string()), "60");
+}
+
 #[test]
 fn two_computers() {
-    let config = |d: &str| format!("set sync.kind folder\nset sync.url {d}");
+    // One of them gets to know from a program where that is.
+    let config = |d: &str| if fs::exists(format!("{d}/x")).unwrap() { String::new() } else { format!("set sync.kind folder\nset --output sync.url echo {d}") };
     let shared = std::env::temp_dir().join(format!("browser-shared-{}", std::process::id()));
     fs::create_dir_all(&shared).unwrap();
     let computers = ["one", "two"].map(|n| Bench::at(n, &config(&shared.display().to_string()), &["https://a.example/"]));
@@ -1540,7 +1608,38 @@ fn examples() {
     assert!(text.contains("bar bottom") && text.contains("sync.url") && text.contains("form.store"));
     let path = b.directory.join("config/config");
     fs::write(&path, text).unwrap();
-    let (config, mistakes) = crate::config::Config::load(&path);
+    let (config, mistakes) = crate::config::Config::load(&path, false);
     assert!(mistakes.is_empty(), "{mistakes:?}");
     assert_eq!(config.settings.get("handler.mailto"), "foot aerc {url}");
+}
+
+#[test]
+fn prompt_at_the_top() {
+    let b = Bench::at("prompt-top", "set prompt.position top\nset completion.lines 3\nset bar.side-padding 0", &[]);
+    let input = || {
+        let app = b.shell.app.borrow();
+        let i = app.windows[&W].input.expect("there is one");
+        (i.line, i.x)
+    };
+    let drawn = || b.shell.app.borrow().windows[&W].drawn[&(Area::Over as u8)].clone();
+    b.keys(":");
+    b.type_in("zoom ");
+    let lines = b.lines();
+    assert!(lines.len() == 4 && lines[0].starts_with(':'), "{lines:?}");
+    assert_eq!((input(), drawn().at_top, drawn().items.iter().map(|i| i.x).min()), ((0, 10), true, Some(0)));
+    // The first one is the nearest, and a click finds what is drawn there.
+    let first = lines[1].clone();
+    b.keys("<Tab>");
+    b.command("message \"one two\" ;; message three");
+    let with = b.lines();
+    assert_eq!((with.len(), with[0].starts_with(':'), &with[1]), (5, true, &first));
+    assert!(with[4].contains("three"), "{with:?}");
+    b.calls();
+    b.event(Event::Bar { window: W, area: Area::Over, line: 2, x: 5, button: 1 });
+    assert!(lines[2] == "out" && b.calls().contains(&"zoom 2 90".into()), "{lines:?}");
+    b.question(1, Kind::Confirm, "Really?", "");
+    let lines = b.lines();
+    assert!(lines[1] == "Really?" && lines[2].starts_with("[y]") && lines[3] == "three", "{lines:?}");
+    b.command("set prompt.position bottom");
+    assert!(!drawn().at_top);
 }

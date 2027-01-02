@@ -23,6 +23,14 @@ pub fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
+/// What rules call the pages of the browser itself, which have no host.
+pub const OWN_PAGES: &str = "browser-scheme";
+
+/// What the rules for an address are for: its host, if it has one.
+pub fn host(url: &str) -> &str {
+    if url.starts_with("browser:") { OWN_PAGES } else { host::of_url(url).unwrap_or("") }
+}
+
 /// The registrable domain of an address, or its whole host.
 pub fn site(url: &str) -> String {
     host::site(host::of_url(url).unwrap_or("")).to_string()
@@ -210,7 +218,7 @@ impl Guard {
     // ---- Pages ----
 
     pub fn plan(&self, url: &str) -> PagePlan {
-        self.engine.plan(url)
+        if url.starts_with("browser:") { self.engine.plan(&format!("https://{OWN_PAGES}/")) } else { self.engine.plan(url) }
     }
 
     fn page_settings(&self, url: &str) -> PageSettings {

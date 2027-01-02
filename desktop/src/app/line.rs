@@ -633,7 +633,7 @@ impl App {
                 let s = &self.config.settings;
                 let about = |n: &str| {
                     let what = settings::find(n).and_then(|d| d.help()).map_or(String::new(), |e| e.summary(1));
-                    format!("{}  {what}", shorten(s.get(n), 20))
+                    format!("{}  {what}", shorten(&s.shown(n), 20))
                 };
                 by_text(s.names().into_iter().map(|n| Proposal { more: about(&n), text: n }).collect())
             }
@@ -656,7 +656,7 @@ impl App {
                     settings::Kind::OneOf(all) => plain(all),
                     _ => Vec::new(),
                 };
-                let now = self.config.settings.get(name);
+                let now = if d.kind == settings::Kind::Secret { "" } else { self.config.settings.get(name) };
                 match all.iter_mut().find(|p| p.text == now) {
                     Some(p) => p.more = "now".into(),
                     None if !now.is_empty() => {

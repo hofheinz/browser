@@ -29,7 +29,7 @@ commands are explained in [browser-commands(5)](browser-commands.5.md), and all 
 
 The file does not have to exist. It only needs to contain what should be different from the defaults, which
 are at the end of this page. The browser notices when it is changed, and reads it again at once. For changes
-in a file that is read with `source`, it needs the command `config-reload`. Changes that were made with
+in a file that is read with `source`, or in what a program says, it needs the command `config-reload`. Changes that were made with
 `set` or `bind` after `:` are forgotten then, unless they were made with `--save`, which writes them into the
 file.
 
@@ -63,7 +63,9 @@ it only happens when the keys are typed.
 |---|---|
 | `{url}` | Address of the page |
 | `{title}` | Title of the page |
+| `{scheme}` | How it was loaded, such as `https` |
 | `{host}` | Host of the page, such as `www.example.org` |
+| `{path}` | What follows the host, such as `/news?page=2` |
 | `{origin}` | Scheme, host and port, such as `https://www.example.org` |
 | `{site}` | The site, which is the part of the host that somebody has registered, such as `example.org` |
 | `{hover}` | Address of the link under the mouse |
@@ -123,6 +125,28 @@ if a value would make an argument begin like this, unless there is `--` somewher
 
 A program can also control the browser: with `browser ':…'`, or by printing commands if it was started with
 `spawn --commands`, which runs them when the program has ended.
+
+### Settings from programs
+
+Every setting can be the output of a program, with the option `--output` of `set`. Its first line is the
+value. With the same option, `source` runs everything that a program writes as if it were in the file:
+
+```conf
+set --output sync.user pass show dav.example.org/name
+set --output sync.password pass show dav.example.org/password
+set --output font sh -c 'test $(hostname) = tv && echo Sans 20'
+source --output sh -c '~/.config/browser/colours.sh dark'
+```
+
+- Values in braces are not replaced here. As above, there is no shell, unless the program is one, as in the
+  last two lines.
+- At the start, the browser waits for these programs, for at most a minute each. When the file is read again,
+  it can still be used while they run.
+- `sync.url`, `sync.user` and `sync.password` are an exception: as they are only needed for synchronising,
+  their programs do not run before that.
+- If a program fails, this is reported like a mistake in the file, and the setting keeps the value it had.
+- What `source --output` runs can do everything that the file can, including other programs. So it should only
+  be a program that you trust as much as the file.
 
 ## Keys
 
@@ -192,8 +216,8 @@ Elements without a text take no space.
 | `text` | What the setting `text` says |
 | `button` | The same |
 
-All values above are elements as well, such as `title` or `scroll`, except for `origin`, `site`, `count`,
-`selection`, `clipboard`, `primary`, `config` and `link`.
+All values above are elements as well, such as `title` or `scroll`, except for `origin`, `scheme`, `path`,
+`site`, `count`, `selection`, `clipboard`, `primary`, `config` and `link`.
 
 | Setting | |
 |---|---|
@@ -202,8 +226,9 @@ All values above are elements as well, such as `title` or `scroll`, except for `
 | `min` | Smallest width |
 | `max` | Largest width |
 | `align` | `left`, `centre` or `right` |
-| `bold` | Bold letters, with or without `=true` |
-| `foreground` | Colour of the text |
+| `padding` | Space to the left and right of the text, in characters, instead of `bar.side-padding` |
+| `bold` | Bold letters, with or without `=true`. For `url`, also `host`, for only this part |
+| `foreground` | Colour of the text. For `url`, of everything but the host |
 | `background` | Colour behind it |
 | `click` | Command for the left mouse button |
 | `middle` | Command for the middle one |
@@ -217,6 +242,20 @@ replaced when it runs:
 ```conf
 bar top url*(right="yank") button(text="[js]",click="site javascript")
 ```
+
+### The address
+
+Without `text`, `url` shows the whole address. With `text`, it shows what this says. The host keeps its
+colour, and is the last to be cut off if there is not enough space:
+
+```conf
+bar top url*(text="{host}")
+bar top url*(text="{host}{path}",bold=host)
+bar top url*(text="{title} ({scheme}, {host})",foreground=#ebdbb2)
+```
+
+In `url`, `{host}` includes the port. For pages without a host, such as files, it is the whole address, so that
+there is always something to be seen. Without `{url}` and `{host}`, `text` is shown like that of any other element.
 
 ## Examples
 
@@ -252,6 +291,16 @@ bar top button(text=" < ",click="back") button(text=" > ",click="forward") url*
 bar top tabs*(wheel-up="tab-previous",wheel-down="tab-next")
 ```
 
+Everything at the top, and more space between the texts:
+
+```conf
+bar top tabs*(padding=1)
+bar top url*(text="{host}{path}",bold=host) scroll
+set bar.side-padding 0.8
+set tab.gap 4
+set prompt.position top
+```
+
 Videos, and a page read later:
 
 ```conf
@@ -274,7 +323,7 @@ One per line: an address, and then a title. The format is explained in
 ### `rules`
 
 What sites may do: JavaScript, cookies, or how large their text is. For example, `zoom: * 120` makes all
-pages larger. The format is explained in [browser-sites(5)](browser-sites.5.md).
+pages larger, including those of the browser itself. The format is explained in [browser-sites(5)](browser-sites.5.md).
 
 ### `filters`
 

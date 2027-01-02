@@ -12,6 +12,8 @@ pub enum Kind {
     OneOf(&'static [&'static str]),
     Colour,
     Text,
+    /// A text that is never shown.
+    Secret,
     /// A list of words, where the first one can be a program.
     Words,
 }
@@ -44,7 +46,7 @@ const fn number(min: f64, max: f64) -> Kind {
     Kind::Number { min, max }
 }
 
-use Kind::{Bool, OneOf, Text, Words};
+use Kind::{Bool, OneOf, Secret, Text, Words};
 
 const DARK: &str = "#1d2021";
 const LIGHT: &str = "#d5c4a1";
@@ -59,12 +61,14 @@ pub const ALL: &[Definition] = &[
     // Look.
     def("font", Text, "monospace 10"),
     def("bar.padding", number(0.0, 40.0), "3"),
+    def("bar.side-padding", number(0.0, 100.0), "0.5"),
     def("pointer.theme", Text, ""),
     def("pointer.size", number(0.0, 512.0), "0"),
     def("window.title", Text, "{title}"),
     def("tab.text", Text, "{index}: {audio} {title}"),
     def("tab.min", number(1.0, 200.0), "8"),
     def("tab.max", number(1.0, 1000.0), "1000"),
+    def("tab.gap", number(0.0, 40.0), "1"),
     def("tab.align", OneOf(&["left", "centre"]), "left"),
     def("tab.position", OneOf(&["next", "last"]), "next"),
     def("tab.after-close", OneOf(&["last-used", "left", "right"]), "last-used"),
@@ -73,6 +77,7 @@ pub const ALL: &[Definition] = &[
     def("message.seconds", number(1.0, 3600.0), "5"),
     // Keys.
     def("key.timeout", number(0.0, 60000.0), "700"),
+    def("prompt.position", OneOf(&["bottom", "top"]), "bottom"),
     def("prompt.paste-commands", Bool, "false"),
     def("prompt.cursor", OneOf(&["line", "block", "underline"]), "line"),
     def("prompt.cursor-width", number(1.0, 20.0), "1"),
@@ -142,7 +147,7 @@ pub const ALL: &[Definition] = &[
     def("sync.kind", OneOf(&["webdav", "caldav", "carddav", "folder"]), "webdav"),
     def("sync.url", Text, ""),
     def("sync.user", Text, ""),
-    def("sync.password", Words, ""),
+    def("sync.password", Secret, ""),
     def("sync.on-change", Bool, "true"),
     def("sync.hours", number(0.0, 10000.0), "24"),
     // Colours.
@@ -194,6 +199,12 @@ pub fn find(name: &str) -> Option<&'static Definition> {
     ALL.iter().find(|d| d.name == name).or_else(|| FAMILIES.iter().find(|d| name.len() > d.name.len() && name.starts_with(d.name)))
 }
 
+/// Whether the browser can go on without a value until it is needed. A program that says what it is
+/// then runs each time, and may ask the user.
+pub fn is_late(name: &str) -> bool {
+    matches!(name, "sync.url" | "sync.user" | "sync.password")
+}
+
 /// Whether names in braces in a value are for later, when it is used.
 pub fn is_template(name: &str) -> bool {
     matches!(name, "window.title" | "tab.text") || find(name).is_some_and(|d| d.kind == Kind::Words)
@@ -231,6 +242,10 @@ pub fn check(name: &str, value: &str) -> Result<String, String> {
             None => format!("unknown setting \"{name}\""),
         });
     };
+    // Nobody would see why it is wrong.
+    if d.kind == Secret {
+        return Ok(value.into());
+    }
     let value = value.trim();
     let wrong = |what: &str| Err(format!("{name} must be {what}, not \"{value}\""));
     match d.kind {
@@ -256,19 +271,58 @@ pub fn check(name: &str, value: &str) -> Result<String, String> {
 // Only so that `check` can propose them.
 const MEMBERS_AS_DEFINITIONS: &[Definition] = &[def("hint.links", Text, ""), def("hint.inputs", Text, ""), def("hint.images", Text, ""), def("hint.all", Text, "")];
 
-/// The values that differ from the defaults.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Settings(BTreeMap<String, String>);
+pub struct Settings {
+    /// Those that differ from the defaults.
+    values: BTreeMap<String, String>,
+    /// Programs whose output they are. Late ones have no value yet.
+    programs: BTreeMap<String, String>,
+}
 
 impl Settings {
     pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
         let value = check(name, value)?;
-        self.0.insert(name.into(), value);
+        self.values.insert(name.into(), value);
+        self.programs.remove(name);
         Ok(())
     }
 
+    /// The first line of what a program has written, as others are for people.
+    pub fn set_from(&mut self, name: &str, program: &str, output: &str) -> Result<(), String> {
+        self.set(name, output.lines().next().unwrap_or(""))?;
+        self.programs.insert(name.into(), program.into());
+        Ok(())
+    }
+
+    /// A program for a value that is not needed yet.
+    pub fn set_later(&mut self, name: &str, program: &str) {
+        self.values.remove(name);
+        self.programs.insert(name.into(), program.into());
+    }
+
+    /// The program that has to run before this has a value.
+    pub fn awaits(&self, name: &str) -> Option<&str> {
+        self.program(name).filter(|_| !self.values.contains_key(name))
+    }
+
+    pub fn program(&self, name: &str) -> Option<&str> {
+        self.programs.get(name).map(String::as_str)
+    }
+
+    /// For the user: the value, and where it is from.
+    pub fn shown(&self, name: &str) -> String {
+        let value = self.get(name);
+        let value = if find(name).is_some_and(|d| d.kind == Secret) && !value.is_empty() { "(not shown)" } else { value };
+        match self.program(name) {
+            Some(p) if value.is_empty() => format!("(output of {p})"),
+            Some(p) => format!("{value} (output of {p})"),
+            None => value.into(),
+        }
+    }
+
     pub fn reset(&mut self, name: &str) {
-        self.0.remove(name);
+        self.values.remove(name);
+        self.programs.remove(name);
     }
 
     fn builtin(name: &str) -> &'static str {
@@ -277,7 +331,7 @@ impl Settings {
 
     pub fn get<'a>(&'a self, name: &str) -> &'a str {
         debug_assert!(find(name).is_some(), "no setting {name}");
-        self.0.get(name).map_or_else(|| Self::builtin(name), String::as_str)
+        self.values.get(name).map_or_else(|| Self::builtin(name), String::as_str)
     }
 
     pub fn is(&self, name: &str) -> bool {
@@ -295,7 +349,7 @@ impl Settings {
     /// Names and values of a family, without its prefix.
     pub fn family(&self, prefix: &str) -> BTreeMap<String, String> {
         let is_fixed = |name: &str| ALL.iter().any(|d| d.name == name);
-        let all = MEMBERS.iter().map(|(n, v)| (*n, *v)).chain(self.0.iter().map(|(n, v)| (n.as_str(), v.as_str())));
+        let all = MEMBERS.iter().map(|(n, v)| (*n, *v)).chain(self.values.iter().map(|(n, v)| (n.as_str(), v.as_str())));
         let mut found: BTreeMap<String, String> = all.filter(|(n, _)| !is_fixed(n)).filter_map(|(n, v)| Some((n.strip_prefix(prefix)?.into(), v.into()))).collect();
         found.retain(|_, v| !v.is_empty());
         found
@@ -304,7 +358,7 @@ impl Settings {
     /// Names of all settings that have a value or a default, in the order of the table.
     pub fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = ALL.iter().map(|d| d.name.to_string()).collect();
-        let others = MEMBERS.iter().map(|(n, _)| n.to_string()).chain(self.0.keys().cloned());
+        let others = MEMBERS.iter().map(|(n, _)| n.to_string()).chain(self.values.keys().cloned());
         for name in others {
             if !names.contains(&name) {
                 names.push(name);
@@ -314,12 +368,12 @@ impl Settings {
     }
 
     pub fn is_default(&self, name: &str) -> bool {
-        self.get(name) == Self::builtin(name)
+        self.get(name) == Self::builtin(name) && self.program(name).is_none()
     }
 
     /// Names whose values differ.
     pub fn changed(&self, other: &Self) -> Vec<String> {
-        let mut names: Vec<&String> = self.0.keys().chain(other.0.keys()).collect();
+        let mut names: Vec<&String> = self.values.keys().chain(other.values.keys()).collect();
         names.sort();
         names.dedup();
         names.into_iter().filter(|n| self.get(n) != other.get(n)).cloned().collect()
@@ -352,6 +406,25 @@ mod tests {
         assert!(s.set("fnt", "x").unwrap_err().contains("maybe you meant \"font\""));
         assert!(s.set("search.w", "https://w.example/").is_err() && s.set("font", "monospace").is_err());
         assert!(s.set("editor", "vi 'x").is_err() && s.set("color.bar.background", "red").is_err());
+    }
+
+    #[test]
+    fn output_of_programs() {
+        let mut s = Settings::default();
+        s.set_from("scroll.step", "count x", "70\r\nmore\n").unwrap();
+        assert_eq!((s.get("scroll.step"), s.shown("scroll.step").as_str(), s.awaits("scroll.step")), ("70", "70 (output of count x)", None));
+        assert!(s.set_from("scroll.step", "count y", "much").is_err() && s.program("scroll.step") == Some("count x"));
+        s.set("scroll.step", "60").unwrap();
+        assert!(s.is_default("scroll.step") && s.shown("scroll.step") == "60");
+        s.set("sync.user", "me").unwrap();
+        s.set_later("sync.user", "pass show user");
+        assert_eq!((s.get("sync.user"), s.awaits("sync.user"), s.is_default("sync.user")), ("", Some("pass show user"), false));
+        assert_eq!(s.shown("sync.user"), "(output of pass show user)");
+        s.reset("sync.user");
+        assert!(s.awaits("sync.user").is_none() && s.is_default("sync.user"));
+        // Every character counts, but nobody gets to see one.
+        s.set_from("sync.password", "pass show x", " a b \nuser: me\n").unwrap();
+        assert_eq!((s.get("sync.password"), s.shown("sync.password").as_str()), (" a b ", "(not shown) (output of pass show x)"));
     }
 
     #[test]

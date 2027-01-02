@@ -95,6 +95,15 @@ A number from 0 to 40. Default: `3`.
 
 Pixels above and below the text of each bar, and of each line above them.
 
+### `bar.side-padding`
+
+A number from 0 to 100. Default: `0.5`.
+
+Space to the left and right of the text, in characters: of each element of a bar, such as the address, of each
+tab, and of the prompt, messages and questions. `padding=` changes it for a single element, as explained in
+[browser(5)](browser.5.md). Without any, `bar.side-padding 0`, the texts of neighbouring elements touch each
+other.
+
 ### `pointer.theme`
 
 A text. Default: empty. Takes effect at the next start.
@@ -162,6 +171,12 @@ Largest width of a tab, in characters. By default, the tabs fill the whole bar.
 
 Where the text is in a tab.
 
+### `tab.gap`
+
+A number from 0 to 40. Default: `1`.
+
+Pixels between two tabs, where the background of the bar is seen.
+
 ### `tab.position`
 
 `next` or `last`. Default: `next`.
@@ -186,7 +201,7 @@ the last one; or the tab shows the start page.
 
 A number from 0 to 50. Default: `10`.
 
-How many proposals are shown above the prompt. With `0`, the key Tab still goes through them.
+How many proposals are shown next to the prompt. With `0`, the key Tab still goes through them.
 
 ### `message.seconds`
 
@@ -231,6 +246,13 @@ keyboard whenever they want.
 `true` or `false`. Default: `true`.
 
 Whether the mode `insert` ends when another page is loaded in the tab.
+
+### `prompt.position`
+
+`bottom` or `top`. Default: `bottom`.
+
+Where the prompt appears, and also questions, messages and proposals: above the bars at the bottom, or below
+those at the top. At the top, the proposals are below the line in which you type.
 
 ### `prompt.cursor`
 
@@ -814,11 +836,19 @@ Name of the user on the server.
 
 ### `sync.password`
 
-A program. Default: empty.
+A text. Default: empty.
 
-Program that writes the password for the server, for example `pass show dav`. Only its first line counts.
-Empty: the browser asks when it needs the password, and remembers it until it ends or there is an error. This
-is not the password that encrypts the data.
+Password for the server. It is never shown, but it is better not to write it into the file. Let a program
+say it instead, as any other setting:
+
+```conf
+set --output sync.user pass show dav.example.org/name
+set --output sync.password pass show dav.example.org/password
+```
+
+The programs for `sync.url`, `sync.user` and `sync.password` are only run when the browser synchronises, each
+time again, and may ask you something. Empty: the browser asks when it needs the password, and remembers it until
+it ends or there is an error. This is not the password that encrypts the data.
 
 ### `sync.on-change`
 

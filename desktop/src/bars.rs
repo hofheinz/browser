@@ -30,7 +30,11 @@ pub struct Element {
     max: Option<f64>,
     text: Option<String>,
     align: Option<Align>,
+    /// In characters, on both sides.
+    padding: Option<f64>,
     bold: bool,
+    /// Only the host of an address.
+    bold_host: bool,
     foreground: Option<Colour>,
     background: Option<Colour>,
     /// Commands by mouse button.
@@ -169,7 +173,12 @@ impl Element {
             "width" => (self.min, self.max) = (Some(number()?), Some(number()?)),
             "min" => self.min = Some(number()?),
             "max" => self.max = Some(number()?),
-            "bold" => self.bold = value == "true",
+            "padding" => self.padding = Some(number()?),
+            "bold" => match value {
+                "host" if self.name == "url" => self.bold_host = true,
+                "true" | "false" => self.bold = value == "true",
+                _ => return Err(format!("\"{value}\" is not true or false")),
+            },
             "foreground" => self.foreground = Some(colour()?),
             "background" => self.background = Some(colour()?),
             "align" => {
@@ -189,6 +198,28 @@ impl Element {
             },
         }
         Ok(())
+    }
+
+    /// What to show of the address of the page, for `url`. A text that leaves out the host is a text
+    /// like any other.
+    fn address(&self, content: &Content) -> Option<Address> {
+        if self.name != "url" {
+            return None;
+        }
+        let (before, host, after) = parts(content.url);
+        let text = self.text.as_deref().unwrap_or("{url}");
+        let expand = |text: &str| {
+            language::expand(text, &|name| match name {
+                // With the port, and for pages without a host everything.
+                "host" => Some(host.into()),
+                "url" => Some(format!("{before}{host}{after}")),
+                _ => (content.values)(name),
+            })
+        };
+        let (at, name) = [("{url}"), ("{host}")].into_iter().filter_map(|n| Some((text.find(n)?, n))).min()?;
+        let (left, right) = (expand(&text[..at]), expand(&text[at + name.len()..]));
+        let (left, right) = if name == "{url}" { (left + before, after.to_string() + &right) } else { (left, right) };
+        Some(Address { only_scheme: left == before, before: left, host: host.into(), after: right })
     }
 
     fn template(&self) -> String {
@@ -229,6 +260,21 @@ pub struct Draw<'a> {
     pub width: i32,
 }
 
+/// How much is free on both sides of texts, unless an element has its own.
+pub fn side_padding(settings: &Settings, measure: &dyn Fn(&str, bool) -> i32) -> i32 {
+    (settings.number("bar.side-padding") * f64::from(measure("0", false))).round() as i32
+}
+
+/// An address as a bar shows it, and where its host is in there.
+#[derive(Debug, PartialEq)]
+struct Address {
+    before: String,
+    host: String,
+    after: String,
+    /// Before the host is nothing else, so half of it would say the wrong thing.
+    only_scheme: bool,
+}
+
 struct Placed<'a> {
     element: &'a Element,
     text: String,
@@ -244,8 +290,7 @@ impl Draw<'_> {
 
     /// One bar, as the given line of its area.
     pub fn bar(&self, bar: &Bar, line: i32, content: &Content) -> (Vec<Item>, Vec<Hit>) {
-        let gap = self.characters(0.5).max(1);
-        let placed: Vec<Placed> = bar.elements.iter().filter_map(|e| self.natural(e, gap, content)).collect();
+        let placed: Vec<Placed> = bar.elements.iter().filter_map(|e| self.natural(e, content)).collect();
         let widths = self.share(&placed);
         let (mut items, mut hits) = (Vec::new(), Vec::new());
         let mut x = 0;
@@ -253,18 +298,18 @@ impl Draw<'_> {
             if width <= 0 {
                 continue;
             }
-            let e = p.element;
+            let (e, gap) = (p.element, self.padding(p.element));
             let mut hit = Hit { from: x, to: x + width, tab: None, actions: e.actions.clone() };
             if e.name == "tabs" {
-                self.tabs(content.tabs, line, x, width, &mut items, &mut hits, &e.actions);
+                self.tabs(content.tabs, line, x, width, gap, &mut items, &mut hits, &e.actions);
             } else {
                 let (foreground, background) = self.colours(e, content);
                 if background >> 24 != 0 {
                     items.push(Item { line, x, width, background, ..Item::default() });
                 }
                 let (x, width) = (x + gap, width - 2 * gap);
-                if e.name == "url" && e.text.is_none() && e.foreground.is_none() {
-                    self.url(content.url, line, x, width, e.bold, &mut items);
+                if let Some(address) = e.address(content) {
+                    self.url(e, &address, content.url, line, x, width, &mut items);
                 } else if !p.text.is_empty() && width > 0 {
                     items.push(Item { line, x, width, text: p.text.clone(), foreground, bold: e.bold, align: e.align.unwrap_or_default(), ..Item::default() });
                 }
@@ -288,11 +333,17 @@ impl Draw<'_> {
         (e.foreground.unwrap_or(foreground), e.background.unwrap_or(background))
     }
 
+    fn padding(&self, e: &Element) -> i32 {
+        e.padding.map_or_else(|| side_padding(self.settings, self.measure), |n| self.characters(n))
+    }
+
     /// An element with its text and the width it would like to have, unless it has nothing to show.
-    fn natural<'a>(&self, element: &'a Element, gap: i32, content: &Content) -> Option<Placed<'a>> {
+    fn natural<'a>(&self, element: &'a Element, content: &Content) -> Option<Placed<'a>> {
+        let gap = self.padding(element);
+        let address = element.address(content);
         let text = match element.name.as_str() {
             "tabs" | "space" => String::new(),
-            "url" if element.text.is_none() => content.url.into(),
+            _ if address.is_some() => content.url.into(),
             // Not to be confused with the address of the page.
             "hover" if element.text.is_none() => (content.values)("hover").filter(|t| !t.is_empty()).map_or(String::new(), |t| format!("→ {t}")),
             _ => language::expand(&element.template(), content.values),
@@ -301,15 +352,20 @@ impl Draw<'_> {
         if text.is_empty() && !needed {
             return None;
         }
-        let natural = if text.is_empty() { 0 } else { (self.measure)(&text, element.bold) + 2 * gap };
+        let host_width = |a: &Address| (self.measure)(&a.host, element.bold || element.bold_host);
+        let natural = match &address {
+            _ if text.is_empty() => 0,
+            Some(a) => (self.measure)(&a.before, element.bold) + host_width(a) + (self.measure)(&a.after, element.bold) + 2 * gap,
+            None => (self.measure)(&text, element.bold) + 2 * gap,
+        };
         let min = element.min.map_or(0, |n| self.characters(n));
         let max = element.max.map_or(i32::MAX, |n| self.characters(n));
         let width = natural.min(max).max(min);
         // Long texts from the page must not hide where it is from.
-        let least = match parts(content.url) {
-            (before, host, _) if element.name == "url" && element.text.is_none() && !host.is_empty() => {
-                let wide = (self.measure)(before, element.bold) + (self.measure)(host, element.bold) + 2 * gap;
-                wide.min(self.width * 2 / 3).min(max)
+        let least = match &address {
+            Some(a) if !a.host.is_empty() => {
+                let before = if a.only_scheme { (self.measure)(&a.before, element.bold) } else { 0 };
+                (before + host_width(a) + 2 * gap).min(self.width * 2 / 3).min(max)
             }
             _ => min,
         };
@@ -363,7 +419,7 @@ impl Draw<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn tabs(&self, tabs: &[Tab], line: i32, x: i32, width: i32, items: &mut Vec<Item>, hits: &mut Vec<Hit>, actions: &BTreeMap<u8, String>) {
+    fn tabs(&self, tabs: &[Tab], line: i32, x: i32, width: i32, gap: i32, items: &mut Vec<Item>, hits: &mut Vec<Hit>, actions: &BTreeMap<u8, String>) {
         if tabs.is_empty() || width <= 0 {
             return;
         }
@@ -377,35 +433,36 @@ impl Draw<'_> {
         let shown = &tabs[first..tabs.len().min(first + fitting)];
         let n = shown.len() as i32;
         let total = width.min(max.saturating_mul(n));
-        let gap = self.characters(0.5).max(1);
+        let between = s.number("tab.gap") as i32;
         let align = if s.get("tab.align") == "centre" { Align::Centre } else { Align::Left };
         for (i, tab) in shown.iter().enumerate() {
             let (from, to) = (x + total * i as i32 / n, x + total * (i as i32 + 1) / n);
             let kind = if tab.current { "color.tab.current." } else { "color.tab." };
             let (foreground, background) = (s.colour(&format!("{kind}foreground")), s.colour(&format!("{kind}background")));
-            items.push(Item { line, x: from, width: to - from - 1, background, ..Item::default() });
-            items.push(Item { line, x: from + gap, width: (to - from - 1 - 2 * gap).max(0), text: tab.text.clone(), foreground, align, ..Item::default() });
+            let wide = (to - from - between).max(0);
+            items.push(Item { line, x: from, width: wide, background, ..Item::default() });
+            items.push(Item { line, x: from + gap, width: (wide - 2 * gap).max(0), text: tab.text.clone(), foreground, align, ..Item::default() });
             hits.push(Hit { from, to, tab: Some(tab.view), actions: actions.clone() });
         }
         hits.push(Hit { from: x + total, to: x + width, tab: None, actions: actions.clone() });
     }
 
     /// An address. Its host is always visible, or at least the end of it, which says whose it is.
-    fn url(&self, url: &str, line: i32, x: i32, width: i32, bold: bool, items: &mut Vec<Item>) {
+    #[allow(clippy::too_many_arguments)]
+    fn url(&self, e: &Element, address: &Address, url: &str, line: i32, x: i32, width: i32, items: &mut Vec<Item>) {
         let s = self.settings;
-        let (before, host, after) = parts(url);
         let colour = if url.starts_with("http://") { "color.url.insecure" } else { "color.url.secure" };
-        let (rest, colour) = (s.colour("color.url.rest"), s.colour(colour));
+        let (rest, colour) = (e.foreground.unwrap_or(s.colour("color.url.rest")), s.colour(colour));
         let mut at = x;
         let end = x + width;
-        let host_width = (self.measure)(host, bold);
-        let mut before = before;
-        if (self.measure)(before, bold) + host_width > width {
+        let bold_host = e.bold || e.bold_host;
+        let free = width - (self.measure)(&address.host, bold_host);
+        let (mut before, host, after) = (address.before.as_str(), address.host.as_str(), address.after.as_str());
+        if (self.measure)(before, e.bold) > free && (address.only_scheme || free < self.characters(4.0)) {
             before = "";
         }
-        for (text, foreground, elide) in [(before, rest, Elide::End), (host, colour, Elide::Start), (after, rest, Elide::End)] {
-            let natural = (self.measure)(text, bold);
-            let width = natural.min(end - at);
+        for (text, foreground, elide, bold, most) in [(before, rest, Elide::End, e.bold, free), (host, colour, Elide::Start, bold_host, width), (after, rest, Elide::End, e.bold, width)] {
+            let width = (self.measure)(text, bold).min(end - at).min(most);
             if text.is_empty() || width <= 0 {
                 continue;
             }
@@ -445,8 +502,11 @@ mod tests {
     }
 
     fn show(text: &str, width: i32, tabs: &[Tab], url: &str) -> (Vec<String>, Vec<Hit>) {
-        let settings = Settings::default();
-        let draw = Draw { settings: &settings, measure: &measure, width };
+        show_with(&Settings::default(), text, width, tabs, url)
+    }
+
+    fn show_with(settings: &Settings, text: &str, width: i32, tabs: &[Tab], url: &str) -> (Vec<String>, Vec<Hit>) {
+        let draw = Draw { settings, measure: &measure, width };
         let bar = parse("top", None, text).unwrap();
         let (items, hits) = draw.bar(&bar, 0, &Content { values: &values, tabs, mode: Mode::Normal, url });
         (items.iter().filter(|i| !i.text.is_empty()).map(|i| format!("{}+{} {}", i.x, i.width, i.text)).collect(), hits)
@@ -469,6 +529,8 @@ mod tests {
             ("titel", "maybe you meant \"title\""),
             ("title(", "closing )"),
             ("title(max=x)", "not a width"),
+            ("title(padding=x)", "not a width"),
+            ("title(bold=host)", "not true or false"),
             ("title(click=bakc)", "maybe you meant \"back\""),
             ("title(colour=#fff)", "unknown setting"),
             ("title)x", "unexpected"),
@@ -493,20 +555,68 @@ mod tests {
         assert_eq!(show("title scroll(width=8)", 90, &[], "").0, ["15+70 50%"]);
     }
 
+    #[test]
+    fn free_on_both_sides() {
+        let mut s = Settings::default();
+        let show = |s: &Settings, text: &str, width, n| show_with(s, text, width, &tabs(n, 1), "https://a.example/x").0;
+        assert_eq!(show(&s, "title(padding=0) scroll(padding=2)", 400, 0), ["0+60 A page", "80+30 50%"]);
+        s.set("bar.side-padding", "0").unwrap();
+        assert_eq!(show(&s, "title scroll", 400, 0), ["0+60 A page", "60+30 50%"]);
+        assert_eq!(show(&s, "url*", 400, 0), ["0+80 https://", "80+90 a.example", "170+20 /x"]);
+        assert_eq!(show(&s, "tabs*", 300, 3), ["0+99 t1", "100+99 t2", "200+99 t3"]);
+        assert_eq!(show(&s, "tabs*(padding=1)", 300, 3), ["10+79 t1", "110+79 t2", "210+79 t3"]);
+        s.set("tab.gap", "0").unwrap();
+        s.set("bar.side-padding", "1.5").unwrap();
+        assert_eq!(show(&s, "tabs*", 300, 3), ["15+70 t1", "115+70 t2", "215+70 t3"]);
+    }
+
+    #[test]
+    fn formats_of_addresses() {
+        let show = |text: &str, width, url: &str| {
+            let settings = Settings::default();
+            let draw = Draw { settings: &settings, measure: &measure, width };
+            let (items, _) = draw.bar(&parse("top", None, text).unwrap(), 0, &Content { values: &values, tabs: &[], mode: Mode::Normal, url });
+            let role = |i: &Item| match i.foreground {
+                c if c == settings.colour("color.url.secure") => "+",
+                c if c == settings.colour("color.url.insecure") => "!",
+                c if c == settings.colour("color.url.rest") => "",
+                _ => "?",
+            };
+            let text = |i: &Item| format!("{}{}{}", role(i), if i.bold { "*" } else { "" }, i.text);
+            items.iter().filter(|i| !i.text.is_empty()).map(|i| (text(i), i.width / 10)).collect::<Vec<_>>()
+        };
+        let texts = |text: &str, url: &str| show(text, 900, url).into_iter().map(|(t, _)| t).collect::<Vec<_>>().join("|");
+        let url = "https://a.example:8080/x?y#z";
+        assert_eq!(texts("url*", url), "https://|+a.example:8080|/x?y#z");
+        assert_eq!(texts("url*(text=\"{host}\")", url), "+a.example:8080");
+        assert_eq!(texts("url(text=\"{host}{url}\",bold=host)", "http://a.example/"), "!*a.example|http://a.example");
+        assert_eq!(texts("url(text=\"[{scroll}] {url} {title}\")", url), "[50%] https://|+a.example:8080|/x?y#z A page");
+        assert_eq!(texts("url*(text=\"{host} - {title}\",bold)", "browser:help"), "!*browser:help|* - A page".replace('!', "+"));
+        assert_eq!(texts("url(text=\"{title}\")", url), "?A page");
+        // Less space: first the rest goes, then what is before the host, but never the host.
+        let text = "url*(text=\"{title} {host}{url}\")";
+        assert_eq!(show(text, 290, "https://bank.example/"), [("A page ".into(), 7), ("+bank.example".into(), 12), ("https://bank.example".into(), 9)]);
+        assert_eq!(show(text, 180, "https://bank.example/"), [("A page ".into(), 5), ("+bank.example".into(), 12)]);
+        assert_eq!(show(text, 150, "https://bank.example/"), [("+bank.example".into(), 12), ("https://bank.example".into(), 2)]);
+        assert_eq!(show(text, 100, "https://bank.example/"), [("+bank.example".into(), 9)]);
+        // Half a scheme would be wrong.
+        assert_eq!(show("url*", 180, "https://bank.example/abcdef"), [("+bank.example".into(), 12), ("/abcdef".into(), 5)]);
+    }
+
     /// A page can be a single link to somewhere else.
     #[test]
     fn links_do_not_hide_the_address() {
         let long = format!("https://www.bank.example/{}", "x".repeat(500));
         let hover = |name: &str| if name == "hover" { Some(long.clone()) } else { values(name) };
         let settings = Settings::default();
-        for text in ["mode url* hover scroll", "hover url* title scroll", "hover title scroll url", "hover(min=5) url(max=50) scroll", "hover* url* scroll"] {
+        for text in ["mode url* hover scroll", "hover url* title scroll", "hover title scroll url", "hover(min=5) url(max=50) scroll", "hover* url* scroll", "hover title url(text=\"{host} {hover}\") scroll", "hover url*(text=\"{hover} {url}\")"] {
             for width in [300, 500, 900] {
                 let draw = Draw { settings: &settings, measure: &measure, width };
                 let (items, _) = draw.bar(&parse("top", None, text).unwrap(), 0, &Content { values: &hover, tabs: &[], mode: Mode::Normal, url: "https://evil.example/" });
                 let host = items.iter().find(|i| i.text == "evil.example").unwrap_or_else(|| panic!("{text} {width}: {items:?}"));
                 assert!(host.width >= 120 && host.x + host.width <= width, "{text} {width}: {host:?}");
-                let link = items.iter().find(|i| i.text.contains("bank.example")).unwrap();
-                assert!(link.text.starts_with("→ "));
+                let link = items.iter().find(|i| i.text.starts_with("→ ") && i.text.contains("bank.example"));
+                assert!(link.is_some());
             }
         }
     }

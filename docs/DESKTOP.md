@@ -71,6 +71,7 @@ alias n open --tab
 bar top tabs*
 bar bottom mode keys url* button(text="[fill]",click="fill") blocked scroll
 source ~/.config/browser/more
+set --output sync.password pass show dav
 ```
 
 - Words are separated by spaces. `'…'` keeps everything as it is, in `"…"` a backslash makes the next
@@ -86,6 +87,11 @@ source ~/.config/browser/more
   to the file, in place of an older one for the same thing. Comments and order stay as they are.
 - The browser notices at once when the file changes, and reads it again. What was changed with `set` without
   `--save` is lost then. It may be a link to a file elsewhere.
+- Each setting and each file to `source` can be the output of a program (`--output`), so that there is nothing
+  special about passwords. Most are needed at once: at the start, the browser waits for them, and when the
+  file is read again, it first collects all output in another thread and then changes everything together. Only the
+  settings that say where and as whom to synchronise wait until this happens, as their programs may ask for a
+  password.
 - `browser:settings`, `browser:commands` and `browser:keys` list everything there is, with its current
   value.
 
@@ -156,10 +162,12 @@ With `--tabs=2`, a bar is only there if the window has at least two tabs.
 
 `*` makes an element share the remaining width, in proportion to its weight. Every element accepts
 `text`, `click`, `middle`, `right`, `wheel-up`, `wheel-down` (commands), `width`, `min`, `max` (in
-characters), `align`, `bold`, `foreground` and `background`.
+characters), `align`, `padding` (also in characters), `bold`, `foreground` and `background`. For `url`,
+`text="{host}{path}"` and the like say what is shown, and the host still has its colour and is the last
+to be cut off.
 
-Whatever has to be typed or answered appears in **one line above the bottom bar**, together with
-completions or explanations as lines above it, and disappears afterwards: commands, addresses, a search,
+Whatever has to be typed or answered appears in **one line above the bottom bar**, or below the top bar
+(`prompt.position`), together with completions or explanations as lines next to it, and disappears afterwards: commands, addresses, a search,
 names for downloads, and questions. Questions of pages (`alert`, permissions, logins) also appear there,
 always with the site that asks. They cannot cover the address, and pages cannot imitate them because
 they cannot draw there.
