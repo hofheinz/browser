@@ -379,6 +379,7 @@ mod tests {
         );
         assert!(mistakes.is_empty(), "{mistakes:?}");
         let s = &c.settings;
+        assert_eq!(with("set tab.text '  {title}  '").0.settings.get("tab.text"), "  {title}  ");
         assert_eq!((s.get("start-page"), s.get("font")), ("https://a.example/", "DejaVu Sans Mono 11"));
         assert_eq!((s.get("form.query"), s.get("editor")), ("pass-menu --url '{url}'", "foot vi {file}"));
         assert_eq!((s.get("tab.position"), s.is("images")), ("last", false));

@@ -2,12 +2,11 @@
 
 use super::{App, Over, Tab, now};
 use crate::backend::{Area, Colour, Cursor, DownloadState, Drawing, Input, Item, Shape, WindowId};
-use crate::bars::{self, Content, Draw, ELEMENTS, Edge};
+use crate::bars::{self, Content, Draw, ELEMENTS, Edge, Label};
 use crate::commands;
 use crate::forms;
 use crate::guard;
 use crate::keys::{self, Key, Mode, Name};
-use crate::language;
 use crate::settings;
 use browser_core::bookmark_text::Outline;
 use browser_core::host;
@@ -126,7 +125,7 @@ impl App {
         let mut drawings = self.bars(window, width, height);
         let (over, places, input) = self.over(window, width, height);
         drawings.push((Area::Over, over));
-        let title = language::expand(self.set("window.title"), &|name| self.value(window, name, None));
+        let title = Label::new(self.set("window.title"), &|name| self.value(window, name, None)).whole();
 
         let w = self.windows.get_mut(&window).expect("listed");
         w.over = places;
@@ -152,10 +151,8 @@ impl App {
         }
     }
 
-    fn tab_text(&self, i: usize, tab: &Tab) -> String {
-        let text = language::expand(self.set("tab.text"), &|name| self.tab_value(tab, name).or_else(|| (name == "index").then(|| (i + 1).to_string())));
-        // Values without content leave no gaps.
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    fn tab_text(&self, i: usize, tab: &Tab) -> Label {
+        Label::new(self.set("tab.text"), &|name| self.tab_value(tab, name).or_else(|| (name == "index").then(|| (i + 1).to_string())))
     }
 
     fn bars(&mut self, window: WindowId, width: i32, height: i32) -> Vec<(Area, Drawing)> {

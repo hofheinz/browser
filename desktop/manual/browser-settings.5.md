@@ -14,7 +14,8 @@ value to another, and `reset` returns to the default. The page `browser:settings
 and `:help` with the name of a setting explains it.
 
 The value is the rest of the line, or what is in front of ` ;; `. It can contain spaces. Quotes are only
-needed around a value that is empty or begins or ends with a space. Each setting accepts one of these:
+needed around a value that is empty or begins or ends with a space: `set tab.text ' {title} '`. Each setting
+accepts one of these:
 
 - *true or false*: also `on`, `yes`, `1`, and `off`, `no`, `0`.
 - *a number*: with a dot for fractions.
@@ -141,16 +142,27 @@ and keep their own size.
 
 A text. Default: `{title}`.
 
-Title of the window, for the window manager. All variables in [browser(5)](browser.5.md) can be in it, for
-example `{title} - {host}`.
+Title of the window, for the window manager. All values in [browser(5)](browser.5.md) can be in it, for
+example `{title} - {host}`, or `{title:.60}` for at most 60 characters.
 
 ### `tab.text`
 
 A text. Default: `{index}: {audio} {title}`.
 
-Text of each tab in the tab bar. Besides `{index}`, it can contain the variables that belong to a page:
+Text of each tab in the tab bar. Besides `{index}`, it can contain the values that belong to a page:
 `{title}`, `{url}`, `{host}`, `{audio}`, `{progress}`, `{blocked}` and so on. Those without a value leave no
 gap.
+
+If a tab is too narrow, only the values get shorter, the longest one first. Everything else stays. So there
+are always two spaces on both sides of the title with this, and a bracket after it with the second line:
+
+```conf
+set tab.text '  {title}  '
+set tab.text [{index}: {title}]
+```
+
+To change only the space, without writing it into the text, set `padding` for the tabs in a bar:
+`bar top tabs*(padding=2)`.
 
 ### `tab.min`
 
@@ -800,7 +812,8 @@ in `$BROWSER_URL` as well. If it does not contain the port, think of `form.check
 A text. Default: `form.{random}`.
 
 Format of the name of a new entry, its `eid`. It can contain `{random}`, which are 20 digits, `{time}`, the
-seconds since 1970, and `{scheme}`, `{host}` and `{site}`.
+seconds since 1970, and `{scheme}`, `{host}` and `{site}`. `{random:.8}` are only 8 digits. With very few, a
+new entry could get the name of one that exists, and then depends on what your program does.
 
 ### `form.fields`
 

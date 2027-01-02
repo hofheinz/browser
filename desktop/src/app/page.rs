@@ -460,7 +460,11 @@ impl App {
                     (true, None) => return app.error("No entry was filled in on this page, so there is none to update."),
                     (true, Some(id)) => id,
                     (false, _) => language::expand(app.set("form.eid"), &|name| match name {
-                        "random" => Some(new_number()),
+                        "random" => {
+                            let (values, _) = language::split_values(app.set("form.eid"));
+                            let digits = values.iter().filter(|(n, _)| *n == name).map(|(_, most)| most.unwrap_or(20)).max();
+                            Some(new_number(digits.unwrap_or(20)))
+                        }
                         "time" => Some(super::now().to_string()),
                         name => forms::part(&url, name),
                     }),
@@ -570,12 +574,18 @@ impl App {
     }
 }
 
-/// 20 digits, of which the first one is not 0.
-fn new_number() -> String {
-    let mut bytes = [0; 8];
-    getrandom::fill(&mut bytes).expect("the system provides random numbers");
-    let n = u64::from_le_bytes(bytes);
-    format!("{}{:019}", n % 9 + 1, n / 9 % 10u64.pow(19))
+/// A random number with so many digits, of which the first one is not 0.
+fn new_number(digits: usize) -> String {
+    let mut number = String::new();
+    while number.len() < digits {
+        let mut bytes = [0; 64];
+        getrandom::fill(&mut bytes).expect("the system provides random numbers");
+        // Without the largest ones, all digits are equally likely.
+        let random = bytes.iter().filter(|b| **b < 250).map(|b| char::from(b'0' + b % 10));
+        let is_first = number.is_empty();
+        number.extend(random.skip_while(|c| is_first && *c == '0').take(digits - number.len()));
+    }
+    number
 }
 
 #[cfg(test)]
@@ -599,10 +609,15 @@ mod tests {
 
     #[test]
     fn numbers() {
-        for _ in 0..100 {
-            let n = new_number();
-            assert!(n.len() == 20 && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()), "{n}");
+        for digits in [1, 2, 20, 200] {
+            for _ in 0..100 {
+                let n = new_number(digits);
+                assert!(n.len() == digits && !n.starts_with('0') && n.bytes().all(|b| b.is_ascii_digit()), "{n}");
+            }
         }
-        assert_ne!(new_number(), new_number());
+        assert_ne!(new_number(20), new_number(20));
+        // All digits, about equally often.
+        let many = new_number(10_000);
+        assert!(('0'..='9').all(|d| (800..1200).contains(&many.matches(d).count())), "{many}");
     }
 }

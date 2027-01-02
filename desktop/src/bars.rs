@@ -2,7 +2,7 @@
 
 use crate::backend::{Align, Colour, Elide, Item, ViewId};
 use crate::keys::Mode;
-use crate::language;
+use crate::language::{self, Piece};
 use crate::settings::{self, Settings};
 use std::collections::BTreeMap;
 
@@ -207,19 +207,27 @@ impl Element {
             return None;
         }
         let (before, host, after) = parts(content.url);
+        let all = format!("{before}{host}{after}");
         let text = self.text.as_deref().unwrap_or("{url}");
-        let expand = |text: &str| {
-            language::expand(text, &|name| match name {
-                // With the port, and for pages without a host everything.
-                "host" => Some(host.into()),
-                "url" => Some(format!("{before}{host}{after}")),
-                _ => (content.values)(name),
-            })
-        };
-        let (at, name) = [("{url}"), ("{host}")].into_iter().filter_map(|n| Some((text.find(n)?, n))).min()?;
-        let (left, right) = (expand(&text[..at]), expand(&text[at + name.len()..]));
-        let (left, right) = if name == "{url}" { (left + before, after.to_string() + &right) } else { (left, right) };
-        Some(Address { only_scheme: left == before, before: left, host: host.into(), after: right })
+        let Label(pieces) = Label::new(text, &|name| match name {
+            // With the port, and for pages without a host everything.
+            "host" => Some(host.into()),
+            "url" => Some(all.clone()),
+            _ => (content.values)(name),
+        });
+        let (i, found) = pieces.iter().enumerate().find(|(_, p)| matches!(p.name.as_str(), "url" | "host"))?;
+        let join = |pieces: &[Piece]| pieces.iter().map(|p| p.text.as_str()).collect::<String>();
+        let (mut left, mut right) = (join(&pieces[..i]), join(&pieces[i + 1..]));
+        let mut host = host.to_string();
+        if found.name == "host" {
+            host.clone_from(&found.text);
+        } else {
+            // No format can make it so short that the host is missing.
+            let after = found.text.strip_prefix(&format!("{before}{host}")).unwrap_or(after);
+            left += before;
+            right.insert_str(0, after);
+        }
+        Some(Address { only_scheme: left == before, before: left, host, after: right })
     }
 
     fn template(&self) -> String {
@@ -231,9 +239,104 @@ impl Element {
     }
 }
 
+/// A text with values. If there is not enough space for it, they get shorter, and not what is around
+/// them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Label(Vec<Piece>);
+
+impl Label {
+    pub fn new(template: &str, values: language::Variables) -> Self {
+        // A title can have several lines.
+        let in_one_line = |name: &str| values(name).map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "));
+        let mut pieces = language::pieces(template, &in_one_line);
+        // A value without content takes one of the spaces around it with it.
+        for i in 0..pieces.len() {
+            if !is_value(&pieces[i]) || !pieces[i].text.is_empty() {
+                continue;
+            }
+            let before = (0..i).rev().find(|j| !pieces[*j].text.is_empty());
+            let after = (i + 1..pieces.len()).find(|j| !pieces[*j].text.is_empty());
+            let is_free = |j: Option<usize>, end: fn(&str) -> Option<char>| j.is_none_or(|j| !is_value(&pieces[j]) && end(&pieces[j].text) == Some(' '));
+            if is_free(before, |t| t.chars().next_back()) && is_free(after, |t| t.chars().next()) {
+                match (before, after) {
+                    (_, Some(j)) => pieces[j].text.remove(0).to_string(),
+                    (Some(j), None) => pieces[j].text.pop().map_or(String::new(), String::from),
+                    (None, None) => String::new(),
+                };
+            }
+        }
+        let has_content = pieces.iter().any(|p| !p.text.trim().is_empty()) || !pieces.iter().any(is_value);
+        Self(if has_content { pieces } else { Vec::new() })
+    }
+
+    pub fn whole(&self) -> String {
+        self.0.iter().map(|p| p.text.as_str()).collect()
+    }
+
+    /// As much as there is space for.
+    fn fit(&self, width: i32, measure: &dyn Fn(&str) -> i32) -> (String, Elide) {
+        let whole = self.whole();
+        let mut texts: Vec<String> = self.0.iter().map(|p| p.text.clone()).collect();
+        let last = self.0.iter().filter(|p| !p.text.is_empty()).map(|p| p.name.as_str()).collect::<Vec<_>>();
+        if let [name] = last[..] {
+            return (whole, if language::is_whose(name) { Elide::Start } else { Elide::End });
+        }
+        if measure(&whole) <= width {
+            return (whole, Elide::End);
+        }
+        let mut widths: Vec<i32> = texts.iter().map(|t| measure(t)).collect();
+        // What says whose page it is only gets shorter if nothing else can.
+        for is_whose in [false, true] {
+            let all: Vec<usize> = (0..texts.len()).filter(|i| is_value(&self.0[*i]) && language::is_whose(&self.0[*i].name) == is_whose).collect();
+            let excess = widths.iter().sum::<i32>() - width;
+            // None of them can be wider than this. So the widest ones get shorter, until the next one is as wide.
+            let sum = |most: i32| all.iter().map(|i| widths[*i].min(most)).sum::<i32>();
+            let wanted = sum(i32::MAX) - excess;
+            let (mut most, mut too_much) = (0, all.iter().map(|i| widths[*i]).max().unwrap_or(0) + 1);
+            while most + 1 < too_much {
+                let n = i32::midpoint(most, too_much);
+                if sum(n) <= wanted { most = n } else { too_much = n }
+            }
+            for i in all {
+                if most < widths[i] {
+                    texts[i] = shorter(&texts[i], is_whose, most, measure);
+                    widths[i] = measure(&texts[i]);
+                }
+            }
+        }
+        let text = texts.concat();
+        // Not even the rest fits.
+        if measure(&text) > width { (whole, Elide::End) } else { (text, Elide::End) }
+    }
+}
+
+fn is_value(piece: &Piece) -> bool {
+    !piece.name.is_empty()
+}
+
+/// The beginning or the end of a text, with a sign that something is missing.
+fn shorter(text: &str, from_end: bool, width: i32, measure: &dyn Fn(&str) -> i32) -> String {
+    // Spaces that fill it up.
+    let text = text.trim();
+    if measure(text) <= width {
+        return text.into();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let part = |n: usize| match from_end {
+        true => format!("…{}", chars[chars.len() - n..].iter().collect::<String>().trim_start()),
+        false => format!("{}…", chars[..n].iter().collect::<String>().trim_end()),
+    };
+    let (mut fits, mut too_long) = (0, chars.len());
+    while fits + 1 < too_long {
+        let n = usize::midpoint(fits, too_long);
+        if measure(&part(n)) <= width { fits = n } else { too_long = n }
+    }
+    if fits == 0 && measure("…") > width { String::new() } else { part(fits) }
+}
+
 pub struct Tab {
     pub view: ViewId,
-    pub text: String,
+    pub text: Label,
     pub current: bool,
 }
 
@@ -277,7 +380,7 @@ struct Address {
 
 struct Placed<'a> {
     element: &'a Element,
-    text: String,
+    text: Label,
     width: i32,
     /// What it gets before others get more.
     least: i32,
@@ -310,8 +413,9 @@ impl Draw<'_> {
                 let (x, width) = (x + gap, width - 2 * gap);
                 if let Some(address) = e.address(content) {
                     self.url(e, &address, content.url, line, x, width, &mut items);
-                } else if !p.text.is_empty() && width > 0 {
-                    items.push(Item { line, x, width, text: p.text.clone(), foreground, bold: e.bold, align: e.align.unwrap_or_default(), ..Item::default() });
+                } else if width > 0 {
+                    let (text, elide) = p.text.fit(width, &|t| (self.measure)(t, e.bold));
+                    items.push(Item { line, x, width, text, foreground, bold: e.bold, align: e.align.unwrap_or_default(), elide, ..Item::default() });
                 }
                 if e.name == "url" {
                     hit.actions.entry(1).or_insert("prompt open {url}".into());
@@ -342,21 +446,22 @@ impl Draw<'_> {
         let gap = self.padding(element);
         let address = element.address(content);
         let text = match element.name.as_str() {
-            "tabs" | "space" => String::new(),
-            _ if address.is_some() => content.url.into(),
+            "tabs" | "space" => Label::default(),
+            _ if address.is_some() => Label::new("{url}", &|_| Some(content.url.into())),
             // Not to be confused with the address of the page.
-            "hover" if element.text.is_none() => (content.values)("hover").filter(|t| !t.is_empty()).map_or(String::new(), |t| format!("→ {t}")),
-            _ => language::expand(&element.template(), content.values),
+            "hover" if element.text.is_none() => Label::new(if (content.values)("hover").is_some_and(|t| !t.is_empty()) { "→ {hover}" } else { "" }, content.values),
+            _ => Label::new(&element.template(), content.values),
         };
+        let whole = text.whole();
         let needed = matches!(element.name.as_str(), "tabs" | "space") || element.weight.is_some() || element.min.is_some();
-        if text.is_empty() && !needed {
+        if whole.is_empty() && !needed {
             return None;
         }
         let host_width = |a: &Address| (self.measure)(&a.host, element.bold || element.bold_host);
         let natural = match &address {
-            _ if text.is_empty() => 0,
+            _ if whole.is_empty() => 0,
             Some(a) => (self.measure)(&a.before, element.bold) + host_width(a) + (self.measure)(&a.after, element.bold) + 2 * gap,
-            None => (self.measure)(&text, element.bold) + 2 * gap,
+            None => (self.measure)(&whole, element.bold) + 2 * gap,
         };
         let min = element.min.map_or(0, |n| self.characters(n));
         let max = element.max.map_or(i32::MAX, |n| self.characters(n));
@@ -441,7 +546,9 @@ impl Draw<'_> {
             let (foreground, background) = (s.colour(&format!("{kind}foreground")), s.colour(&format!("{kind}background")));
             let wide = (to - from - between).max(0);
             items.push(Item { line, x: from, width: wide, background, ..Item::default() });
-            items.push(Item { line, x: from + gap, width: (wide - 2 * gap).max(0), text: tab.text.clone(), foreground, align, ..Item::default() });
+            let free = (wide - 2 * gap).max(0);
+            let (text, elide) = tab.text.fit(free, &|t| (self.measure)(t, false));
+            items.push(Item { line, x: from + gap, width: free, text, foreground, align, elide, ..Item::default() });
             hits.push(Hit { from, to, tab: Some(tab.view), actions: actions.clone() });
         }
         hits.push(Hit { from: x + total, to: x + width, tab: None, actions: actions.clone() });
@@ -513,7 +620,7 @@ mod tests {
     }
 
     fn tabs(n: u32, current: u32) -> Vec<Tab> {
-        (1..=n).map(|i| Tab { view: i, text: format!("t{i}"), current: i == current }).collect()
+        (1..=n).map(|i| Tab { view: i, text: Label::new(&format!("t{i}"), &values), current: i == current }).collect()
     }
 
     #[test]
@@ -541,6 +648,53 @@ mod tests {
             assert!(found.contains(error), "{text}: {found}");
         }
         assert!(parse("left", None, "url").is_err() && parse("top", Some("x"), "url").is_err());
+    }
+
+    #[test]
+    fn values_get_shorter() {
+        let fit = |template: &str, width: i32| {
+            let values = |name: &str| {
+                let value = match name {
+                    "index" => "1",
+                    "audio" => "[sound]",
+                    "title" => "A very\n long title",
+                    "host" => "login.bank.example",
+                    "empty" => "",
+                    _ => return None,
+                };
+                Some(value.to_string())
+            };
+            Label::new(template, &values).fit(width * 10, &|t| measure(t, false)).0
+        };
+        assert_eq!(fit("  {title}  ", 30), "  A very long title  ");
+        assert_eq!(fit("  {title}  ", 14), "  A very lo…  ");
+        assert_eq!(fit("  {title}  ", 11), "  A very…  ");
+        assert_eq!(fit("  {title}  ", 5), "  …  ");
+        assert_eq!(fit("  {title}  ", 4), "    ");
+        // Not even the rest fits.
+        assert_eq!(fit("  {title}  ", 3), "  A very long title  ");
+        // The longest one first, and then both.
+        assert_eq!(fit("{index}: {audio} {title}", 20), "1: [sound] A very l…");
+        assert_eq!(fit("{index}: {audio} {title}", 12), "1: [so… A v…");
+        // Who it is comes last, and then its end is left.
+        assert_eq!(fit("{title} ({host})", 25), "A v… (login.bank.example)");
+        assert_eq!(fit("{title} ({host})", 17), " (….bank.example)");
+        // What only fills it up goes before anything else.
+        assert_eq!((fit("[{title:22}]", 24), fit("[{title:22}]", 20)), ("[A very long title     ]".into(), "[A very long title]".into()));
+        // Values without content leave no gaps, but all other spaces stay.
+        for (template, wanted) in [
+            ("{index}: {empty} {title}", "1: A very long title"),
+            ("{empty} {empty} {index}", "1"),
+            ("{index} {empty} {empty}", "1"),
+            (" {empty} {index}  {empty}  ", " 1   "),
+            ("[{empty}] {index}{empty} x", "[] 1 x"),
+            (" {empty} ", ""),
+            ("{empty}", ""),
+            ("  ", "  "),
+            ("{unknown} {empty}", "{unknown}"),
+        ] {
+            assert_eq!(fit(template, 90), wanted, "{template}");
+        }
     }
 
     #[test]
@@ -615,8 +769,8 @@ mod tests {
                 let (items, _) = draw.bar(&parse("top", None, text).unwrap(), 0, &Content { values: &hover, tabs: &[], mode: Mode::Normal, url: "https://evil.example/" });
                 let host = items.iter().find(|i| i.text == "evil.example").unwrap_or_else(|| panic!("{text} {width}: {items:?}"));
                 assert!(host.width >= 120 && host.x + host.width <= width, "{text} {width}: {host:?}");
-                let link = items.iter().find(|i| i.text.starts_with("→ ") && i.text.contains("bank.example"));
-                assert!(link.is_some());
+                let link = items.iter().find(|i| i.text.starts_with("→ ") && (width < 900 || i.text.contains("bank.example")));
+                assert!(link.is_some(), "{text} {width}: {items:?}");
             }
         }
     }

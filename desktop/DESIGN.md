@@ -81,6 +81,8 @@ set --output sync.password pass show dav
   when a command runs, after it was split into words. So a title can never become a second argument.
   No shell is involved unless asked for (`spawn --shell`), and then these values are only available as
   environment variables.
+- Each of them can have a width and a greatest length, written as in Python: `{title:^20}`, `{random:.8}`. This
+  is part of replacing names, so it works everywhere, and no setting needs another one for it.
 - A line with a mistake is reported with its number, and all others still apply. `config-reload` reads
   the file again; settings that are no longer in it get their default back.
 - `set` and `bind` typed after `:` last until the browser ends. With `--save`, the line is also written
@@ -165,6 +167,10 @@ With `--tabs=2`, a bar is only there if the window has at least two tabs.
 characters), `align`, `padding` (also in characters), `bold`, `foreground` and `background`. For `url`,
 `text="{host}{path}"` and the like say what is shown, and the host still has its colour and is the last
 to be cut off.
+
+A text knows which of its parts are values. If there is too little space, only these get shorter, the longest one
+first, and the host last and from its beginning. So spaces around a title (`set tab.text '  {title}  '`) or a
+bracket after it always stay.
 
 Whatever has to be typed or answered appears in **one line above the bottom bar**, or below the top bar
 (`prompt.position`), together with completions or explanations as lines next to it, and disappears afterwards: commands, addresses, a search,

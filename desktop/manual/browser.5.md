@@ -97,6 +97,23 @@ it only happens when the keys are typed.
 A value is always only a value: whatever a page has for its title, it cannot become a second argument, an
 option or another command.
 
+### Width and length
+
+After a colon, a name in braces can say how wide the value is, as in Python:
+
+| Written like this | |
+|---|---|
+| `{title:.20}` | At most 20 characters. Of `host`, `origin` and `site`, the end stays, as it says whose they are |
+| `{title:20}` | At least 20 characters, with spaces after it |
+| `{index:>3}` | At least 3 characters, with spaces before it |
+| `{title:^20}` | The same, with the value in the middle |
+| `{index:0>3}` | With another character than a space, in this case `007` |
+| `{title:<20.20}` | Always exactly 20 characters |
+
+This works everywhere where values are replaced, also in `form.eid` and the other formats for the password
+manager: `{random:.8}` are 8 random digits. Without a value, there are only the spaces. If something has to
+fit into a bar or tab, give it a `width`, `min` or `max` there instead, which is for letters of any width.
+
 ## Programs
 
 `spawn`, and settings such as `editor`, start programs. The line is split into words as above, and then the
@@ -206,7 +223,8 @@ An element is a name. After it, there can be:
   element with `*`. Without it, an element is as wide as its text.
 - Settings in brackets, separated by commas: `title*(max=40,align=centre)`.
 
-Elements without a text take no space.
+Elements without a text take no space. If there is not enough for a text, only its values get shorter, the
+longest one first, and everything around them stays.
 
 | Element | |
 |---|---|

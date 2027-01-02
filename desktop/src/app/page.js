@@ -447,14 +447,21 @@
     };
 
     // The name of a field in one of the formats of the user, such as `field.{name}:{type}`. Values are
-    // attributes. If there is none, or one that says nothing, there is no name in this format.
-    const inBraces = /\{([a-z][a-z0-9.-]*)\}/g;
+    // attributes. If there is none, or one that says nothing, there is no name in this format. How a value
+    // is written is explained in language.rs.
+    const inBraces = /\{([a-z][a-z0-9.-]*)(?::(?:([^}]?)([<^>]))?(\d*)(?:\.(\d+))?)?\}/gu;
+    const written = (text, fill = '', align = '<', width = 0, most = 1000) => {
+        const chars = [...text].slice(0, most);
+        const free = Math.max(0, width - chars.length);
+        const before = align === '<' ? 0 : align === '>' ? free : Math.floor(free / 2);
+        return (fill || ' ').repeat(before) + chars.join('') + (fill || ' ').repeat(free - before);
+    };
     const nameIn = (format, e, type = typeOf(e)) => {
         let isComplete = true;
-        const name = format.replace(inBraces, (_, attribute) => {
+        const name = format.replace(inBraces, (_, attribute, ...how) => {
             const found = attribute === 'type' ? type : e.getAttribute(attribute) ?? '';
             isComplete &&= found !== '' && !(attribute === 'autocomplete' && /^(on|off)$/i.test(found));
-            return found;
+            return written(found, ...how.slice(0, 4));
         });
         return isComplete ? name : null;
     };
@@ -510,7 +517,7 @@
         const again = /^(.*)#(\d+)$/s.exec(key);
         const names = [[key, 0], ...again && again[2] > 1 ? [[again[1], again[2] - 1]] : []];
         // If only the type is known, this was a field without a name.
-        const isVague = f => f.includes('{type}') && f.match(inBraces).length === 1;
+        const isVague = f => /\{type[:}]/.test(f) && f.match(inBraces).length === 1;
         const inFormat = f => e => isVague(f) && e.getAttribute('name') ? null : nameIn(f, e, typeOf(e) || 'text');
         // First what it would be called now, and then what it can have been called with other settings,
         // or when the page was a little different.
@@ -529,7 +536,8 @@
     const typeIn = (formats, key) => {
         const plain = text => text.replace(/[^\w\s]/g, '\\$&');
         for (const f of formats.filter(f => f.includes('{type}'))) {
-            const texts = f.split(inBraces).map((part, i) => i % 2 === 0 ? plain(part) : part === 'type' ? `(${types.join('|')})` : '.+');
+            // Of five groups, the first one is the name.
+            const texts = f.split(inBraces).filter((_, i) => i % 6 < 2).map((part, i) => i % 2 === 0 ? plain(part) : part === 'type' ? `(${types.join('|')})` : '.+');
             const found = new RegExp(`^${texts.join('')}(#\\d+)?$`, 's').exec(key);
             if (found) return found[1];
         }

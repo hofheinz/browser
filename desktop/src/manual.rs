@@ -125,7 +125,11 @@ fn switches_of_sites() {
 
 #[test]
 fn bars_and_values() {
-    let values = first_column(page("config").section("Values"), "{");
+    let (formats, values): (BTreeSet<String>, _) = first_column(page("config").section("Values"), "{").into_iter().partition(|v| v.contains(':'));
+    for example in &formats {
+        assert_ne!(&crate::language::expand(example, &|_| Some("7".into())), example);
+    }
+    assert!(formats.contains("{title:.20}") && crate::language::expand("{index:0>3}", &|_| Some("7".into())) == "007");
     let elements: BTreeSet<String> = ELEMENTS.iter().filter(|e| !matches!(**e, "tabs" | "space" | "text" | "button")).map(|e| format!("{{{e}}}")).collect();
     let others: BTreeSet<String> = ["scheme", "path", "origin", "site", "count", "selection", "clipboard", "primary", "config", "link"].map(|n| format!("{{{n}}}")).into();
     assert_eq!(values, elements.union(&others).cloned().collect());

@@ -250,7 +250,8 @@ pub fn check(name: &str, value: &str) -> Result<String, String> {
     if d.kind == Secret {
         return Ok(value.into());
     }
-    let value = value.trim();
+    // Spaces around a text that is shown are there on purpose.
+    let value = if matches!(name, "tab.text" | "window.title") { value } else { value.trim() };
     let wrong = |what: &str| Err(format!("{name} must be {what}, not \"{value}\""));
     match name {
         "form.query.url" | "form.store.url" => forms::check(value, Some(&forms::ADDRESS))?,
@@ -329,7 +330,13 @@ impl Settings {
     /// For the user: the value, and where it is from.
     pub fn shown(&self, name: &str) -> String {
         let value = self.get(name);
-        let value = if find(name).is_some_and(|d| d.kind == Secret) && !value.is_empty() { "(not shown)" } else { value };
+        let quoted = language::quote(value);
+        let value = match value {
+            _ if find(name).is_some_and(|d| d.kind == Secret) && !value.is_empty() => "(not shown)",
+            // As it has to be written in the file.
+            _ if value != value.trim() => &quoted,
+            _ => value,
+        };
         match self.program(name) {
             Some(p) if value.is_empty() => format!("(output of {p})"),
             Some(p) => format!("{value} (output of {p})"),
@@ -442,6 +449,15 @@ mod tests {
         // Every character counts, but nobody gets to see one.
         s.set_from("sync.password", "pass show x", " a b \nuser: me\n").unwrap();
         assert_eq!((s.get("sync.password"), s.shown("sync.password").as_str()), (" a b ", "(not shown) (output of pass show x)"));
+    }
+
+    #[test]
+    fn spaces_around_texts() {
+        let mut s = Settings::default();
+        s.set("tab.text", "  {title}  ").unwrap();
+        assert_eq!((s.get("tab.text"), s.shown("tab.text").as_str()), ("  {title}  ", "'  {title}  '"));
+        s.set("start-page", " a.example ").unwrap();
+        assert_eq!(s.shown("start-page"), "a.example");
     }
 
     #[test]

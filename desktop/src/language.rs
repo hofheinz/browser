@@ -11,9 +11,84 @@ use std::collections::BTreeMap;
 /// Values for `{name}`.
 pub type Variables<'a> = &'a dyn Fn(&str) -> Option<String>;
 
+/// How a value is written, as in Python: `{name:[[fill]align][width][.most]}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Format {
+    fill: char,
+    align: char,
+    width: usize,
+    /// How long it can be.
+    pub most: Option<usize>,
+}
+
+impl Format {
+    fn read(text: &str) -> Option<Self> {
+        let is_align = |c: &char| matches!(c, '<' | '^' | '>');
+        let mut chars = text.chars();
+        let (first, second) = (chars.next(), chars.next().filter(is_align));
+        let (fill, align, rest) = match (first, second) {
+            (Some(fill), Some(align)) => (fill, align, &text[fill.len_utf8() + 1..]),
+            (Some(align), _) if is_align(&align) => (' ', align, &text[1..]),
+            _ => (' ', '<', text),
+        };
+        let (width, most) = rest.split_once('.').map_or((rest, None), |(w, m)| (w, Some(m)));
+        let number = |t: &str| t.parse::<usize>().ok().filter(|n| *n < 1000 && !t.starts_with(['0', '+']));
+        // Nothing that would mean something else in a command.
+        let is_plain = !fill.is_control() && !matches!(fill, '{' | '}' | '\'' | '"' | '\\' | ';' | '|');
+        is_plain.then_some(Self {
+            fill,
+            align,
+            width: if width.is_empty() { 0 } else { number(width)? },
+            most: match most {
+                Some(m) => Some(number(m)?),
+                None => None,
+            },
+        })
+    }
+
+    fn apply(&self, name: &str, value: String) -> String {
+        let n = value.chars().count();
+        let value = match self.most {
+            // The end says whose it is.
+            Some(most) if most < n && is_whose(name) => value.chars().skip(n - most).collect(),
+            Some(most) if most < n => value.chars().take(most).collect(),
+            _ => value,
+        };
+        let free = self.width.saturating_sub(value.chars().count());
+        let before = match self.align {
+            '<' => 0,
+            '>' => free,
+            _ => free / 2,
+        };
+        let fill = |n| std::iter::repeat_n(self.fill, n);
+        fill(before).chain(value.chars()).chain(fill(free - before)).collect()
+    }
+}
+
+/// Whether the end of this value is more important than its beginning.
+pub fn is_whose(name: &str) -> bool {
+    matches!(name, "host" | "origin" | "site")
+}
+
+/// The name and the format in `name:format`.
+fn split_format(inner: &str) -> (&str, Option<&str>) {
+    inner.split_once(':').map_or((inner, None), |(name, format)| (name, Some(format)))
+}
+
+/// What is written for `{inner}`.
+fn formatted(inner: &str, variables: Variables) -> Option<String> {
+    let (name, format) = split_format(inner);
+    let value = variables(name)?;
+    Some(match format.and_then(Format::read) {
+        Some(f) => f.apply(name, value),
+        None => value,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
     Text(String),
+    /// What is between the braces.
     Variable(String),
 }
 
@@ -37,7 +112,7 @@ impl Word {
     pub fn expand(&self, variables: Variables) -> String {
         let part = |p: &Part| match p {
             Part::Text(t) => t.clone(),
-            Part::Variable(name) => variables(name).unwrap_or_else(|| format!("{{{name}}}")),
+            Part::Variable(name) => formatted(name, variables).unwrap_or_else(|| format!("{{{name}}}")),
         };
         self.0.iter().map(part).collect()
     }
@@ -68,49 +143,69 @@ fn is_in_name(c: char) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '.')
 }
 
-/// The name in a text that begins with `{name}`.
+/// What is between the braces in a text that begins with a value: its name, possibly with a format.
 fn variable(text: &str) -> Option<&str> {
-    let name = &text[1..text.find('}')?];
-    let valid = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(is_in_name);
-    valid.then_some(name)
+    let inner = &text[1..text.find('}')?];
+    let (name, format) = split_format(inner);
+    let valid = name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(is_in_name) && format.is_none_or(|f| Format::read(f).is_some());
+    valid.then_some(inner)
 }
 
-/// The names of the values in a text, and the texts around them, of which there is one more.
-pub fn split_values(text: &str) -> (Vec<&str>, Vec<&str>) {
+/// Whether what follows could still make this, which is after a `{`, a value.
+fn is_begun(text: &str) -> bool {
+    let (name, format) = split_format(text);
+    name.chars().all(is_in_name) && format.is_none_or(|f| ["", "<", "1"].iter().any(|end| Format::read(&format!("{f}{end}")).is_some()))
+}
+
+/// A part of a text. If it is a value, `name` is not empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub name: String,
+    pub text: String,
+}
+
+/// Replaces variables in a text without any quotes, and says where they are.
+pub fn pieces(text: &str, variables: Variables) -> Vec<Piece> {
+    let fixed = |text: &str| Piece { name: String::new(), text: text.into() };
+    let mut result = Vec::new();
+    // What is before `start` is in there already.
+    let (mut start, mut from) = (0, 0);
+    while let Some(at) = text[from..].find('{').map(|i| from + i) {
+        from = at + 1;
+        if let Some((inner, value)) = variable(&text[at..]).and_then(|inner| Some((inner, formatted(inner, variables)?))) {
+            result.push(fixed(&text[start..at]));
+            result.push(Piece { name: split_format(inner).0.into(), text: value });
+            start = at + inner.len() + 2;
+            from = start;
+        }
+    }
+    result.push(fixed(&text[start..]));
+    result.retain(|p| !p.name.is_empty() || !p.text.is_empty());
+    result
+}
+
+/// The same as one text.
+pub fn expand(text: &str, variables: Variables) -> String {
+    pieces(text, variables).into_iter().map(|p| p.text).collect()
+}
+
+/// The names of the values in a text, with how long they can be, and the texts around them, of which there
+/// is one more.
+pub fn split_values(text: &str) -> (Vec<(&str, Option<usize>)>, Vec<&str>) {
     let (mut names, mut texts) = (Vec::new(), Vec::new());
     let (mut start, mut from) = (0, 0);
     while let Some(at) = text[from..].find('{').map(|i| from + i) {
         from = at + 1;
-        if let Some(name) = variable(&text[at..]) {
-            names.push(name);
+        if let Some(inner) = variable(&text[at..]) {
+            let (name, format) = split_format(inner);
+            names.push((name, format.and_then(Format::read).and_then(|f| f.most)));
             texts.push(&text[start..at]);
-            start = at + name.len() + 2;
+            start = at + inner.len() + 2;
             from = start;
         }
     }
     texts.push(&text[start..]);
     (names, texts)
-}
-
-/// Replaces variables in a text without any quotes.
-pub fn expand(text: &str, variables: Variables) -> String {
-    let mut result = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('{') {
-        result += &rest[..at];
-        rest = &rest[at..];
-        match variable(rest).and_then(|name| Some((name, variables(name)?))) {
-            Some((name, value)) => {
-                result += &value;
-                rest = &rest[name.len() + 2..];
-            }
-            None => {
-                result.push('{');
-                rest = &rest[1..];
-            }
-        }
-    }
-    result + rest
 }
 
 /// An address that comes from a page, written so that nothing in it can be taken for something else:
@@ -155,7 +250,7 @@ fn without_variables(text: &str) -> String {
     let mut result = String::new();
     for (i, c) in text.char_indices() {
         result.push(c);
-        if c == '{' && (variable(&text[i..]).is_some() || text[i + 1..].chars().all(is_in_name)) {
+        if c == '{' && (variable(&text[i..]).is_some() || is_begun(&text[i + 1..])) {
             result.push(' ');
         }
     }
@@ -318,7 +413,7 @@ pub fn value(text: &str, value: &str, aliases: &BTreeMap<String, String>) -> Opt
         }
     }
     // Nor the end of a name that has begun before.
-    if text.rfind('{').is_some_and(|i| text[i + 1..].chars().all(is_in_name)) {
+    if text.rfind('{').is_some_and(|i| is_begun(&text[i + 1..])) {
         clean.retain(|c| c != '}');
     }
     let ends = |c: char| matches!(c, ';' | '|') || c.is_whitespace();
@@ -387,7 +482,7 @@ fn in_path(name: &str, value: String) -> String {
 fn insert_value(text: &mut String, name: &str, variables: Variables, aliases: &BTreeMap<String, String>) {
     // As part of a path, a value cannot lead elsewhere.
     let is_path = matches!(place(text, aliases), Place::Text { is_file: true, .. });
-    let found = variables(name).map(|v| if is_path { in_path(name, v) } else { v });
+    let found = formatted(name, variables).map(|v| if is_path { in_path(split_format(name).0, v) } else { v });
     let inserted = found.and_then(|v| value(text, &v, aliases));
     *text += &inserted.unwrap_or_else(|| format!("{{{name}}}"));
 }
@@ -745,9 +840,58 @@ mod tests {
 
     #[test]
     fn values_in_texts() {
-        assert_eq!(split_values("a{url}{x.y}ä{"), (vec!["url", "x.y"], vec!["a", "", "ä{"]));
-        assert_eq!(split_values("{{url}} {Url} {"), (vec!["url"], vec!["{", "} {Url} {"]));
+        assert_eq!(split_values("a{url:>5}{x.y:.9}ä{"), (vec![("url", None), ("x.y", Some(9))], vec!["a", "", "ä{"]));
+        assert_eq!(split_values("{{url}} {Url} {url:x} {"), (vec![("url", None)], vec!["{", "} {Url} {url:x} {"]));
         assert_eq!(split_values(""), (vec![], vec![""]));
+    }
+
+    #[test]
+    fn formats() {
+        let values = |name: &str| match name {
+            "title" => Some("Ägypten".to_string()),
+            "host" => Some("login.bank.example".into()),
+            "empty" => Some(String::new()),
+            _ => None,
+        };
+        for (text, wanted) in [
+            ("[{title:10}]", "[Ägypten   ]"),
+            ("[{title:<10}]", "[Ägypten   ]"),
+            ("[{title:>10}]", "[   Ägypten]"),
+            ("[{title:^10}]", "[ Ägypten  ]"),
+            ("[{title:·^9.2}]", "[···Äg····]"),
+            ("[{title:>>9.7}]", "[>>Ägypten]"),
+            ("[{title:3}]", "[Ägypten]"),
+            ("[{title:.3}]", "[Ägy]"),
+            ("[{title:.20}]", "[Ägypten]"),
+            ("[{title:}]", "[Ägypten]"),
+            ("[{empty:4}]", "[    ]"),
+            // The end of a host says whose it is.
+            ("[{host:.12}]", "[bank.example]"),
+            // Everything else stays as it is.
+            ("{unknown:5} {title:x} {title:05} {title:5.} {title:.0} {title:5.3.1} {title:1000} {title:|<5} {title:'<5} {title: }", "{unknown:5} {title:x} {title:05} {title:5.} {title:.0} {title:5.3.1} {title:1000} {title:|<5} {title:'<5} {title: }"),
+        ] {
+            assert_eq!(expand(text, &values), wanted, "{text}");
+        }
+        let in_word = |text: &str| words(text).unwrap()[0].expand(&values);
+        assert_eq!((in_word("-{title:-^9}-").as_str(), in_word("{title: >9.2} x").as_str()), ("--Ägypten--", "       Äg"));
+        let all = pieces("a{title:.1}{x}{empty}b", &values);
+        assert_eq!(all.iter().map(|p| (p.name.as_str(), p.text.as_str())).collect::<Vec<_>>(), [("", "a"), ("title", "Ä"), ("", "{x}"), ("empty", ""), ("", "b")]);
+    }
+
+    /// Nothing that a page writes can become the beginning or the end of a value.
+    #[test]
+    fn formats_in_values() {
+        for (value, after) in [("{url", "}"), ("{url:", "}"), ("{url:.5", "}"), ("{url:.", "5}"), ("{url:*", "<5}"), ("{", "url:5}"), ("{u", "rl:<9.9}"), ("{url:>5}", ""), ("x{url:}", "")] {
+            let values = |name: &str| (name == "title").then(|| value.to_string());
+            for line in [format!("prompt open {{title}}{after}"), format!("prompt spawn -- x '{{title}}{after}'")] {
+                let ready = parse(&line, &BTreeMap::new()).unwrap()[0].expand(&values, None, &BTreeMap::new());
+                let again = parse(&ready.rest, &BTreeMap::new()).unwrap()[0].expand(&|name| Some(format!("!{name}!")), None, &BTreeMap::new());
+                assert!(!again.rest.contains("!url!"), "{line}: {}: {}", ready.rest, again.rest);
+            }
+        }
+        let ready = |line: &str| parse(line, &BTreeMap::new()).unwrap()[0].expand(&variables, None, &BTreeMap::new()).rest;
+        assert_eq!(ready("prompt open -- {url:.9}"), "open -- https://a");
+        assert_eq!(ready("open x {title:.4} {option:.5}"), "open x it's --tab".replace("open ", ""));
     }
 
     #[test]

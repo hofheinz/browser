@@ -52,7 +52,7 @@ pub fn check(format: &str, known: Option<&[&str]>) -> Result<(), String> {
     }
     if let Some(known) = known {
         let list = || known.iter().map(|k| format!("{{{k}}}")).collect::<Vec<_>>().join(", ");
-        if let Some(wrong) = names.iter().find(|n| !known.contains(n)) {
+        if let Some((wrong, _)) = names.iter().find(|(n, _)| !known.contains(n)) {
             return Err(format!("{{{wrong}}} is not possible here, only {}", list()));
         }
     }
