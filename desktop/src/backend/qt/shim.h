@@ -125,7 +125,10 @@ int32_t br_window_width(uint32_t window);
 void br_draw(uint32_t window, uint8_t area, int32_t lines, int32_t height, uint32_t background, const Item *, size_t);
 void br_input_show(uint32_t window, uint8_t area, int32_t line, int32_t x, int32_t width, bool secret, uint32_t foreground, uint32_t background);
 void br_input_set(uint32_t window, Text text, int32_t cursor, int32_t selected);
-void br_input_insert(uint32_t window, Text text);
+void br_input_cursor(uint32_t window, uint8_t shape, int32_t width, int32_t blink, uint32_t colour);
+void br_input_insert(uint32_t window, Text text, void *to, Sink);
+int64_t br_input_at(uint32_t window);
+bool br_input_edit(uint32_t window, Text action, bool select, bool spaces, void *to, Sink);
 void br_input_hide(uint32_t window);
 
 // Views. Profile 0 is the normal one; all others are never written to the disk.

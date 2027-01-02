@@ -232,6 +232,26 @@ keyboard whenever they want.
 
 Whether the mode `insert` ends when another page is loaded in the tab.
 
+### `prompt.cursor`
+
+`line`, `block` or `underline`. Default: `line`.
+
+Shape of the cursor in the prompt: a thin line between characters, or a block or a line below the character
+that follows.
+
+### `prompt.cursor-width`
+
+A number from 1 to 20. Default: `1`.
+
+How thick the line is, in pixels. Without effect for `block`.
+
+### `prompt.cursor-blink`
+
+A number from 0 to 10000. Default: `500`.
+
+For how many milliseconds the cursor is visible, and then invisible. With 0, it does not blink. It is always
+visible right after something was typed.
+
 ### `prompt.paste-commands`
 
 `true` or `false`. Default: `false`.
@@ -875,6 +895,12 @@ Background of the element `mode` in other modes.
 A colour. Default: `#fbf1c7`.
 
 Text of the line for typing.
+
+### `color.prompt.cursor`
+
+A colour. Default: `#fbf1c7`.
+
+The cursor there. A character inside a block has the colour of the background.
 
 ### `color.prompt.background`
 

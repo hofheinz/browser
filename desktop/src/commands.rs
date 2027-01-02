@@ -136,6 +136,10 @@ pub const HINT_ACTIONS: &[&str] = &["follow", "tab", "background", "window", "pr
 pub const YANK: &[&str] = &["url", "title", "host", "selection", "markdown", "link"];
 pub const EDIT: &[&str] = &["config", "rules", "filters", "bookmarks", "dark"];
 pub const CLEAR: &[&str] = &["site", "all", "cache", "history"];
+pub const LINE: &[&str] = &[
+    "left", "right", "word-left", "word-right", "start", "end", "select-all", "delete-left", "delete-right", "delete-word-left", "delete-word-right", "delete-to-start", "delete-to-end", "delete-all",
+    "copy", "cut", "paste", "paste-primary", "paste-deleted", "undo", "redo", "swap",
+];
 pub const TEXT: &[&str] = &["copy", "cut", "paste", "undo", "redo", "select-all", "unselect"];
 const WHERE: [Opt; 5] = [flag("tab", 't'), flag("background", 'b'), flag("window", 'w'), flag("private", 'p'), flag("here", ' ')];
 const SAVE: Opt = flag("save", ' ');
@@ -180,16 +184,17 @@ pub const ALL: &[Definition] = &[
     command("hint", &[flag("rapid", 'r')], &[maybe("group", Group)], Rest::Line { name: "action", optional: true }),
     command("insert", &[], &[], Rest::None),
     command("mode", &[], &[needed("mode", Mode)], Rest::None),
-    command("prompt", &[], &[], maybe_text("command", Nothing)),
+    command("prompt", &[value("fixed", "text"), value("label", "text")], &[], maybe_text("command", Nothing)),
     command("press", &[], &[needed("keys", Nothing)], Rest::None),
     command("keys", &[], &[needed("keys", Nothing)], Rest::None),
     command("focus-input", &[], &[], Rest::None),
     command("edit-text", &[], &[], Rest::None),
-    command("escape", &[], &[], Rest::None),
+    command("escape", &[flag("empty", ' '), flag("unchanged", ' ')], &[], Rest::None),
     // In the prompt.
     command("accept", &[], &[], Rest::None),
     command("complete", &[], &[needed("direction", OneOf(&["next", "previous", "page-down", "page-up"]))], Rest::None),
     command("recall", &[], &[needed("direction", OneOf(&["older", "newer"]))], Rest::None),
+    command("line", &[flag("select", ' '), flag("spaces", ' ')], &[needed("action", OneOf(LINE))], Rest::None),
     // Text.
     command("yank", &[flag("primary", 'p')], &[], maybe_text("what", OneOf(YANK))),
     command("text", &[], &[needed("action", OneOf(TEXT))], Rest::None),

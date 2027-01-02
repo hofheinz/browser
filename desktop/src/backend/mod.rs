@@ -108,6 +108,24 @@ pub struct Drawing {
     pub items: Vec<Item>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Line,
+    Block,
+    Underline,
+}
+
+/// The cursor of the line for typing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub shape: Shape,
+    /// How thick a line is.
+    pub width: i32,
+    /// For how many milliseconds it is visible, and then invisible. 0: always visible.
+    pub blink: i32,
+    pub colour: Colour,
+}
+
 /// Where the line for typing is, and how it looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Input {
@@ -118,6 +136,7 @@ pub struct Input {
     pub secret: bool,
     pub foreground: Colour,
     pub background: Colour,
+    pub cursor: Cursor,
 }
 
 /// Scripts of ours run apart from those of the page, unless they have to change its objects.
@@ -232,8 +251,13 @@ pub trait Backend {
     fn show_input(&self, window: WindowId, input: &Input);
     /// Cursor at the end if `cursor` is `None`. Selects as many characters before it.
     fn set_input(&self, window: WindowId, text: &str, cursor: Option<usize>, selected: usize);
-    /// Puts a text in place of what is selected, or at the cursor. Reported like typing.
-    fn insert(&self, window: WindowId, text: &str);
+    /// Puts a text in place of what is selected, or at the cursor. Returns everything afterwards.
+    fn insert(&self, window: WindowId, text: &str) -> String;
+    /// Where that would be, in bytes.
+    fn cursor(&self, window: WindowId) -> usize;
+    /// Does one of [`crate::commands::LINE`], except for pasting. `select`: for movements. `spaces`:
+    /// only spaces are between words. Returns everything afterwards, or `None` if there was nothing to do.
+    fn edit_line(&self, window: WindowId, action: &str, select: bool, spaces: bool) -> Option<String>;
     fn hide_input(&self, window: WindowId);
 
     /// Replaces the scripts that run in all documents of a profile, also in frames of other sites.
@@ -441,8 +465,9 @@ pub enum Target {
 
 pub trait Handler {
     fn event(&self, event: Event);
-    /// Whether the key was used. Otherwise, it goes to whatever has the focus.
-    fn key(&self, window: WindowId, key: &Key) -> bool;
+    /// Whether the key was used. Otherwise, it goes to whatever has the focus. `held`: it was not pressed
+    /// now, but before, and is still down.
+    fn key(&self, window: WindowId, key: &Key, held: bool) -> bool;
     fn navigate(&self, going: &Going) -> bool;
     /// A page wants a new window. Returns a new view for it.
     fn open(&self, view: ViewId, url: &str, target: Target, user: bool) -> Option<ViewId>;

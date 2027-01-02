@@ -18,6 +18,7 @@ struct Fake {
     history: RefCell<History>,
     cookies: RefCell<Vec<Cookie>>,
     clipboard: RefCell<String>,
+    line: RefCell<String>,
     cleared: Cell<u64>,
     woken: Arc<(Mutex<bool>, Condvar)>,
 }
@@ -76,9 +77,21 @@ impl Backend for Fake {
     fn show_input(&self, _: WindowId, _: &Input) {}
     fn set_input(&self, _: WindowId, text: &str, _: Option<usize>, _: usize) {
         self.note(format!("input {text}"));
+        *self.line.borrow_mut() = text.into();
     }
-    fn insert(&self, _: WindowId, text: &str) {
+    fn insert(&self, _: WindowId, text: &str) -> String {
         self.note(format!("insert {text}"));
+        *self.line.borrow_mut() += text;
+        self.line.borrow().clone()
+    }
+    fn cursor(&self, _: WindowId) -> usize {
+        self.line.borrow().len()
+    }
+    fn edit_line(&self, _: WindowId, action: &str, select: bool, spaces: bool) -> Option<String> {
+        self.note(format!("edit {action}{}{}", if select { " selecting" } else { "" }, if spaces { " between spaces" } else { "" }));
+        let mut line = self.line.borrow_mut();
+        // Enough for these tests.
+        (action == "delete-left" && line.pop().is_some()).then(|| line.clone())
     }
     fn hide_input(&self, _: WindowId) {}
     fn scripts(&self, _: Profile, scripts: &[Script]) {
@@ -283,7 +296,7 @@ impl Bench {
     }
 
     fn keys_in(&self, window: WindowId, text: &str) -> Vec<bool> {
-        keys::parse(text).unwrap().iter().map(|k| self.shell.key(window, k)).collect()
+        keys::parse(text).unwrap().iter().map(|k| self.shell.key(window, k, false)).collect()
     }
 
     fn keys(&self, text: &str) -> Vec<bool> {
@@ -311,6 +324,7 @@ impl Bench {
     }
 
     fn type_in(&self, text: &str) {
+        *self.fake.line.borrow_mut() = text.into();
         self.event(Event::Input(W, text.into()));
     }
 
@@ -770,6 +784,107 @@ fn files_are_not_replaced() {
     assert_ne!(fs::read_to_string(format!("{d}/old")).unwrap(), "old");
 }
 
+#[test]
+fn prompt_with_a_fixed_beginning() {
+    let b = Bench::at("fixed", "start-page x", &[]);
+    b.command("bind o prompt --fixed=open --label=go");
+    b.command("bind ,t prompt --fixed='open --tab'");
+    b.command("bind ,u prompt --fixed=open {title}");
+    b.arrive(V, "https://a.example/", "x ;; quit || quit");
+    b.calls();
+    b.keys("o");
+    assert_eq!((b.calls(), b.lines().last().cloned()), (vec!["input ".to_string()], text("go")));
+    b.type_in("b.example");
+    assert_eq!(b.app(|a| a.windows[&W].prompt.as_ref().unwrap().text.clone()), "open b.example");
+    b.keys("<Return>");
+    assert_eq!(b.calls(), ["load 2 b.example"].map(|_| "load 2 https://b.example"));
+    // Proposals, older lines and what is pasted only change what follows.
+    b.command("bookmark-add --url=https://news.example/ News");
+    b.command("open c.example");
+    b.keys(",t");
+    assert_eq!(b.lines().last().cloned(), text(":open --tab "));
+    b.calls();
+    b.type_in("news");
+    b.keys("<Tab><Tab><Ctrl-p>");
+    assert_eq!(b.calls(), ["input https://news.example/", "input news", "input news"]);
+    *b.fake.clipboard.borrow_mut() = "--private ;; quit".into();
+    b.type_in("");
+    b.keys("<Ctrl-v>");
+    assert_eq!(b.calls(), ["insert -- --private ; quit"]);
+    b.keys("<Escape>o<Ctrl-p>");
+    assert_eq!(b.calls(), ["input ", "input b.example"]);
+    b.keys("<Escape>,u");
+    assert_eq!(b.calls(), ["input x ; quit | quit"]);
+    b.keys("<Escape>");
+}
+
+#[test]
+fn leaving_the_prompt_with_backspace() {
+    let b = Bench::new("leave");
+    let is_open = || b.app(|a| a.windows[&W].prompt.is_some());
+    b.keys(":");
+    b.calls();
+    b.type_in("ab");
+    b.keys("<Backspace><Backspace>");
+    assert_eq!((b.calls(), is_open()), (vec!["edit delete-left".into(), "edit delete-left".into()], true));
+    b.keys("<Backspace>");
+    assert!(!is_open());
+    // One that is held stops first, and then it does not mean something else.
+    let press = |key: &str, held| b.shell.key(W, &keys::parse(key).unwrap()[0], held);
+    b.command("bind <Backspace> message pressed");
+    b.keys(":");
+    b.type_in("a");
+    b.calls();
+    assert!(press("<Backspace>", false) && press("<Backspace>", true) && press("<Backspace>", true));
+    assert_eq!((b.calls(), is_open()), (vec!["edit delete-left".to_string()], true));
+    assert!(press("<Backspace>", false) && press("<Backspace>", true));
+    assert_eq!((is_open(), b.get("{message}")), (false, String::new()));
+    press("<Backspace>", false);
+    assert_eq!(b.get("{message}"), "pressed");
+    press("o", false);
+    assert!(press("o", true), "not a letter of the address");
+    b.keys("<Escape>");
+    // Others that do the same.
+    for key in ["<Ctrl-h>", "<Shift-Backspace>"] {
+        b.keys(":");
+        b.type_in("a");
+        b.keys(key);
+        assert!(is_open() && press(key, true) && is_open() && press(key, false) && !is_open());
+    }
+    // What is there from the beginning, if that is wanted.
+    b.command("bind --mode=prompt <Backspace> escape --empty --unchanged || line delete-left");
+    b.keys("o");
+    b.type_in("open x");
+    b.keys("<Backspace>");
+    assert!(is_open());
+    b.keys("<Backspace>");
+    assert!(!is_open());
+    // A question is answered, and not left.
+    b.question(7, Kind::Prompt, "Name?", "https://a.example/\n");
+    b.calls();
+    b.keys("<Backspace>");
+    assert_eq!(b.calls(), ["edit delete-left"]);
+    b.keys("<Escape>");
+}
+
+#[test]
+fn otherwise() {
+    let b = Bench::new("otherwise");
+    let run = |line: &str| {
+        let answer = b.command(line);
+        (answer.lines.join("|"), answer.failed)
+    };
+    assert_eq!(run("get a || get b"), ("a".into(), false));
+    assert_eq!(run("zoom x || get b ;; get c"), ("b|c".into(), false));
+    assert_eq!(run("get a || get b ;; get c"), ("a|c".into(), false));
+    assert_eq!(run("zoom x || zoom y || get c"), ("c".into(), false));
+    let (said, failed) = run("zoom x ;; get {mode}next");
+    assert!(failed && said.starts_with("error: zoom: ") && !said.contains("next"), "{said}");
+    // Nothing to say, but it has failed.
+    assert_eq!(run("escape --empty"), (String::new(), true));
+    assert!(run("line left").0.contains("nothing is being typed") && run("line lef").0.contains("unknown action"));
+}
+
 /// Pages can choose what is copied.
 #[test]
 fn what_is_pasted_is_no_command() {
@@ -1122,6 +1237,14 @@ fn modes_and_keys() {
     assert_eq!(all, [r#"br.scroll("down", 3, 60, true)"#]);
     b.keys(".");
     assert_eq!(b.reply("br.scroll", |_| text("true")), all);
+    // Keys for other keys, but not for themselves.
+    b.command("bind ,a keys ,b");
+    b.command("bind ,b message two");
+    b.keys(",a");
+    assert_eq!(b.get("{message}"), "two");
+    b.command("bind ,b keys ,a,a");
+    b.keys(",a");
+    assert!(b.get("{message}").contains("leads to itself"));
     // The beginning of something longer waits for a while.
     b.command("bind g message one");
     b.keys("g");

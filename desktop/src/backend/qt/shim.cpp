@@ -3,6 +3,7 @@
 
 #include <QApplication>
 #include <QAuthenticator>
+#include <QBasicTimer>
 #include <QBuffer>
 #include <QClipboard>
 #include <QEventLoop>
@@ -18,7 +19,9 @@
 #include <QNetworkCookie>
 #include <QPainter>
 #include <QPointer>
+#include <QProxyStyle>
 #include <QRegularExpression>
+#include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QWebEngineCertificateError>
 #include <QWebEngineClientCertificateSelection>
@@ -186,43 +189,176 @@ private:
     }
 };
 
+// The cursor of Qt is always a line. This style has none.
+class NoCursor : public QProxyStyle {
+public:
+    int pixelMetric(PixelMetric m, const QStyleOption *o, const QWidget *w) const override { return m == PM_TextCursorWidth ? 0 : QProxyStyle::pixelMetric(m, o, w); }
+};
+
 class Input : public QLineEdit {
 public:
     Input(QWidget *parent, uint32_t window) : QLineEdit(parent), window(window) {
         // Like pasting, but without any way to look at it first.
         setAcceptDrops(false);
         setFrame(false);
-        setTextMargins(0, 0, 0, 0);
         setContextMenuPolicy(Qt::NoContextMenu);
+        auto *s = new NoCursor;
+        s->setParent(this);
+        setStyle(s);
+        QObject::connect(this, &QLineEdit::cursorPositionChanged, this, &Input::light);
+        QObject::connect(this, &QLineEdit::textChanged, this, &Input::light);
         hide();
+    }
+
+    // Shapes as in `Shape`.
+    void setLook(uint8_t newShape, int newThickness, int newBlink, QColor newColour) {
+        shape = newShape;
+        thickness = newThickness;
+        blink = newBlink;
+        colour = newColour;
+        // Room for the cursor after the last letter.
+        setTextMargins(0, 0, shape == 0 ? thickness : fontMetrics().horizontalAdvance(QLatin1Char('0')), 0);
+        light();
+    }
+
+    // Shows the cursor, which is where somebody is looking right now.
+    void light() {
+        lit = true;
+        blink > 0 && isVisible() ? timer.start(blink, this) : timer.stop();
+        update();
+    }
+
+    // Where something would be inserted, in bytes.
+    qsizetype at() const { return text().left(hasSelectedText() ? selectionStart() : cursorPosition()).toUtf8().size(); }
+
+    void end() {
+        // Other than `clear`, this also forgets what could be undone, which can be a password.
+        setText({});
+        deleted.clear();
+        hide();
+    }
+
+    // What the command `line` does. Whether there was anything to do.
+    bool edit(const QByteArray &what, bool select, bool spaces) {
+        const QString before = text();
+        const int old = cursorPosition(), size = int(before.size()), from = selectionStart(), to = selectionEnd();
+        const bool secret = echoMode() != Normal;
+        const auto inWord = [&](int i) { // and nobody gets to know where the words of a password are
+            const QChar c = before[i];
+            return secret || (spaces ? !c.isSpace() : c.isLetterOrNumber() || c.isMark() || c.isSurrogate());
+        };
+        const auto word = [&](int step) {
+            int i = old;
+            for (const bool in : {false, true}) while ((step < 0 ? i > 0 : i < size) && inWord(step < 0 ? i - 1 : i) == in) i += step;
+            return i;
+        };
+        const auto move = [&](int i) {
+            const int anchor = from < 0 ? old : from == old ? to : from;
+            select ? setSelection(anchor, i - anchor) : setCursorPosition(i);
+            if (!select || i == anchor) deselect();
+        };
+        const auto cut = [&](int i) {
+            if (from < 0) setSelection(old, i - old);
+            if (hasSelectedText()) {
+                if (!secret) deleted = selectedText();
+                del();
+            }
+        };
+        if (what == "left") from >= 0 && !select ? move(from) : cursorBackward(select);
+        else if (what == "right") from >= 0 && !select ? move(to) : cursorForward(select);
+        else if (what == "word-left") move(word(-1));
+        else if (what == "word-right") move(word(1));
+        else if (what == "start") move(0);
+        else if (what == "end") move(size);
+        else if (what == "select-all") selectAll();
+        else if (what == "delete-left") backspace();
+        else if (what == "delete-right") del();
+        else if (what == "delete-word-left") cut(word(-1));
+        else if (what == "delete-word-right") cut(word(1));
+        else if (what == "delete-to-start") cut(0);
+        else if (what == "delete-to-end") cut(size);
+        else if (what == "delete-all") {
+            selectAll();
+            if (!secret && size) deleted = before;
+            del();
+        } else if (what == "copy" || what == "cut") {
+            if (secret || from < 0) return false;
+            copy();
+            if (what == "cut") del();
+            return true;
+        } else if (what == "paste-deleted") insert(deleted);
+        else if (what == "undo") undo();
+        else if (what == "redo") redo();
+        else if (what == "swap") {
+            const int i = qMin(old, size - 1);
+            if (i < 1 || before[i].isSurrogate() || before[i - 1].isSurrogate()) return false;
+            setSelection(i - 1, 2);
+            insert(QString(before[i]) + before[i - 1]);
+        }
+        light();
+        return text() != before || cursorPosition() != old || selectionStart() != from || selectionEnd() != to;
     }
 
 protected:
     // Otherwise, Tab would leave the field.
     bool focusNextPrevChild(bool) override { return true; }
-    // What is pasted can come from a page, so it is not the same as what is typed.
+    // Everything else has commands, which keys are bound to.
     void keyPressEvent(QKeyEvent *e) override {
-        if (!e->matches(QKeySequence::Paste)) return QLineEdit::keyPressEvent(e);
-        const bool primary = e->key() == Qt::Key_Insert && e->modifiers() == (Qt::ControlModifier | Qt::ShiftModifier);
-        paste(primary ? QClipboard::Selection : QClipboard::Clipboard);
+        const QString typed = e->text();
+        if (!(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) && !typed.isEmpty() && typed[0].category() != QChar::Other_Control) insert(typed);
         e->accept();
     }
+    // What is pasted can come from a page, so it is not the same as what is typed.
     void mouseReleaseEvent(QMouseEvent *e) override {
         if (e->button() != Qt::MiddleButton) return QLineEdit::mouseReleaseEvent(e);
         if (QGuiApplication::clipboard()->supportsSelection()) {
             deselect();
-            paste(QClipboard::Selection);
+            emitEvent(EventPaste, window, at(), 0, QGuiApplication::clipboard()->text(QClipboard::Selection).toUtf8());
         }
         e->accept();
+    }
+    void paintEvent(QPaintEvent *e) override {
+        QLineEdit::paintEvent(e);
+        if (!lit || !hasFocus()) return;
+        // Around the place, as wide as this if the cursor has no width.
+        const QRect r = cursorRect();
+        const int x = r.x() + r.width() / 2 + 1;
+        QPainter p(this);
+        if (shape == 0) return p.fillRect(qMax(0, x - thickness / 2), r.y(), thickness, r.height(), colour);
+        const QString shown = displayText();
+        QTextBoundaryFinder letters(QTextBoundaryFinder::Grapheme, shown);
+        letters.setPosition(cursorPosition());
+        const qsizetype next = letters.toNextBoundary();
+        const QString letter = next < 0 ? QString() : shown.mid(cursorPosition(), next - cursorPosition());
+        const int wide = fontMetrics().horizontalAdvance(letter.isEmpty() ? QStringLiteral("0") : letter);
+        if (shape == 2) return p.fillRect(x, r.bottom() + 1 - thickness, wide, thickness, colour);
+        p.fillRect(x, r.y(), wide, r.height(), colour);
+        p.setPen(palette().color(QPalette::Base));
+        p.drawText(x, r.y() + fontMetrics().ascent(), letter);
+    }
+    void timerEvent(QTimerEvent *e) override {
+        if (e->timerId() != timer.timerId()) return QLineEdit::timerEvent(e);
+        lit = !lit;
+        update();
+    }
+    void showEvent(QShowEvent *e) override {
+        QLineEdit::showEvent(e);
+        light();
+    }
+    void hideEvent(QHideEvent *e) override {
+        QLineEdit::hideEvent(e);
+        timer.stop();
     }
 
 private:
     uint32_t window;
-    void paste(QClipboard::Mode mode) {
-        const QByteArray copied = QGuiApplication::clipboard()->text(mode).toUtf8();
-        if (hasSelectedText()) insert({});
-        emitEvent(EventPaste, window, text().left(cursorPosition()).toUtf8().size(), 0, copied);
-    }
+    uint8_t shape = 0;
+    int thickness = 1, blink = 0;
+    QColor colour;
+    bool lit = true;
+    QBasicTimer timer;
+    // For `paste-deleted`.
+    QString deleted;
 };
 
 struct View;
@@ -603,6 +739,7 @@ public:
         // Every event also reaches the widgets one after another.
         if (quiet || !to->isWindowType()) return false;
         int key = 0;
+        bool held = false;
         QString typed;
         Qt::KeyboardModifiers m;
         switch (e->type()) {
@@ -610,6 +747,7 @@ public:
             auto *k = static_cast<QKeyEvent *>(e);
             key = k->key();
             typed = k->text();
+            held = k->isAutoRepeat();
             m = k->modifiers();
             break;
         }
@@ -633,7 +771,7 @@ public:
         for (const auto &[id, w] : windows) {
             if (w->windowHandle() != to) continue;
             const QByteArray t = typed.toUtf8();
-            return call.key(id, key, modifierBits(m), text(t));
+            return call.key(id, key, modifierBits(m) | (held ? 16 : 0), text(t));
         }
         return false;
     }
@@ -922,18 +1060,38 @@ void br_input_show(uint32_t id, uint8_t area, int32_t line, int32_t x, int32_t w
 void br_input_set(uint32_t id, Text t, int32_t cursor, int32_t selected) {
     if (Window *w = window(id)) {
         const QString s = string(t);
-        if (w->input->text() != s) w->input->setText(s);
+        w->input->setText(s);
         w->input->setCursorPosition(cursor < 0 ? int(s.size()) : cursor);
         if (selected) w->input->setSelection(w->input->cursorPosition() - selected, selected);
     }
 }
-void br_input_insert(uint32_t id, Text t) {
-    if (Window *w = window(id)) w->input->insert(string(t));
+void br_input_cursor(uint32_t id, uint8_t shape, int32_t width, int32_t blink, uint32_t colour) {
+    if (Window *w = window(id)) w->input->setLook(shape, width, blink, QColor::fromRgba(colour));
+}
+// These two return the text, so there is no event for it.
+void br_input_insert(uint32_t id, Text t, void *to, Sink sink) {
+    Window *w = window(id);
+    if (!w) return;
+    const QSignalBlocker quiet(w->input);
+    w->input->insert(string(t));
+    w->input->light();
+    sink(to, text(w->input->text().toUtf8()));
+}
+bool br_input_edit(uint32_t id, Text action, bool select, bool spaces, void *to, Sink sink) {
+    Window *w = window(id);
+    if (!w) return false;
+    const QSignalBlocker quiet(w->input);
+    const bool done = w->input->edit(bytes(action), select, spaces);
+    sink(to, text(w->input->text().toUtf8()));
+    return done;
+}
+int64_t br_input_at(uint32_t id) {
+    Window *w = window(id);
+    return w ? w->input->at() : 0;
 }
 void br_input_hide(uint32_t id) {
     if (Window *w = window(id)) {
-        w->input->clear();
-        w->input->hide();
+        w->input->end();
         if (w->current) w->current->setFocus();
     }
 }

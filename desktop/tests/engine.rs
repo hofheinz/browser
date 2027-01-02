@@ -613,6 +613,70 @@ fn hints_and_typing() {
 
 #[test]
 #[ignore = "needs the engine"]
+fn line_editing() {
+    let b = Browser::start("bind o prompt --fixed=message {url}");
+    let typed = |keys: &str| {
+        b.ok("message -");
+        b.ok(&format!("keys :message<Space>{keys}<Return>"));
+        b.wait("{mode}", "");
+        b.get("{message}")
+    };
+    for (keys, text) in [
+        ("one.two<Backspace>", "one.tw"),
+        ("one<Space>two.three<Ctrl-w>x", "one x"),
+        ("one<Space>two.three<Ctrl-Backspace>x", "one two.x"),
+        ("one<Space>two<Ctrl-Left>X", "one Xtwo"),
+        ("one<Space>two<Alt-b><Alt-b><Alt-f>X", "oneX two"),
+        ("one<Left><Delete>", "on"),
+        ("one<Space>two<Alt-b><Ctrl-k>x", "one x"),
+        ("one<Space>two<Alt-b><Ctrl-u>message<Space>", "two"),
+        ("one<Space>two<Alt-b><Alt-d>x<Ctrl-y>", "one xtwo"),
+        ("ab<Ctrl-t>", "ba"),
+        ("one<Space>two<Ctrl-w><Ctrl-z>", "one two"),
+        ("one<Space>two<Ctrl-w><Ctrl-z><Ctrl-Shift-z>x", "one x"),
+        ("one<Space>two<Ctrl-Shift-Left>x", "one x"),
+        ("one<Space>two<Ctrl-Shift-Left><Left>x", "one xtwo"),
+        ("one<Shift-Left><Shift-Left><Shift-Right>x", "onx"),
+        ("one<Space>two<Ctrl-Shift-Left><Ctrl-c><End><Ctrl-v>", "one twotwo"),
+        ("one<Space>two<Ctrl-Shift-Left><Ctrl-x><Ctrl-v><Ctrl-v>", "one twotwo"),
+        ("é<Space>𝒳y<Ctrl-Left>x", "é x𝒳y"),
+        ("𝒳<Backspace>x", "x"),
+    ] {
+        assert_eq!(typed(keys), text, "{keys}");
+    }
+    assert_eq!(b.get("{clipboard}"), "two");
+    // All of it is there, or nothing.
+    b.ok("keys :<Ctrl-a><Backspace>");
+    b.wait("{mode}", "");
+    b.ok("keys o<Ctrl-a>x<Return>");
+    b.wait("{message}", "xabout:blank");
+    b.ok("keys o<Ctrl-u><Backspace>");
+    b.wait("{mode}", "");
+    for set in ["prompt.cursor block", "prompt.cursor underline", "prompt.cursor-blink 30", "prompt.cursor-width 9"] {
+        b.ok(&format!("set {set}"));
+        b.ok(&format!("keys o{}<Ctrl-a>", "x".repeat(300)));
+        std::thread::sleep(Duration::from_millis(100));
+        b.ok("keys <Escape>");
+    }
+    // Nothing of a password can be had afterwards.
+    b.ok(&format!("open {}", b.server.url("a", "/login")));
+    b.wait("{mode}", "prompt");
+    b.answer("me<Return>");
+    b.answer("pass<Space>word<Ctrl-w>");
+    for action in ["paste-deleted", "copy", "delete-left"] {
+        let answer = b.run(&format!("line {action}"));
+        assert_eq!((&answer["failed"], &answer["lines"]), (&json!(true), &json!([])), "{action}");
+    }
+    b.ok("keys pass<Return>");
+    b.wait("{title}", "in");
+    b.ok("prompt");
+    assert_eq!(b.run("line undo")["failed"], true);
+    b.ok("keys x<Ctrl-z><Backspace>");
+    b.wait("{mode}", "");
+}
+
+#[test]
+#[ignore = "needs the engine"]
 fn password_manager() {
     let mut b = Browser::start("");
     let entry = b.directory.join("entry").display().to_string();
@@ -880,7 +944,7 @@ fn questions_and_downloads() {
     let b = Browser::start("");
     b.open("a", "/ask", "Ask");
     b.wait("{mode}", "prompt");
-    b.answer("<Backspace>me<Return>");
+    b.answer("<Ctrl-u>me<Return>");
     b.answer("y");
     b.wait("{title}", "metrue");
     b.open("a", "/where", "Where");

@@ -1,7 +1,7 @@
 //! What is visible apart from web pages: bars, the lines above them, and the pages of the browser.
 
 use super::{App, Over, Tab, now};
-use crate::backend::{Area, Colour, DownloadState, Drawing, Input, Item, WindowId};
+use crate::backend::{Area, Colour, Cursor, DownloadState, Drawing, Input, Item, Shape, WindowId};
 use crate::bars::{self, Content, Draw, ELEMENTS, Edge};
 use crate::commands;
 use crate::guard;
@@ -197,6 +197,17 @@ impl App {
         let mut rows = Rows { app: self, width, gap, items: Vec::new(), lines: 0, places: Vec::new() };
         let mut input = None;
         let (foreground, background) = (self.colour("color.prompt.foreground"), self.colour("color.prompt.background"));
+        let s = &self.config.settings;
+        let cursor = Cursor {
+            shape: match s.get("prompt.cursor") {
+                "block" => Shape::Block,
+                "underline" => Shape::Underline,
+                _ => Shape::Line,
+            },
+            width: s.number("prompt.cursor-width") as i32,
+            blink: s.number("prompt.cursor-blink") as i32,
+            colour: self.colour("color.prompt.cursor"),
+        };
         if let Some((text, _)) = &w.notice {
             let end = self.keys_for(Mode::Normal, &["escape"]).unwrap_or("The command escape".into());
             let first = if w.mode == Mode::Normal { None } else { self.keys_for(w.mode, &["mode normal"]) };
@@ -226,9 +237,10 @@ impl App {
                 rows.places.push((line, 0, width, Over::Proposal(i)));
             }
             let line = rows.line(background);
-            let x = gap + rows.measure(":", false);
-            rows.write(line, gap, x - gap, ":", foreground, false);
-            input = Some(Input { area: Area::Over, line, x, width: width - x - gap, secret: false, foreground, background });
+            // Something is left for the line, however long this is.
+            let x = gap + rows.measure(&prompt.label, false).min(width * 3 / 5);
+            rows.write(line, gap, x - gap, &prompt.label, foreground, false);
+            input = Some(Input { area: Area::Over, line, x, width: width - x - gap, secret: false, foreground, background, cursor });
         } else if let Some(ask) = self.visible_ask(window) {
             let (f, b) = (self.colour("color.question.foreground"), self.colour("color.question.background"));
             if !ask.who.is_empty() {
@@ -276,7 +288,7 @@ impl App {
                         rows.write(line, gap, wide - gap, &text, f, false);
                         rows.items.push(Item { line, x: x - gap / 2, width: width - x + gap, background, ..Item::default() });
                     }
-                    input = Some(Input { area: Area::Over, line, x, width: width - x - gap, secret: *secret, foreground, background });
+                    input = Some(Input { area: Area::Over, line, x, width: width - x - gap, secret: *secret, foreground, background, cursor });
                 }
             }
         }

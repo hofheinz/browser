@@ -74,6 +74,9 @@ pub const ALL: &[Definition] = &[
     // Keys.
     def("key.timeout", number(0.0, 60000.0), "700"),
     def("prompt.paste-commands", Bool, "false"),
+    def("prompt.cursor", OneOf(&["line", "block", "underline"]), "line"),
+    def("prompt.cursor-width", number(1.0, 20.0), "1"),
+    def("prompt.cursor-blink", number(0.0, 10000.0), "500"),
     def("insert.on-click", Bool, "true"),
     def("insert.on-focus", Bool, "false"),
     def("insert.leave-on-load", Bool, "true"),
@@ -155,6 +158,7 @@ pub const ALL: &[Definition] = &[
     def("color.mode.foreground", Kind::Colour, DARK),
     def("color.mode.insert", Kind::Colour, "#b8bb26"),
     def("color.mode.other", Kind::Colour, "#83a598"),
+    def("color.prompt.cursor", Kind::Colour, "#fbf1c7"),
     def("color.prompt.foreground", Kind::Colour, "#fbf1c7"),
     def("color.prompt.background", Kind::Colour, "#282828"),
     def("color.completion.foreground", Kind::Colour, LIGHT),

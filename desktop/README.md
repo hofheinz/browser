@@ -7,6 +7,7 @@ A web browser controlled by commands, keys and a text file, like qutebrowser. Th
 - No data of sites stay when their last tab is closed, unless you say so
 - Hints: follow links and fill in fields without a mouse
 - Every key, bar, colour and button can be configured
+- Dark pages, with one of two small style sheets and rules of your own
 - Any password manager, through two commands
 - Encrypted synchronisation of bookmarks, rules and filters with other computers and the
   [Android app](../README.md)

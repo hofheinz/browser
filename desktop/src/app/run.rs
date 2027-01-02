@@ -50,10 +50,12 @@ pub fn needs_selection(line: &str, aliases: &BTreeMap<String, String>, depth: us
 }
 
 impl App {
-    /// Runs a line of commands and reports what is wrong.
+    /// Runs a line of commands and reports what is wrong, which does not include that there was nothing
+    /// to do.
     pub fn run(&mut self, window: WindowId, line: &str, count: Option<u32>) {
-        if let Err(e) = self.run_with(window, line, count, &[]) {
-            self.error(e);
+        match self.run_with(window, line, count, &[]) {
+            Err(e) if !e.is_empty() => self.error(e),
+            _ => {}
         }
     }
 
@@ -72,15 +74,22 @@ impl App {
             });
             return Ok(());
         }
+        let mut failed = None;
         for call in language::parse(line, &self.config.aliases)? {
+            match (call.otherwise, failed.take()) {
+                (true, None) => continue,
+                (false, Some(e)) => return Err(e),
+                _ => {}
+            }
             let window = if self.windows.contains_key(&window) { window } else { self.active };
             let ready = call.expand(&|name| values.iter().find(|(n, _)| *n == name).map(|(_, v)| v.clone()).or_else(|| self.value(window, name, count)), count, &self.config.aliases);
-            self.execute(window, &ready, values).map_err(|e| if e.starts_with(ready.name) { e } else { format!("{}: {e}", ready.name) })?;
+            // Without a text, there is nothing that the user should be told.
+            failed = self.execute(window, &ready, values).err().map(|e| if e.is_empty() || e.starts_with(ready.name) { e } else { format!("{}: {e}", ready.name) });
             if self.quitting {
                 break;
             }
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
     fn execute(&mut self, w: WindowId, call: &Ready, values: &[(&str, String)]) -> Result {
@@ -228,15 +237,31 @@ impl App {
                 Some(mode @ (Mode::Normal | Mode::Insert | Mode::Pass)) => self.set_mode(w, mode),
                 _ => return Err(format!("\"{first}\" is not normal, insert or pass")),
             },
-            "prompt" => self.open_prompt(w, rest),
+            "prompt" => self.open_prompt(w, call.option("fixed").unwrap_or(""), call.option("label"), rest),
             "press" => self.press(w, keys::parse(first)?)?,
             "keys" => {
-                for key in keys::parse(first)? {
+                let typed = keys::parse(first)?;
+                if self.typing.iter().any(|t| t == first) {
+                    return Err(format!("{first} leads to itself"));
+                }
+                self.typing.push(first.into());
+                for key in typed {
                     self.type_key(w, key);
                 }
+                self.typing.pop();
             }
             "focus-input" => self.focus_input(w, call.times())?,
             "edit-text" => self.edit_text(w)?,
+            "escape" if call.is("empty") || call.is("unchanged") => {
+                let prompt = self.window(w)?.prompt.as_ref();
+                if !prompt.is_some_and(|p| (call.is("empty") && p.is_empty()) || (call.is("unchanged") && p.is_unchanged())) {
+                    return Err(String::new());
+                }
+                // Whoever deletes everything by holding a key does not want to leave.
+                if !self.held {
+                    self.escape(w);
+                }
+            }
             "escape" => self.escape(w),
             "accept" => self.accept(w),
             "complete" => {
@@ -251,6 +276,7 @@ impl App {
                 self.complete(w, step);
             }
             "recall" => self.recall(w, first != "newer"),
+            "line" => self.edit_line(w, first, call.is("select"), call.is("spaces"))?,
 
             // Text.
             "yank" => self.yank(w, rest, call.is("primary"))?,
@@ -359,7 +385,7 @@ impl App {
                 for (i, line) in text.lines().enumerate() {
                     let line = line.trim();
                     if !line.is_empty() && !line.starts_with('#') {
-                        self.run_with(w, line, None, &[]).map_err(|e| format!("{}:{}: {e}", path.display(), i + 1))?;
+                        self.run_with(w, line, None, &[]).map_err(|e| if e.is_empty() { e } else { format!("{}:{}: {e}", path.display(), i + 1) })?;
                     }
                 }
             }
@@ -553,7 +579,7 @@ impl App {
     fn print(&mut self, w: WindowId, file: &str) -> Result {
         let view = self.current(w).ok_or("there is no page")?;
         if file.is_empty() && self.set("print.command").is_empty() {
-            self.open_prompt(w, &format!("print {}/page.pdf", self.set("download.directory")));
+            self.open_prompt(w, "", None, &format!("print {}/page.pdf", self.set("download.directory")));
             return Ok(());
         }
         let path = if file.is_empty() { self.paths.runtime.join(format!("print-{}.pdf", crate::random_hex())) } else { config::resolve(file, None) };

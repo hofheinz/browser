@@ -119,6 +119,8 @@ pub struct Window {
     typed: Typed,
     /// Counts key presses, to know whether a timer is still about the same.
     presses: u64,
+    /// What keys were for when the last one was pressed: the mode, and whether there was a question.
+    pressed_for: Option<(Mode, bool)>,
     prompt: Option<Prompt>,
     asks: VecDeque<Ask>,
     /// The question that can be answered now.
@@ -182,6 +184,10 @@ pub struct App {
     /// Lines typed in the prompt.
     lines: Vec<String>,
     last_command: Option<(String, Option<u32>)>,
+    /// Whether what happens now is because of a key that is still down.
+    held: bool,
+    /// The keys that commands are typing right now.
+    typing: Vec<String>,
     /// The form that is being filled in, and how many fields it has for that.
     filling: Option<(u64, u64)>,
     messages: VecDeque<(u64, String)>,
@@ -243,6 +249,8 @@ impl App {
             visited: Vec::new(),
             lines: Vec::new(),
             last_command: None,
+            held: false,
+            typing: Vec::new(),
             filling: None,
             messages: VecDeque::new(),
             output: None,
@@ -424,6 +432,9 @@ impl App {
     }
 
     fn say(&mut self, text: String, is_error: bool) {
+        if let Some(output) = &mut self.output {
+            output.failed |= is_error;
+        }
         if text.is_empty() {
             return;
         }
@@ -433,7 +444,6 @@ impl App {
         self.messages.push_back((now(), text.clone()));
         if let Some(output) = &mut self.output {
             output.lines.push(if is_error { format!("error: {text}") } else { text.clone() });
-            output.failed |= is_error;
         }
         let id = self.number();
         let window = self.active;
@@ -729,7 +739,11 @@ impl App {
             }
             Event::Bar { window, area, line, x, button } => self.clicked(window, area as u8, line, x, button),
             Event::Input(window, text) => self.input(window, text),
-            Event::Paste { window, at, text } => self.paste(window, at, &text),
+            Event::Paste { window, at, text } => {
+                if let Err(e) = self.paste(window, at, &text) {
+                    self.error(e);
+                }
+            }
             Event::View(view, event) => self.view_event(view, event),
             Event::Reply { id, value, .. } => {
                 if let Some(then) = self.replies.remove(&id) {
@@ -968,7 +982,22 @@ impl App {
         self.config.bindings.list(mode).find(|(_, c)| commands.contains(c)).map(|(k, _)| keys::show(k))
     }
 
-    /// Returns whether the key is ours.
+    /// A key from the keyboard, which can be held for some time. Returns whether it is ours.
+    fn key_down(&mut self, window: WindowId, key: Key, held: bool) -> bool {
+        let now = Some((self.mode(window), self.choices(window).is_some()));
+        let Some(w) = self.windows.get_mut(&window) else { return true };
+        if !held {
+            w.pressed_for = now;
+        } else if w.pressed_for != now {
+            // What it did has changed what keys mean. It was not pressed for that.
+            return true;
+        }
+        self.held = held;
+        let used = self.key(window, key);
+        self.held = false;
+        used
+    }
+
     fn key(&mut self, window: WindowId, key: Key) -> bool {
         if self.quitting || !self.windows.contains_key(&window) {
             return true;
@@ -1103,10 +1132,10 @@ impl Handler for Shell {
         }
     }
 
-    fn key(&self, window: WindowId, key: &Key) -> bool {
+    fn key(&self, window: WindowId, key: &Key, held: bool) -> bool {
         // Only while a page is being asked something else, if at all.
         let Ok(mut app) = self.app.try_borrow_mut() else { return true };
-        let used = app.key(window, *key);
+        let used = app.key_down(window, *key, held);
         drop(app);
         self.work();
         used

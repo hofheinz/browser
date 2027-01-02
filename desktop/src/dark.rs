@@ -63,8 +63,8 @@ pub fn with_values(css: &str, settings: &Settings) -> String {
 /// a text in quotes.
 fn opaque(css: &str, at: usize) -> Option<usize> {
     let rest = &css[at..];
-    if rest.starts_with("/*") {
-        return Some(rest[2..].find("*/").map_or(css.len(), |i| at + i + 4));
+    if let Some(comment) = rest.strip_prefix("/*") {
+        return Some(comment.find("*/").map_or(css.len(), |i| at + i + 4));
     }
     let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
     let mut escaped = false;

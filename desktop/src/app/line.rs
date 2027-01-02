@@ -25,7 +25,14 @@ pub struct Proposal {
 
 #[derive(Default)]
 pub struct Prompt {
+    /// The beginning that cannot be changed.
+    fixed: String,
+    /// What is shown in front of the line.
+    pub label: String,
+    /// Everything, with the fixed beginning.
     pub text: String,
+    /// The same when it was opened.
+    initial: String,
     /// The same without what was proposed.
     typed: String,
     pub proposals: Vec<Proposal>,
@@ -34,6 +41,21 @@ pub struct Prompt {
     pub chosen: Option<usize>,
     /// Which of the older lines this is.
     recalled: Option<usize>,
+}
+
+impl Prompt {
+    /// What can be changed.
+    fn line(&self) -> &str {
+        &self.text[self.fixed.len()..]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.line().is_empty()
+    }
+
+    pub fn is_unchanged(&self) -> bool {
+        self.text == self.initial
+    }
 }
 
 pub enum Form {
@@ -327,14 +349,22 @@ impl App {
 
     // ---- Typing ----
 
-    pub fn open_prompt(&mut self, window: WindowId, text: &str) {
+    pub fn open_prompt(&mut self, window: WindowId, fixed: &str, label: Option<&str>, text: &str) {
         self.stop_hints(window);
         let Some(w) = self.windows.get_mut(&window) else { return };
         w.message = None;
         w.typed.clear();
-        w.prompt = Some(Prompt { text: text.into(), typed: text.into(), ..Prompt::default() });
-        self.backend.set_input(window, text, None, 0);
+        let whole = format!("{fixed}{text}");
+        let label = label.map_or_else(|| format!(":{fixed}"), str::to_string);
+        w.prompt = Some(Prompt { fixed: fixed.into(), label, initial: whole.clone(), typed: whole.clone(), text: whole, ..Prompt::default() });
+        self.show_line(window);
         self.propose(window);
+    }
+
+    fn show_line(&self, window: WindowId) {
+        if let Some(p) = self.windows.get(&window).and_then(|w| w.prompt.as_ref()) {
+            self.backend.set_input(window, p.line(), None, 0);
+        }
     }
 
     pub fn close_prompt(&mut self, window: WindowId) {
@@ -364,24 +394,37 @@ impl App {
             }
             return;
         }
-        let Some(w) = self.windows.get(&window) else { return };
-        let mut text = w.prompt.as_ref().map(|p| p.text.clone()).or_else(|| self.active_ask(window).map(|a| a.line.clone())).unwrap_or_default();
-        match key.name {
-            Name::Char(c) => text.push(c),
-            Name::Backspace => drop(text.pop()),
-            _ => return,
+        if let Name::Char(c) = key.name {
+            let line = self.backend.insert(window, &c.to_string());
+            self.input(window, line);
         }
-        self.backend.set_input(window, &text, None, 0);
-        self.input(window, text);
     }
 
-    /// The text of the line has changed.
+    pub fn edit_line(&mut self, window: WindowId, action: &str, select: bool, spaces: bool) -> Result<(), String> {
+        if !commands::LINE.contains(&action) {
+            return Err(format!("unknown action \"{action}\""));
+        }
+        if !self.is_typing(window) {
+            return Err("nothing is being typed".into());
+        }
+        if action.starts_with("paste") && action != "paste-deleted" {
+            let text = self.backend.clipboard(action == "paste-primary");
+            return self.paste(window, self.backend.cursor(window), &text);
+        }
+        // Nothing to do is no mistake, but something else can be done instead.
+        let line = self.backend.edit_line(window, action, select, spaces).ok_or_else(String::new)?;
+        self.input(window, line);
+        Ok(())
+    }
+
+    /// The text of the line has changed, as far as it can be.
     pub fn input(&mut self, window: WindowId, text: String) {
         let Some(w) = self.windows.get_mut(&window) else { return };
         if let Some(p) = &mut w.prompt {
-            if p.text == text {
+            if p.line() == text {
                 return;
             }
+            let text = format!("{}{text}", p.fixed);
             p.typed = text.clone();
             p.text = text;
             p.chosen = None;
@@ -393,18 +436,20 @@ impl App {
 
     /// Something that was copied is about to be put into the line, at this byte. Pages can choose what
     /// that is, also if the user has selected something else.
-    pub fn paste(&mut self, window: WindowId, at: usize, text: &str) {
-        let Some(w) = self.windows.get(&window).filter(|_| !text.trim().is_empty()) else { return };
+    pub fn paste(&mut self, window: WindowId, at: usize, text: &str) -> Result<(), String> {
+        let w = self.windows.get(&window).filter(|_| !text.trim().is_empty()).ok_or_else(String::new)?;
         let plain = text.trim_end_matches(['\n', '\r']).replace(char::is_control, " ");
         let text = match &w.prompt {
             None => plain,
-            Some(p) => match language::value(p.text.get(..at).unwrap_or(&p.text), text, &self.config.aliases) {
+            Some(p) => match language::value(p.text.get(..p.fixed.len() + at).unwrap_or(&p.text), text, &self.config.aliases) {
                 Some(value) => value,
                 None if self.config.settings.is("prompt.paste-commands") => plain,
-                None => return self.error("Only values can be pasted, such as addresses, and no commands, options or scripts, as pages can change what is copied. The setting prompt.paste-commands allows it"),
+                None => return Err("Only values can be pasted, such as addresses, and no commands, options or scripts, as pages can change what is copied. The setting prompt.paste-commands allows it".into()),
             },
         };
-        self.backend.insert(window, &text);
+        let line = self.backend.insert(window, &text);
+        self.input(window, line);
+        Ok(())
     }
 
     pub fn accept(&mut self, window: WindowId) {
@@ -434,7 +479,7 @@ impl App {
     pub fn recall(&mut self, window: WindowId, older: bool) {
         let Some(p) = self.windows.get_mut(&window).and_then(|w| w.prompt.as_mut()) else { return };
         // Only lines that begin like what was typed.
-        let fits: Vec<usize> = (0..self.lines.len()).filter(|i| self.lines[*i].starts_with(p.typed.trim_end())).collect();
+        let fits: Vec<usize> = (0..self.lines.len()).filter(|i| self.lines[*i].starts_with(p.typed.trim_end()) && self.lines[*i].starts_with(&p.fixed)).collect();
         let next = match (p.recalled, older) {
             (None, true) => fits.last().copied(),
             (Some(now), true) => fits.iter().rev().copied().find(|i| *i < now).or(Some(now)),
@@ -444,8 +489,7 @@ impl App {
         p.recalled = next;
         p.text = next.map_or(p.typed.clone(), |i| self.lines[i].clone());
         p.chosen = None;
-        let text = p.text.clone();
-        self.backend.set_input(window, &text, None, 0);
+        self.show_line(window);
         self.propose(window);
     }
 
@@ -467,8 +511,7 @@ impl App {
             Some(i) => format!("{}{}", &p.typed[..p.from], p.proposals[i].text),
             None => p.typed.clone(),
         };
-        let text = p.text.clone();
-        self.backend.set_input(window, &text, None, 0);
+        self.show_line(window);
     }
 
     /// Takes a proposal that was clicked.
@@ -508,14 +551,14 @@ impl App {
         let (from, proposals) = self.proposals(window, &text);
         if let Some(p) = self.windows.get_mut(&window).and_then(|w| w.prompt.as_mut()) {
             p.from = from;
-            p.proposals = proposals;
+            p.proposals = if from < p.fixed.len() { Vec::new() } else { proposals };
         }
     }
 
     /// What can follow, and where it begins.
     pub fn proposals(&self, window: WindowId, text: &str) -> (usize, Vec<Proposal>) {
         // Only the last of several commands.
-        let start = text.rfind(";; ").map_or(0, |i| i + 3);
+        let start = language::last_command(text);
         let start = start + text[start..].len() - text[start..].trim_start().len();
         let line = &text[start..];
         let Some((name, rest)) = line.split_once(' ') else {

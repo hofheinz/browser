@@ -12,7 +12,8 @@ A command is followed by its options and then by its arguments. Below, `[…]` i
 spaces. Options have a long form, and most of them a short one, such as `--tab` or `-t`. Values of options
 are written as `--mode=insert` or `--mode insert`. After `--`, nothing is taken for an option any more.
 
-Several commands on one line are separated by ` ;; `. If one of them fails, the rest is not run. Names in
+Several commands on one line are separated by ` ;; `. If one of them fails, the rest is not run. After
+` || ` is a command that is only run if the one before fails: `escape --empty || line delete-left`. Names in
 braces such as `{url}` are replaced by their values. [browser(5)](browser.5.md) lists them, and explains
 quotes and keys.
 
@@ -301,10 +302,23 @@ Changes to a mode: `normal`, `insert` or `pass`. See [browser(5)](browser.5.md).
 
 ### `prompt`
 
-`prompt [<command>…]`
+`prompt [--fixed=<text>] [--label=<text>] [<command>…]`
 
 Opens the line for commands, with this text in it. So `bind o prompt open` begins to open an address. Names
 in braces are replaced: `prompt open {url}` is for changing the current address.
+
+- `--fixed`: what the line begins with, for good. It cannot be changed or deleted, and the cursor does not
+  go there. Only what follows is the line, so that Backspace leaves the prompt if nothing else is in it. A
+  space is added at the end, except after `=`. More than one word needs quotes.
+- `--label`: what is shown in front of the line, instead of `:` and the fixed text.
+
+```conf
+bind o prompt --fixed=open
+bind O prompt --fixed='open --tab'
+bind go prompt --fixed=open {url}
+bind / prompt --fixed=find --label=/
+bind gt prompt --fixed=tab-select --label='tab '
+```
 
 ### `press`
 
@@ -330,12 +344,30 @@ into the field. If the page has changed in the meantime, it goes to the clipboar
 
 ### `escape`
 
+`escape [--empty] [--unchanged]`
+
 Ends whatever is going on: the prompt, a question, hints, a mode, the marks of a search, full screen.
-Answers a question with no.
+Answers a question with no. With one of the options, it only leaves the prompt, and fails if it may not, so
+that another command can follow after ` || `:
+
+- `--empty`: only if there is nothing in the line, apart from a fixed beginning.
+- `--unchanged`: only if the line is as it was when the prompt was opened.
+
+With both, one of them is enough. This makes Backspace leave the prompt also if only the text is there that
+it began with, such as `open`:
+
+```conf
+alias leave escape --empty --unchanged
+bind --mode=prompt <Backspace> leave || line delete-left
+```
+
+A key that is held down does not leave the prompt in this way, so that deleting everything ends there.
 
 ## In the prompt
 
-These are for keys in the mode `prompt`.
+These are for keys in the mode `prompt`, which are all bound with `bind --mode=prompt`. Everything that is
+possible there is a command, and can have other keys. The defaults are at the end of
+[browser(5)](browser.5.md).
 
 ### `accept`
 
@@ -354,6 +386,46 @@ them completes its name.
 
 Brings back what was typed before: `older`, or `newer` to return. Only lines that begin with what was typed
 so far. They are remembered until the browser ends.
+
+### `line`
+
+`line [--select] [--spaces] <action>`
+
+Edits the line that is being typed, also when it is the answer to a question. The cursor can be changed
+with the settings that begin with `prompt.cursor`. Actions that move the cursor select the text on the way
+with `--select`:
+
+- `left`, `right`: by one character.
+- `word-left`, `word-right`: to the beginning of a word, or to its end.
+- `start`, `end`: of the line.
+- `select-all`
+
+Actions that delete something. If text is selected, they delete that instead:
+
+- `delete-left`, `delete-right`: a character.
+- `delete-word-left`, `delete-word-right`
+- `delete-to-start`, `delete-to-end`
+- `delete-all`: everything, whatever is selected.
+
+Others:
+
+- `copy`, `cut`, `paste`: with the clipboard. What can be pasted is limited, see the setting
+  `prompt.paste-commands`.
+- `paste-primary`: pastes what was selected last in any program.
+- `paste-deleted`: puts back what the last action has deleted that deletes more than a character. Only until
+  the prompt is closed.
+- `undo`, `redo`
+- `swap`: exchanges the two characters around the cursor, or the last ones at the end of the line.
+
+Words consist of letters and digits. With `--spaces`, of everything but spaces, so that an address is a
+single one. In a password, there are no words, and nothing of it can be copied.
+
+An action fails without a message if there is nothing to do, so that something else can follow after ` || `:
+
+```conf
+bind --mode=prompt <Right> line right || complete next
+bind --mode=prompt <Ctrl-c> line copy || escape
+```
 
 ## Text
 

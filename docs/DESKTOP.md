@@ -74,7 +74,8 @@ source ~/.config/browser/more
 ```
 
 - Words are separated by spaces. `'…'` keeps everything as it is, in `"…"` a backslash makes the next
-  character an ordinary one. ` ;; ` separates commands.
+  character an ordinary one. ` ;; ` separates commands, and so does ` || ` if the second one is only for the
+  case that the first one fails.
 - `{url}`, `{title}`, `{host}`, `{selection}`, `{clipboard}`, `{primary}`, `{count}`, … are replaced
   when a command runs, after it was split into words. So a title can never become a second argument.
   No shell is involved unless asked for (`spawn --shell`), and then these values are only available as
@@ -102,6 +103,8 @@ phone. So when one of them was edited, every line is compared with the store, an
 different becomes a change that other devices get. If the store changes, by a command or by another device,
 the files are written again. Comments stay.
 
+`dark.css`, with own rules for [dark pages](#dark-pages), is not synchronised.
+
 ## 4. Commands
 
 A command has a name, options and arguments; `:help <command>` explains it, and the prompt completes
@@ -112,6 +115,7 @@ names, options and values. `browser:commands` explains all of them. Groups:
 | Pages | `open` (in this tab, `--tab`, `--background`, `--window`, `--private`), `back`, `forward`, `reload`, `stop`, `home`, `up`, `increment`, `decrement`, `save`, `print`, `download`, `view-source`, `inspect`, `zoom`, `find`, `find-next`, `find-previous`, `scroll` |
 | Tabs, windows | `tab-close`, `tab-next`, `tab-previous`, `tab-select`, `tab-move`, `tab-clone`, `tab-only`, `tab-reopen`, `tab-detach`, `tab-mute`, `window-close`, `fullscreen`, `quit` |
 | Without a mouse | `hint`, `insert`, `mode`, `prompt`, `press`, `keys`, `edit-text`, `focus-input`, `escape` |
+| In the prompt | `accept`, `complete`, `recall`, `line` (everything that edits it) |
 | Text | `yank`, `text` (copy, cut, paste, undo, …) |
 | Forms | `fill`, `store` |
 | Sites | `site`, `rule`, `trust`, `keep-changes`, `forget-changes`, `edit`, `list`, `lists-update`, `clear-data`, `import`, `export` |
@@ -123,6 +127,10 @@ names, options and values. `browser:commands` explains all of them. Groups:
 Keys are bound per **mode**: `normal`, `insert` (keys go to the page), `pass` (all of them, except for
 the one that ends it), `prompt` (typing in the line of the browser) and `hint`. Sequences (`gg`) and
 counts (`3J`) work as in vi. Mouse buttons and the wheel can be bound like keys.
+
+A command that has nothing to do, such as `line left` at the start, fails without a message. Together with
+` || `, this is enough for keys that do different things at different times, without a setting for each
+case: `escape --empty || line delete-left` is what Backspace does.
 
 ## 5. Window
 
@@ -155,6 +163,20 @@ completions or explanations as lines above it, and disappears afterwards: comman
 names for downloads, and questions. Questions of pages (`alert`, permissions, logins) also appear there,
 always with the site that asks. They cannot cover the address, and pages cannot imitate them because
 they cannot draw there.
+
+### The line for typing
+
+The engine's toolkit only draws the text, and inserts characters. Every other key is a command, and the
+cursor is drawn by the browser, as that of the toolkit has only one shape and blinks the same way everywhere.
+A prompt can begin with a text that cannot be changed (`prompt --fixed=open`). The toolkit does not know
+about it: it is drawn in front of the line, and the browser puts both together to complete, to remember and
+to run it, and to decide what may be pasted. So no way of editing can get there.
+
+While a key is held down, it only repeats what it was pressed for. Once the mode has changed, or a question
+has appeared or gone, nothing happens until it is pressed again.
+
+What was typed into the line is forgotten when it closes, including what `undo` and `paste-deleted` know, as
+the next line is the same object, and may have been a password before.
 
 ### Dark pages
 

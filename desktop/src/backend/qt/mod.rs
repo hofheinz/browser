@@ -104,7 +104,10 @@ unsafe extern "C" {
     fn br_draw(window: u32, area: u8, lines: i32, height: i32, background: u32, items: *const RawItem, count: usize);
     safe fn br_input_show(window: u32, area: u8, line: i32, x: i32, width: i32, secret: bool, foreground: u32, background: u32);
     fn br_input_set(window: u32, text: Text, cursor: i32, selected: i32);
-    fn br_input_insert(window: u32, text: Text);
+    safe fn br_input_cursor(window: u32, shape: u8, width: i32, blink: i32, colour: u32);
+    fn br_input_insert(window: u32, text: Text, to: *mut c_void, sink: Sink);
+    safe fn br_input_at(window: u32) -> i64;
+    fn br_input_edit(window: u32, action: Text, select: bool, spaces: bool, to: *mut c_void, sink: Sink) -> bool;
     safe fn br_input_hide(window: u32);
     fn br_scripts(profile: u32, scripts: *const RawScript, count: usize);
     safe fn br_view_open(view: u32, window: u32, profile: u32);
@@ -204,7 +207,7 @@ extern "C" fn on_ready() {
 
 extern "C" fn on_key(window: u32, key: i32, modifiers: u32, text: Text) -> bool {
     match (handler(), to_key(key, modifiers, &text.get())) {
-        (Some(h), Some(k)) => h.key(window, &k),
+        (Some(h), Some(k)) => h.key(window, &k, modifiers & 16 != 0),
         _ => false,
     }
 }
@@ -577,12 +580,21 @@ impl Backend for Qt {
     }
     fn show_input(&self, window: WindowId, i: &Input) {
         br_input_show(window, i.area as u8, i.line, i.x, i.width, i.secret, i.foreground, i.background);
+        br_input_cursor(window, i.cursor.shape as u8, i.cursor.width, i.cursor.blink, i.cursor.colour);
     }
     fn set_input(&self, window: WindowId, text: &str, cursor: Option<usize>, selected: usize) {
         unsafe { br_input_set(window, Text::new(text), cursor.map_or(-1, |c| c as i32), selected as i32) }
     }
-    fn insert(&self, window: WindowId, text: &str) {
-        unsafe { br_input_insert(window, Text::new(text)) }
+    fn insert(&self, window: WindowId, text: &str) -> String {
+        collect(|to, sink| unsafe { br_input_insert(window, Text::new(text), to, sink) })
+    }
+    fn cursor(&self, window: WindowId) -> usize {
+        br_input_at(window) as usize
+    }
+    fn edit_line(&self, window: WindowId, action: &str, select: bool, spaces: bool) -> Option<String> {
+        let mut done = false;
+        let text = collect(|to, sink| done = unsafe { br_input_edit(window, Text::new(action), select, spaces, to, sink) });
+        done.then_some(text)
     }
     fn hide_input(&self, window: WindowId) {
         br_input_hide(window);

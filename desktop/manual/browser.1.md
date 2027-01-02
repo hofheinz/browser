@@ -91,7 +91,9 @@ A number in front of them often repeats a command: `3d` closes the third tab, an
 far. All keys are in `browser:keys`, and can be changed.
 
 After `:`, a list shows the commands that fit. Tab goes through them, and after a space through options and
-values. So `:set`, a space and Tab show all settings. Ctrl-p brings back what was typed before.
+values. So `:set`, a space and Tab show all settings. Ctrl-p brings back what was typed before. Escape
+leaves the line, and so does Backspace if it is empty. The line is edited with the usual keys, and those of
+a shell. All of them are bound to the command `line`, and can be changed like other keys.
 
 If you click into a text field, the keys go to the page. The bar then shows `insert`. Escape ends this.
 

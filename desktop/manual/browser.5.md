@@ -44,6 +44,9 @@ reports.
 - ` ;; ` with spaces around it separates commands. For `bind`, `alias`, `hint`, `repeat` and `later`, all
   commands until the end of the line belong to it. For `spawn` and `js`, the line until its end is the
   program or script.
+- ` || ` does the same, but the command after it is only run if the one before fails, which is then not
+  reported. So `tab-select mail || open --tab https://mail.example/` shows a tab, or opens one if there is
+  none. In `set`, it belongs to the value, as that can be the script of a program.
 - Where a text goes until the end of the command, as for `set` or `open`, quotes are not needed and are a
   part of it. Only `set` removes them if they are around the whole value.
 - Options are written as `--name`, `--name=value` or `--name value`, and come first. After `--`, there are
@@ -453,6 +456,48 @@ bind --mode=prompt <PageDown> complete page-down
 bind --mode=prompt <PageUp> complete page-up
 bind --mode=prompt <Ctrl-p> recall older
 bind --mode=prompt <Ctrl-n> recall newer
+bind --mode=prompt <Backspace> escape --empty || line delete-left
+bind --mode=prompt <Shift-Backspace> keys <Backspace>
+bind --mode=prompt <Ctrl-h> keys <Backspace>
+bind --mode=prompt <Delete> line delete-right
+bind --mode=prompt <Ctrl-d> line delete-right
+bind --mode=prompt <Ctrl-w> line --spaces delete-word-left
+bind --mode=prompt <Ctrl-Backspace> line delete-word-left
+bind --mode=prompt <Alt-Backspace> line delete-word-left
+bind --mode=prompt <Ctrl-Delete> line delete-word-right
+bind --mode=prompt <Alt-d> line delete-word-right
+bind --mode=prompt <Ctrl-u> line delete-to-start
+bind --mode=prompt <Ctrl-k> line delete-to-end
+bind --mode=prompt <Ctrl-y> line paste-deleted
+bind --mode=prompt <Ctrl-t> line swap
+bind --mode=prompt <Left> line left
+bind --mode=prompt <Right> line right
+bind --mode=prompt <Ctrl-b> line left
+bind --mode=prompt <Ctrl-f> line right
+bind --mode=prompt <Ctrl-Left> line word-left
+bind --mode=prompt <Ctrl-Right> line word-right
+bind --mode=prompt <Alt-b> line word-left
+bind --mode=prompt <Alt-f> line word-right
+bind --mode=prompt <Home> line start
+bind --mode=prompt <End> line end
+bind --mode=prompt <Ctrl-a> line start
+bind --mode=prompt <Ctrl-e> line end
+bind --mode=prompt <Shift-Left> line --select left
+bind --mode=prompt <Shift-Right> line --select right
+bind --mode=prompt <Ctrl-Shift-Left> line --select word-left
+bind --mode=prompt <Ctrl-Shift-Right> line --select word-right
+bind --mode=prompt <Shift-Home> line --select start
+bind --mode=prompt <Shift-End> line --select end
+bind --mode=prompt <Ctrl-Shift-a> line select-all
+bind --mode=prompt <Ctrl-c> line copy
+bind --mode=prompt <Ctrl-Insert> line copy
+bind --mode=prompt <Ctrl-x> line cut
+bind --mode=prompt <Shift-Delete> line cut
+bind --mode=prompt <Ctrl-v> line paste
+bind --mode=prompt <Shift-Insert> line paste
+bind --mode=prompt <Ctrl-Shift-Insert> line paste-primary
+bind --mode=prompt <Ctrl-z> line undo
+bind --mode=prompt <Ctrl-Shift-z> line redo
 ```
 
 ## See also
