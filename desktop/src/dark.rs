@@ -51,7 +51,7 @@ pub fn with_values(css: &str, settings: &Settings) -> String {
     let mut css = css.to_string();
     for name in settings.names() {
         if let Some(short) = name.strip_prefix("dark.") {
-            let unit = if short == "images" { "%" } else { "" };
+            let unit = if matches!(short, "images" | "backgrounds") { "%" } else { "" };
             css = css.replace(&format!("var(--dark-{short})"), &format!("{}{unit}", settings.get(&name)));
         }
     }
@@ -129,6 +129,9 @@ mod tests {
         assert_eq!(for_host(css, "other.net"), for_host(css, "example.org"));
         for host in ["notexample.org", "example.net", "org", ""] {
             assert_eq!(for_host(css, host), format!("{before}{after}"), "{host}");
+        }
+        for (url, is_here) in [("http://192.168.1.1/login", true), ("https://192.168.1.1:8443/", true), ("http://192.168.1.10/", false), ("http://[::1]:80/", true)] {
+            assert_eq!(for_host("@site 192.168.1.1, [::1] {a{}}", host::of_url(url).unwrap()) == "a{}", is_here, "{url}");
         }
         // Unfinished, as while somebody is writing it.
         assert_eq!(for_host("x{}@site a.org { ü{", "a.org"), "x{} ü{");

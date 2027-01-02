@@ -101,6 +101,7 @@ pub const ALL: &[Definition] = &[
     def("dark.link", Kind::Colour, "#83a598"),
     def("dark.visited", Kind::Colour, "#d3869b"),
     def("dark.images", number(10.0, 100.0), "85"),
+    def("dark.backgrounds", number(0.0, 100.0), "10"),
     def("web.webgl", Bool, "true"),
     def("web.canvas-reading", Bool, "true"),
     def("web.canvas-acceleration", Bool, "true"),

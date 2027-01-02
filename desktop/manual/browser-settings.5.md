@@ -385,10 +385,17 @@ site --keep --everywhere dark css
 The key `sd` switches the dark style sheet on and off for the current site, `sD` does it for good. All
 settings below take effect in open pages at once, except for the first one.
 
+### Rules for one site
+
 The style sheet only consists of a few general rules, so some pages look odd. To correct this, use
-`edit dark`. It opens the file `dark.css` next to the configuration, for your own rules:
+`edit dark`. It opens the file `dark.css` next to the configuration, for your own rules. They apply as soon as
+the file is saved:
 
 ```css
+/* The top is still bright, as it is a picture. */
+@site 192.168.1.1 {
+  .header { background: var(--dark-raised) !important; }
+}
 /* The logo is black. */
 @site example.org, example.net {
   #logo { filter: invert(1) !important; }
@@ -399,7 +406,13 @@ h1, h2, h3 { color: var(--dark-link) !important; }
 
 - With `!important`, a rule is stronger than all of the page and of `dark.style`. Without it, it is weaker.
 - `var(--dark-background)` and so on stand for the settings with these names.
-- `@site` is for the named hosts and everything below them.
+- `@site` is for the named hosts and everything below them. Addresses made of numbers are possible, and ports
+  are not written.
+
+To find out what to write in front of the braces, type `:inspect`. Click on the arrow in the corner of the
+tools, and then on the part of the page that is too bright. Its name is marked then: for
+`<div class="header row" id="top">`, write `.header` or `#top`. Look at `background` in the list beside it. If
+there is nothing, the colour belongs to one of the elements around it.
 
 To write everything yourself, use `dark.style none`. If there is no file yet, `edit dark` begins with the
 rules of `flat` then.
@@ -419,8 +432,9 @@ desktop environment, and means `light` if there is none.
 `flat`, `invert` or `none`. Default: `flat`.
 
 The style sheet for sites with `dark css`. `flat` gives everything the same few colours, which are set below,
-and only images stay as they are. `invert` turns light into dark and keeps the colours, so a page that is
-partly dark becomes partly light. With `none`, there is only your own file.
+and only images stay as they are, except for those behind something else, see `dark.backgrounds`. `invert`
+turns light into dark and keeps the colours, so a page that is partly dark becomes partly light. With `none`,
+there is only your own file.
 
 ### `dark.only-bright`
 
@@ -477,6 +491,15 @@ Links that were visited.
 A number from 10 to 100. Default: `85`.
 
 Brightness of images and videos in percent.
+
+### `dark.backgrounds`
+
+A number from 0 to 100. Default: `10`.
+
+How much is still visible, in percent, of pictures behind a text or behind other parts of the page, with
+`dark.style flat`. So they cannot make a page bright. With `0`, they are gone, and with `100`, they stay as they
+are. Small icons and pictures with nothing in front of them always stay. Light gradients behind something are
+always removed.
 
 ## Abilities of pages
 

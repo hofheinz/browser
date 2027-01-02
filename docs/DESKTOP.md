@@ -187,6 +187,12 @@ variables, and the rules of the user in `dark.css`, where `@site host { … }` i
 analysis of the page's own styles, which would be slow, long, and never finished. Instead, everything gets
 the same few colours (`flat`), or is inverted (`invert`).
 
+Pictures and gradients are the exception, as a style sheet cannot tell a bright area from an icon. So the
+script looks at the background of each element once, when it appears and before it is drawn: whether it covers
+the element, and whether there is something in front of it. Then the element gets a mark, for which the style
+sheet has a rule: a light gradient goes, and a picture becomes dark. The mark is an attribute that pages can see,
+like the colours, so its name is another random one in each document.
+
 The script of the browser adds the style sheet to each document and each component before anything is drawn,
 and takes it out of effect if the page turns out to be dark by itself. The rules are in layers, as `!important`
 there is stronger than that of the page, and those of the user are in the first one, which is the strongest.

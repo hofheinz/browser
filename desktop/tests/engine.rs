@@ -841,6 +841,22 @@ fn dark_pages() {
     b.open("a", "/late", "Late");
     b.js_is("getComputedStyle(document.body).backgroundColor", json!("rgb(17, 17, 34)"));
     b.js_is("document.querySelector('main') && getComputedStyle(document.querySelector('main')).backgroundColor", json!(clear));
+    // Only what is behind something, and no icons.
+    b.open("a", "/backgrounds", "Backgrounds");
+    let marks = "(n => [...document.querySelectorAll('body [id], [contenteditable] *')].map(e => [e.id, n && e.getAttribute(n)]).filter(x => x[1]).map(x => x.join(' ')))\
+        (wide.getAttributeNames().find(n => /^x\\d+$/.test(n)))";
+    let expected = json!(["wide picture", "cover picture", "light light", "both picture", "mask mask", "before lightbefore"]);
+    b.js_is(marks, expected.clone());
+    b.js_is("[getComputedStyle(light).backgroundImage, getComputedStyle(before, '::before').backgroundImage, getComputedStyle(mask).backgroundColor]", json!(["none", "none", front]));
+    b.js_is("getComputedStyle(wide).boxShadow.match(/([0-9.]+)\\)/)[1]", json!("0.9"));
+    b.ok("set dark.backgrounds 30");
+    b.js_is("getComputedStyle(wide).boxShadow.match(/([0-9.]+)\\)/)[1]", json!("0.7"));
+    // Also for what comes later, and under another name in each document.
+    b.js("photo.textContent = 'x', photo.className = 'y', name = wide.getAttributeNames().find(n => /^x\\d+$/.test(n))");
+    b.js_is("photo.getAttribute(name)", json!("picture"));
+    b.ok("reload");
+    b.js_is(marks, expected);
+    b.js_is("!!name && !wide.hasAttribute(name)", json!(true));
     b.ok("set dark.style invert");
     b.js_is("getComputedStyle(document.documentElement).filter", json!("invert(1) hue-rotate(180deg)"));
 

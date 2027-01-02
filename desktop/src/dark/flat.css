@@ -19,11 +19,13 @@
     border-color: var(--dark-border) !important;
   }
 
-  /* Light gradients. Pictures often are backgrounds, too, above all those of buttons without a text. */
-  &:is(header, footer, nav, main, aside, section, article, form, table, thead, tbody, tr, td, th, pre),
-  &:is(button, [role=button]):not(:empty), &:is([type=submit], [type=button], [type=reset]):not([value=""]) {
-    background-image: none !important;
+  /* The browser marks backgrounds that are behind something else: light gradients go, and pictures
+     become dark. Only their place tells them from icons. Other icons are a colour behind a mask. */
+  &[@MARK@~=light], &[@MARK@~=lightbefore]::before, &[@MARK@~=lightafter]::after { background-image: none !important; }
+  &[@MARK@~=picture], &[@MARK@~=picturebefore]::before, &[@MARK@~=pictureafter]::after {
+    box-shadow: inset 0 0 0 200vmax color-mix(in srgb, transparent var(--dark-backgrounds), var(--dark-background)) !important;
   }
+  &[@MARK@~=mask], &[@MARK@~=maskbefore]::before, &[@MARK@~=maskafter]::after { background-color: currentcolor !important; }
 
   /* Parts that lie above the page. Their names are a guess. */
   &:is(dialog, menu, nav, header, footer, aside, [popover], [aria-modal=true], [role=dialog], [role=menu], [role=listbox], [role=tooltip]),

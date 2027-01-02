@@ -62,7 +62,10 @@
     // Also inside of components, which the style of the page does not reach.
     const adoptAll = root => {
         adopt(root, sheet);
-        for (const e of root.querySelectorAll('*')) if (e.shadowRoot) adoptAll(e.shadowRoot);
+        for (const e of root.querySelectorAll('*')) {
+            if (!judged.has(e)) fresh.add(e);
+            if (e.shadowRoot) adoptAll(e.shadowRoot);
+        }
     };
 
     // From 0 to 1, or nothing if one can look through the colour.
@@ -90,16 +93,119 @@
         return places.filter(b => b < .4).length > 2;
     };
 
+    // Backgrounds that the style has to change get a mark, which is a word in an attribute. Pages can
+    // see it, like all colours that they have. Its name is another one in each document, or all sites
+    // of a session would know that this is the same browser.
+    const MARK = 'x' + crypto.getRandomValues(new Uint32Array(2)).join('');
+    let judged = new WeakSet(), styles = 0, isWaiting = false;
+    const fresh = new Set(), changes = new WeakMap();
+
+    const isLarge = (width, height) => width >= 300 && height >= 40;
+    // Whether there is something in front of the background of an element.
+    const isBehind = (e, box) => {
+        if (e.localName === 'select' || e.localName === 'textarea') return true;
+        if (e.localName === 'input') return !!(e.value || e.placeholder) || !notText.includes(e.type);
+        // Texts for other programs are out of sight, or as small as a dot.
+        const isSeen = r => r.width >= 4 && r.height >= 4 && r.right > box.left && r.left < box.right && r.bottom > box.top && r.top < box.bottom;
+        let n = 0;
+        for (const child of e.childNodes) {
+            if (++n > 50) return true;
+            if (child.nodeType === Node.ELEMENT_NODE) {
+                if (isSeen(child.getBoundingClientRect())) return true;
+            } else if (child.nodeType === Node.TEXT_NODE && child.data.trim()) {
+                const range = document.createRange();
+                range.selectNodeContents(child);
+                if (isSeen(range.getBoundingClientRect())) return true;
+            }
+        }
+        return false;
+    };
+    // The parts of a list, without those of lists inside of it.
+    const parts = text => {
+        const all = [''];
+        let depth = 0;
+        for (const [token] of text.matchAll(/"(?:[^"\\]+|\\.)*"|[(),]|[^"(),]+/g)) {
+            depth += (token === '(') - (token === ')');
+            if (token === ',' && !depth) all.push('');
+            else all[all.length - 1] += token;
+        }
+        return all.map(part => part.trim());
+    };
+    // Whether these backgrounds are light, or pictures of which that is not known.
+    const kindOf = (style, width, height, isBehind, isField) => {
+        const sizes = parts(style.backgroundSize), repeats = parts(style.backgroundRepeat);
+        const kinds = parts(style.backgroundImage).map((image, i) => {
+            if (image === 'none') return null;
+            const isGradient = /^[a-z-]+-gradient\(/.test(image);
+            const [x, y = 'auto'] = sizes[i % sizes.length].split(' ');
+            const [across, down = across === 'repeat-x' ? 'no-repeat' : across === 'repeat-y' ? 'repeat' : across] = repeats[i % repeats.length].split(' ');
+            // How much of the element it covers, if that is known.
+            const share = (size, whole, repeat) =>
+                repeat !== 'no-repeat' || x === 'cover' || (isGradient && size === 'auto') ? 1 :
+                size.endsWith('%') ? parseFloat(size) / 100 : size.endsWith('px') ? parseFloat(size) / whole : null;
+            const shares = [share(x, width, across === 'repeat-y' ? 'no-repeat' : across), share(y, height, down)];
+            const isCovered = shares.every(s => s === null) ? isLarge(width, height) && !isField : shares.every(s => s === null || s >= .5);
+            if (!isCovered) return null;
+            if (!isGradient) return isBehind ? 'picture' : null;
+            const colours = image.match(/[a-z]+\([^()]*\)/g) ?? [];
+            return (isBehind || isLarge(width, height)) && colours.some(c => brightness(c) > .4) ? 'light' : null;
+        });
+        return kinds.find(k => k === 'picture') ?? kinds.find(k => k);
+    };
+    const marksOf = e => {
+        const box = e.getBoundingClientRect();
+        if (!box.width || !box.height) return '';
+        const isField = ['input', 'select', 'textarea'].includes(e.localName);
+        let behind = null;
+        return ['', 'before', 'after'].map(part => {
+            const style = getComputedStyle(e, part && `::${part}`);
+            const has = style.backgroundImage !== 'none';
+            // Icons can be a colour that is seen through a mask.
+            const isMask = !has && style.maskImage.includes('url(');
+            if (!has && !isMask || part && ['none', 'normal'].includes(style.content)) return '';
+            const [width, height] = part ? [parseFloat(style.width) || 0, parseFloat(style.height) || 0] : [box.width, box.height];
+            if (isMask) return width <= 200 && height <= 200 && (part || !(behind ??= isBehind(e, box))) ? 'mask' + part : '';
+            if (part && !isLarge(width, height)) return '';
+            const kind = kindOf(style, width, height, behind ??= isBehind(e, box), isField);
+            return kind ? kind + part : '';
+        }).filter(m => m).join(' ');
+    };
+    // First everything is read and then written, or the engine would have to begin anew each time.
+    const judge = () => {
+        isWaiting = false;
+        if (!dark || sheet.disabled || !sheet.cssRules.length || !dark.css.includes('@MARK@')) return fresh.clear();
+        // Editors watch what changes inside of them.
+        const all = [...fresh].filter(e => e.isConnected && !e.isContentEditable);
+        fresh.clear();
+        for (const e of all) if (e.hasAttribute(MARK)) e.removeAttribute(MARK);
+        const marks = all.map(marksOf);
+        all.forEach((e, i) => {
+            judged.add(e);
+            if (marks[i]) e.setAttribute(MARK, marks[i]);
+        });
+    };
+    // Right before the next picture. Hidden pages have none, and wait.
+    const judgeSoon = () => {
+        if (isWaiting || !fresh.size) return;
+        isWaiting = true;
+        requestAnimationFrame(judge);
+    };
+
     const check = isComplete => {
         if (!dark || !document.body) return;
+        // Other styles may have come since. Looking at everything takes time on long pages.
+        if (isComplete || styles !== document.styleSheets.length) judged = new WeakSet();
+        styles = document.styleSheets.length;
         adoptAll(document);
-        if (!dark.onlyBright) return;
-        // Nothing of this is ever seen, unless something changes its colours slowly.
-        adopt(document, still);
-        sheet.disabled = true;
-        sheet.disabled = isDark(isComplete);
-        document.documentElement.offsetWidth;
-        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== still);
+        if (dark.onlyBright) {
+            // Nothing of this is ever seen, unless something changes its colours slowly.
+            adopt(document, still);
+            sheet.disabled = true;
+            sheet.disabled = isDark(isComplete);
+            document.documentElement.offsetWidth;
+            document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== still);
+        }
+        judgeSoon();
     };
 
     // With nothing, the page looks as it wants to.
@@ -111,18 +217,37 @@
             document.addEventListener('DOMContentLoaded', () => check(false));
             // Some pages only begin to draw themselves then.
             addEventListener('load', () => [0, 300, 1500].forEach(time => setTimeout(check, time, time > 1000)));
-            new MutationObserver(() => {
-                if (isSearching || !dark) return;
+            new MutationObserver(records => {
+                if (!dark) return;
+                if (!sheet.disabled) {
+                    for (const { type, target, addedNodes } of records) {
+                        if (type === 'attributes') {
+                            // A page could change something because of a mark, and so without an end.
+                            const n = changes.get(target) ?? 0;
+                            changes.set(target, n + 1);
+                            if (n < 20) fresh.add(target);
+                            continue;
+                        }
+                        for (const e of addedNodes) {
+                            if (e.nodeType !== Node.ELEMENT_NODE) continue;
+                            fresh.add(e);
+                            if (e.firstElementChild) for (const inside of e.querySelectorAll('*')) fresh.add(inside);
+                        }
+                    }
+                    judgeSoon();
+                }
+                if (isSearching || records.every(r => r.type === 'attributes')) return;
                 isSearching = true;
                 setTimeout(() => {
                     isSearching = false;
                     adoptAll(document);
                     // A page can have been dark only because there was nothing yet.
                     if (sheet.disabled) sheet.disabled = isDark(true);
+                    judgeSoon();
                 }, sheet.disabled ? 50 : 300);
-            }).observe(document, { childList: true, subtree: true });
+            }).observe(document, { childList: true, subtree: true, attributeFilter: ['class', 'style'] });
         }
-        sheet.replaceSync(dark?.css ?? '');
+        sheet.replaceSync((dark?.css ?? '').replaceAll('@MARK@', MARK));
         sheet.disabled = !dark;
         adopt(document, sheet);
         check(document.readyState === 'complete');
