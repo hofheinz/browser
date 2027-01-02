@@ -78,7 +78,7 @@ as in `vi`:
 | `d` `u` | Close a tab, and open it again |
 | `yy` `pp` | Copy the address, and open a copied one |
 | `M` | Add a bookmark |
-| `sj` `ss` | Switch JavaScript for this site, and show what applies to it |
+| `sj` `ss` | JavaScript of this site: off, only its own, or all; show what applies to it |
 | `sd` | Show this site in dark colours, or as it is |
 | `gf` `gS` | Fill in a form from a password manager, and store it there |
 | `i` | Keys go to the page |

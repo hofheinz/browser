@@ -102,7 +102,7 @@ set --output sync.password pass show dav
 | | |
 |---|---|
 | `bookmarks` | One per line: an address, then a title. `[News/Science]` begins a folder. [FORMAT.md](../docs/FORMAT.md#6-bookmarks-as-text) |
-| `rules` | What sites may do: `a.example * 3p-script block`, `no-scripting: a.example true` |
+| `rules` | What [sites may do](#sites): `a.example * 3p-script block`, `no-scripting: a.example true` |
 | `filters` | Own filters, as in uBlock Origin |
 
 They can be changed with any editor or program, for example `browser-bookmarks`, while the browser is running
@@ -139,6 +139,25 @@ counts (`3J`) work as in vi. Mouse buttons and the wheel can be bound like keys.
 A command that has nothing to do, such as `line left` at the start, fails without a message. Together with
 ` || `, this is enough for keys that do different things at different times, without a setting for each
 case: `escape --empty || line delete-left` is what Backspace does.
+
+### Sites
+
+`site` changes a switch for the site of the page, for its host, or for all sites. These three are kept apart,
+and the most specific one counts, so the order in which they were set does not matter. Nothing that was set for a
+site is deleted when something is set for all. Otherwise, somebody who wants another default would lose all
+exceptions without noticing it. `default` is what deletes one. The message after a change says so if something
+more specific still counts for the page.
+
+Instead of a command for each way to go from value to value, `site` accepts several values and goes to the
+next one. So there is no need to know which states there are, and a key can leave out some of them. The current
+value is that of the scope that is changed. For `--everywhere`, it is not the one of the page, as a page with a
+value of its own would otherwise give the same answer each time.
+
+**JavaScript** has three values: `off`, `first-party` and `on`. uBlock Origin spreads them over its switch
+`no-scripting` and the rule `* 3p-script`, and this is also how they are stored, because its settings can be
+imported, phones have the same rules, and older versions know nothing else. `javascript` is only a name of
+`site`, of bars and of `browser:site` for both together. With `on`, the rule is `noop` and not just absent, as this
+is what makes a site an exception if scripts of others are blocked everywhere.
 
 ## 5. Window
 
@@ -255,6 +274,7 @@ What each switch of the shared rules does, and how:
 |---|---|---|
 | JavaScript | Setting of the engine, chosen for each page before it loads, also after redirects and forms | Engine |
 | Inline scripts, types of requests | Rules and lists are asked for every request, with its real type and origin. Policies for inline scripts are added by our script | Engine |
+| Scripts of other sites | The same, and [no scripts at all](../android/DESIGN.md#31-rules-a-strict-superset-of-ubos-rule-text) in their frames | Engine |
 | Third-party cookies and storage | Filter of the engine. It covers cookies, `localStorage`, IndexedDB, caches and service workers | Engine |
 | Cookies and storage of a site off | The same filter | Engine |
 | Cookies allowed, storage not | Script, as on Android | Script |
@@ -321,7 +341,7 @@ set form.query passmenu --url {url}
 set form.store passstore
 ```
 
-### 8.1 `fill`
+### 10.1 `fill`
 
 `form.query` gets the address of the page as `{url}` in its arguments, in the environment variable
 `BROWSER_URL`, and as a line on its standard input, whichever suits it. The setting `form.query.url` is the
@@ -342,7 +362,7 @@ format of all three. Parts of the address are there as well (`{page}`, `{origin}
 | `info` | For humans; ignored |
 | `field.<name>:<type>` | Content of the input element with this `name` and `type` |
 
-- Names of fields, `url` and `eid` have this form with the usual settings. 8.4 is about others.
+- Names of fields, `url` and `eid` have this form with the usual settings. 10.4 is about others.
 - Without the attribute `type`, `:<type>` is missing. Without `name`, or if it is empty, `#` and the attribute `id`
   take its place: `field.#<id>:<type>`. Without both, only `field.:<type>` remains; `:<type>` is accepted as well.
 - Nothing is filled if the page was left in the meantime.
@@ -359,14 +379,14 @@ format of all three. Parts of the address are there as well (`{page}`, `{origin}
   `set form.typing false` sets the value at once, and `form.delay` waits between letters. What was filled in
   is compared with what should be there, and a difference is reported.
 
-### 8.2 `store`
+### 10.2 `store`
 
 `form.store` gets the same kind of object on standard input, never as an argument, where other programs
 could see it. It contains the fields of the form with the cursor, or else of the form with a password, that
 are not empty. If a page shows stars of its own in place of a password, the password is taken from the hidden
 field where such pages keep it. If there is none, nothing is stored.
 
-### 8.3 Suggestions for the format
+### 10.3 Suggestions for the format
 
 The browser accepts the original format. These additions only matter in cases that it leaves open:
 
@@ -384,7 +404,7 @@ The browser accepts the original format. These additions only matter in cases th
 7. **Renamed fields**: if no name matches, but entry and page both have exactly one password field, it is
    used nevertheless, and the same for the field before it.
 
-### 8.4 Formats
+### 10.4 Formats
 
 What is fixed in the format above is a default of four settings. All are templates with values in braces, like those
 of the bars.

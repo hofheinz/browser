@@ -757,7 +757,7 @@ fn arguments(definition: &'static Definition, text: &str) -> Result<(Call, Strin
         }
         text = after;
         if !is_option {
-            if call.arguments.len() == definition.arguments.len() {
+            if definition.argument(call.arguments.len()).is_none() {
                 return Err(format!("nothing expected after \"{}\"", call.arguments.last().map_or(definition.name.into(), |w| w.expand(&|_| None))));
             }
             call.arguments.push(w);

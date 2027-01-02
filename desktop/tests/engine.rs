@@ -42,6 +42,9 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
             <script src=/ad.js></script><script>document.title='Content ' + (window.ad ?? 'none'); addEventListener('message', e => window.told = e.data)</script>"),
         "/links" => format!("<title>Links</title><a href=/second>one</a><script>addEventListener('message', e => document.title = 'inside ' + e.data)</script><button onclick=\"document.title='trusted ' + event.isTrusted\">b</button><input name=t>\
             <iframe src=http://b.localhost:{port}/inner></iframe>"),
+        "/others" => format!("<title>own</title><script>addEventListener('message', e => document.title += e.data)</script>\
+            <script src=//b.localhost:{port}/other.js></script><iframe src=//b.localhost:{port}/other></iframe>"),
+        "/other" => "<title>Other</title><script>top.postMessage(' frame', '*')</script>".into(),
         "/framed" => "<title>Framed</title><div class=ad>x</div><script>setTimeout(() => top.postMessage([window.tested, getComputedStyle(document.querySelector('div')).display].join(), '*'), 200)</script>".into(),
         "/inner" => "<title>Inner</title><a href=/second target=_top>in the frame</a><input oninput=\"top.postMessage(value, '*')\">".into(),
         "/form" => "<title>Form</title><input name=q type=search><form><input name=token type=hidden value=s3cret><input name=user><input type=password name=pw oninput=\"document.title='typed ' + value\">\
@@ -192,6 +195,7 @@ impl Server {
                 (200, "image/png", String::new())
             }
             "/ad.js" => (200, "text/javascript", "window.ad = 'ad'".into()),
+            "/other.js" => (200, "text/javascript", "document.title += ' file'".into()),
             "/file" => {
                 more = "Content-Disposition: attachment; filename=\"a b.txt\"\r\n".into();
                 (200, "application/octet-stream", "content".into())
@@ -593,6 +597,40 @@ fn scripts_and_filters() {
     b.wait("{progress}", "");
     b.js_is("getComputedStyle(document.querySelector('#last')).display", json!("block"));
     b.js_is("getComputedStyle(document.querySelector('.number-of-a-class-59999')).display", json!("none"));
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn scripts_of_other_sites() {
+    let b = Browser::start("");
+    let all = "own file frame";
+    b.open("a", "/others", all);
+    let only_own = || {
+        let before = b.server.asked("/other").len();
+        b.wait("{title} {javascript}", "own -3p-js");
+        b.until("the frame", || b.server.asked("/other").len() > before);
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(b.get("{title}"), "own");
+    };
+    b.ok("site javascript first-party");
+    only_own();
+    // One host as an exception.
+    b.ok("rule a.localhost b.localhost * noop ;; reload");
+    b.wait("{title} {javascript}", &format!("{all} -3p-js"));
+    b.ok("rule a.localhost b.localhost * remove ;; reload");
+    only_own();
+    // What is set for the site counts more than what is set for all, before and after.
+    b.ok("site --everywhere javascript off");
+    b.wait("{javascript} {message}", "-3p-js javascript: * off (until the browser ends). But a.localhost has a value of its own, first-party");
+    b.open("b", "/script", "no script");
+    b.ok("site javascript on");
+    b.wait("{title} {javascript}", "script ");
+    // All three with one key.
+    b.open("a", "/others", "own");
+    for (state, title) in [("", all), ("-js", "own"), ("-3p-js", "own"), ("", all)] {
+        b.ok("keys sj");
+        b.wait("{title} {javascript}", &format!("{title} {state}"));
+    }
 }
 
 #[test]

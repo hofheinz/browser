@@ -1087,6 +1087,9 @@ fn typing_and_proposals() {
     assert_eq!(all("set tab.al"), ["tab.align"]);
     assert_eq!(all("set tab.align "), ["left", "centre"]);
     assert_eq!(all("site cookies "), ["allow", "session", "block", "default", "toggle"]);
+    assert_eq!(all("site javascript off fi"), ["first-party"]);
+    assert_eq!(all("site javascript off "), ["off", "first-party", "on", "default"]);
+    assert_eq!((all("site jav"), all("site zoom 100 ")), (vec!["javascript".to_string()], vec![]));
     assert_eq!(all("repeat 3 tab-ne"), ["tab-next"]);
     assert_eq!(all("stop ;; tab-ne"), ["tab-next"]);
     assert_eq!(all("hint links ta"), ["tab"]);
@@ -1381,6 +1384,50 @@ fn space_for_pages() {
 }
 
 #[test]
+fn switches_of_sites() {
+    let b = Bench::new("sites");
+    let command = |line: &str| b.command(line).lines.join("\n");
+    let state = || b.get("{javascript}");
+    b.calls();
+    let end = " (until the browser ends)";
+
+    // What is set for a site counts more than what is set for all, whichever came first.
+    assert_eq!(command("site javascript first-party"), format!("javascript: a.example first-party{end}"));
+    assert_eq!((state(), b.calls()), ("-3p-js".into(), vec!["reload 2 false".to_string()]));
+    let but = |all: &str, now: &str| format!("javascript: * {all}{end}. But a.example has a value of its own, {now}");
+    assert_eq!(command("site --everywhere javascript off"), but("off", "first-party"));
+    // So nothing has to be loaded again, and what is next depends on all sites and not on this one.
+    assert_eq!((state(), b.calls()), ("-3p-js".into(), vec![]));
+    assert_eq!(command("site --everywhere javascript off first-party on"), format!("javascript: * first-party{end}"));
+    assert_eq!(command("site --everywhere javascript off first-party on"), but("on", "first-party"));
+    assert_eq!(command("site -e javascript off"), but("off", "first-party"));
+    assert_eq!((command("site javascript default"), state()), (format!("javascript: a.example default, which is off{end}"), "-js".into()));
+
+    // The keys go through all three.
+    let states: Vec<String> = (0..4).map(|_| { b.keys("sj"); state() }).collect();
+    assert_eq!(states, ["-3p-js", "", "-js", "-3p-js"]);
+    b.command("trust");
+    assert_eq!(state(), "");
+    b.command("trust");
+    b.command("rule a.example * 3p-script remove");
+    b.command("rule * * 3p block");
+    assert_eq!(state(), "-3p-js");
+
+    // A value for the host itself is only changed if somebody says so.
+    b.command("site --host cookies allow");
+    b.arrive(V, "https://www.a.example/", "W");
+    b.command("site --host cookies block");
+    assert_eq!(command("site cookies session"), format!("cookies: a.example session{end}. But www.a.example has a value of its own, block"));
+    assert_eq!(command("site --host cookies default"), format!("cookies: www.a.example default, which is session{end}"));
+
+    assert_eq!(command("site popups off"), format!("popups: a.example off{end}"));
+    for wrong in ["site popups sometimes", "site cookies allow nonsense", "site zoom", "site javascript on toggle", "site nonsense on"] {
+        assert!(b.command(wrong).failed, "{wrong}");
+    }
+    assert!(!b.app(|a| a.guard.plan("https://a.example/").popups));
+}
+
+#[test]
 fn modes_and_keys() {
     let b = Bench::new("modes");
     // Letters without a meaning do not reach the page, other keys do.
@@ -1475,10 +1522,11 @@ fn configuration_and_files() {
     edit("rules", "no-scripting: a.example true\n");
     assert!(!b.app(|a| a.guard.plan("https://a.example/").javascript));
     b.command("site --keep javascript on");
-    assert_eq!(fs::read_to_string(file("rules")).unwrap(), "no-scripting: a.example false\n");
+    let kept = "no-scripting: a.example false\na.example * 3p-script noop\n";
+    assert_eq!(fs::read_to_string(file("rules")).unwrap(), kept);
     b.command("site javascript off");
     assert!(!b.app(|a| a.guard.plan("https://a.example/").javascript));
-    assert_eq!(fs::read_to_string(file("rules")).unwrap(), "no-scripting: a.example false\n");
+    assert_eq!(fs::read_to_string(file("rules")).unwrap(), kept);
     b.command("forget-changes");
     assert!(b.app(|a| a.guard.plan("https://a.example/").javascript));
     for line in ["site cookies nonsense", "site popups", "rule a b c d e", "set tab.max x"] {
@@ -1613,6 +1661,9 @@ fn own_pages() {
     }
     let html = b.shell.internal("browser:site?https%3A%2F%2Fa.example%2Fx").unwrap();
     assert!(html.contains("t.example/&lt;i&gt;") && html.contains("no-scripting"));
+    b.command("site javascript first-party ;; site --everywhere cookies block");
+    let html = b.shell.internal("browser:site?https%3A%2F%2Fa.example%2Fx").unwrap();
+    assert!(html.contains("<td>javascript<td>first-party<td>because of a.example<td>") && html.contains("<td>cookies<td>block<td>because of *<td>"));
     assert!(html.contains("<td>has no effect on a computer") && html.contains("manual/sites#zoom"));
     assert!(b.shell.internal("browser:nonsense").is_none() && b.shell.internal("browser:manual/x").is_none());
     // Everything that `help` leads to is there.

@@ -408,7 +408,7 @@ sites: JavaScript, cookies, or the size of pages. [browser-sites(5)](browser-sit
 
 ```
 site --keep --everywhere zoom 120
-site --keep --everywhere no-scripting true
+site --keep --everywhere javascript first-party
 ```
 
 ### `images`

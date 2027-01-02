@@ -71,7 +71,7 @@ do not play; other videos do.
 | `H`, `L`, `r` | Back, forward, reload |
 | `J`, `K`, `d`, `u` | Next and previous tab, close it, open it again |
 | `/`, `n`, `N` | Search in the page |
-| `sj`, `ss` | JavaScript on or off for this site, everything about this site |
+| `sj`, `ss` | JavaScript for this site: off, only its own, or all; everything about this site |
 | `gf`, `gS` | Fill in a form from the password manager, or store it there |
 | `i`, `Escape` | Keys go to the page, or to the browser again. A click into a text field does the first, too |
 | `y`, `n`, … | Answer a question at the bottom, after Escape if you were typing into the page |

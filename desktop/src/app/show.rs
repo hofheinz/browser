@@ -8,6 +8,7 @@ use crate::forms;
 use crate::guard;
 use crate::keys::{self, Key, Mode, Name};
 use crate::settings;
+use crate::sites::Switch;
 use browser_core::bookmark_text::Outline;
 use browser_core::host;
 use browser_manual::{Block, PROGRAM, Page, TITLE, escape};
@@ -368,7 +369,11 @@ impl App {
                 0 => String::new(),
                 n => format!("{n} blocked"),
             },
-            "javascript" => when(guard::is_web(tab.address()) && !plan().javascript, "-js"),
+            "javascript" if !guard::is_web(tab.address()) => String::new(),
+            "javascript" => match plan() {
+                p if !p.javascript => "-js".into(),
+                p => when(!p.third_party_scripts, "-3p-js"),
+            },
             "cookies" => match plan().cookies.as_str() {
                 "block" => "-cookies".into(),
                 "allow" => "keep".into(),
@@ -541,13 +546,14 @@ impl App {
         }
         body += "<h2>Switches</h2><p>Changed with <code>site</code>, for example <code>site cookies allow</code>, or for good with <code>site --keep …</code>.</p><table>";
         let manual = browser_manual::find("sites");
-        for (name, v) in view["switches"].as_object().into_iter().flatten() {
-            let from = v["from"].as_str().map_or(String::new(), |f| format!("because of {f}"));
+        for s in Switch::all() {
+            let (name, store) = (s.name(), self.guard.engine.store());
+            let from = s.scope(&store, guard::host(url)).map_or(String::new(), |f| format!("because of {f}"));
             let about = match manual.and_then(|p| p.entry(name)) {
-                Some(e) => format!("<a href=\"browser:manual/sites#{}\">{}</a>", escape(name), escape(&e.summary(1))),
+                Some(e) => format!("<a href=\"browser:manual/sites#{name}\">{}</a>", escape(&e.summary(1))),
                 None => "has no effect on a computer".into(),
             };
-            body += &format!("<tr><td>{}<td>{}<td>{}<td>{about}", escape(name), escape(&text(&v["value"])), escape(&from));
+            body += &format!("<tr><td>{name}<td>{}<td>{}<td>{about}", escape(&s.value(&store, guard::host(url))), escape(&from));
         }
         body += "</table>";
         let all = self.guard.requests(url);

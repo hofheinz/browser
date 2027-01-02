@@ -474,27 +474,38 @@ for the current one.
 
 ### `site`
 
-`site [-k|--keep] [-e|--everywhere] [--host] <switch> [<value>]`
+`site [-k|--keep] [-e|--everywhere] [--host] <switch> [<value>…]`
 
-Changes what this site may do, and loads the page again if necessary. The change lasts until the browser
-ends, or for good with `--keep`. Values are those of the switch, or `default` for the usual one, or
-`toggle`, which goes between a strict and a convenient value and is what happens without a value. `zoom` always
-needs one.
-
-`toggle` takes the current value and not the permanent one. So `site --keep javascript toggle` after
-`site javascript toggle` takes the first change back. To keep that one, use `keep-changes`.
+Changes what this site may do, and loads the page again if necessary. All switches and their values are in
+[browser-sites(5)](browser-sites.5.md). The change lasts until the browser ends, or for good with `--keep`.
 
 It applies to all hosts of the site, such as `www.example.org` and `login.example.org`. With `--host`, only
-to this one. With `--everywhere`, it is the default for all sites. A line for a single host in the file
-`rules` is always stronger than one for the site, and only changed with `--host`.
+to this one. With `--everywhere`, it is for all sites that have no value of their own. A value for a site
+always counts more than that for all, and one for a host more than that for its site, no matter which was set
+first. If something else counts for the page because of this, the message says so. The value `default` takes
+away what was set for the site, so that the one for all counts again.
 
-Instead of a switch that forbids something, the opposite can be used: `site javascript off` is the same as
-`site no-scripting true`.
+With several values, each call goes to the one after the current one, and after the last one to the first. If
+the current one is not among them, it begins with the first one:
 
 ```conf
-bind sp site popups toggle
-bind sz site --keep --everywhere zoom 120
+# Three states, and the same for all sites that have none of their own
+bind sj site javascript off first-party on
+bind sa site --everywhere javascript off first-party on
+# Between dark and what is set for all sites
+bind sd site dark css default
+bind sz site zoom 100 150 200
 ```
+
+Without a value, or with `toggle`, it goes through all values of `javascript`, between `true` and `false`,
+`allow` and `session` for `cookies` and `storage`, `css` and `off` for `dark`, and `allow` and `block` for the
+others. `zoom` has no such values.
+
+What counts is the current value and not the permanent one. So `site --keep javascript` after
+`site javascript` goes one step further. To keep the value that is there, use `keep-changes`.
+
+Instead of a switch that forbids something, its opposite can be used: `site popups off` is the same as
+`site no-popups true`.
 
 ### `rule`
 

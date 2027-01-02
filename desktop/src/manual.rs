@@ -4,6 +4,7 @@
 use crate::app::help;
 use crate::bars::ELEMENTS;
 use crate::settings::{self, Definition, Kind};
+use crate::sites::{JAVASCRIPT, Switch};
 use crate::{commands, config, language};
 use browser_core::store::Store;
 use browser_core::switches;
@@ -121,7 +122,9 @@ fn switches_of_sites() {
         assert_eq!((sorted(values), default), (sorted(&what), format!("{}.", d.builtin).as_str()), "{}", d.name);
         assert!(!e.summary(1).is_empty() && !WITHOUT_EFFECT.contains(&d.name));
     }
-    assert_eq!(page.entries().count(), switches::DEFINITIONS.len() - WITHOUT_EFFECT.len());
+    let javascript = page.entry("javascript").unwrap();
+    assert_eq!(javascript.paragraph(0).unwrap(), format!("{}. Default: {}.", one_of(&JAVASCRIPT, "or"), Switch::Javascript.value(&Store::new("device"), "a.example")));
+    assert_eq!(page.entries().count(), switches::DEFINITIONS.len() - WITHOUT_EFFECT.len() + 1);
 }
 
 #[test]

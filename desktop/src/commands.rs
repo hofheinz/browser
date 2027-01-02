@@ -32,6 +32,8 @@ pub struct Opt {
 pub struct Argument {
     pub name: &'static str,
     pub optional: bool,
+    /// Whether there can be several, which is only possible for the last one.
+    pub several: bool,
     pub hint: Hint,
 }
 
@@ -80,7 +82,8 @@ impl Definition {
             text += &format!(" [{short}--{}{value}]", o.name);
         }
         for a in self.arguments {
-            text += &if a.optional { format!(" [<{}>]", a.name) } else { format!(" <{}>", a.name) };
+            let name = format!("<{}>{}", a.name, if a.several { "…" } else { "" });
+            text += &if a.optional { format!(" [{name}]") } else { format!(" {name}") };
         }
         match self.rest {
             Rest::None => {}
@@ -88,6 +91,11 @@ impl Definition {
             Rest::Text { name, .. } | Rest::Line { name, .. } | Rest::Raw { name, .. } => text += &format!(" <{name}>…"),
         }
         text
+    }
+
+    /// The argument at this place.
+    pub fn argument(&self, n: usize) -> Option<&'static Argument> {
+        self.arguments.get(n).or_else(|| self.arguments.last().filter(|a| a.several))
     }
 
     /// The option that is written like this.
@@ -110,11 +118,15 @@ const fn value(name: &'static str, what: &'static str) -> Opt {
 }
 
 const fn needed(name: &'static str, hint: Hint) -> Argument {
-    Argument { name, optional: false, hint }
+    Argument { name, optional: false, several: false, hint }
 }
 
 const fn maybe(name: &'static str, hint: Hint) -> Argument {
-    Argument { name, optional: true, hint }
+    Argument { name, optional: true, several: false, hint }
+}
+
+const fn maybe_several(name: &'static str, hint: Hint) -> Argument {
+    Argument { name, optional: true, several: true, hint }
 }
 
 const fn text(name: &'static str, hint: Hint) -> Rest {
@@ -203,7 +215,7 @@ pub const ALL: &[Definition] = &[
     command("fill", &[], &[], Rest::None),
     command("store", &[flag("update", 'u'), value("info", "text")], &[], Rest::None),
     // Sites.
-    command("site", &[flag("keep", 'k'), flag("everywhere", 'e'), flag("host", ' ')], &[needed("switch", Switch), maybe("value", Value)], Rest::None),
+    command("site", &[flag("keep", 'k'), flag("everywhere", 'e'), flag("host", ' ')], &[needed("switch", Switch), maybe_several("value", Value)], Rest::None),
     command("rule", &[flag("keep", 'k')], &[], text("rule", Nothing)),
     command("trust", &[flag("keep", 'k')], &[], Rest::None),
     command("keep-changes", &[], &[], Rest::None),

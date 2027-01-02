@@ -19,6 +19,7 @@ mod pointer;
 mod programs;
 mod remote;
 mod settings;
+mod sites;
 mod system;
 
 use app::{App, Paths, Shell};

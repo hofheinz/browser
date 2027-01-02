@@ -74,7 +74,7 @@ it only happens when the keys are typed.
 | `{progress}` | How much of the page is loaded, while it is |
 | `{found}` | Number of the current place and of all places that `find` has found |
 | `{blocked}` | How many requests of this page were blocked |
-| `{javascript}` | `-js` if scripts are off |
+| `{javascript}` | `-js` if scripts are off, `-3p-js` if only those of other sites are |
 | `{cookies}` | `keep` if the cookies of this site stay, `-cookies` if it cannot store any |
 | `{trusted}` | `unfiltered` if filtering is off |
 | `{audio}` | `[sound]` if the page plays some, `[muted]` if it cannot |
@@ -481,8 +481,8 @@ bind <Ctrl-c> text copy
 bind <Ctrl-Insert> text copy
 
 # Sites
-bind sj site no-scripting toggle
-bind sJ site --keep no-scripting toggle
+bind sj site javascript off first-party on
+bind sJ site --keep javascript off first-party on
 bind sc site cookies toggle
 bind sC site --keep cookies toggle
 bind sd site dark toggle

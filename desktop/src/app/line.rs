@@ -8,8 +8,9 @@ use crate::guard::{self, is_web};
 use crate::keys::{Key, Mode, Name};
 use crate::language;
 use crate::settings;
+use crate::sites::Switch;
+use browser_core::bookmarks;
 use browser_core::store::Change;
-use browser_core::{bookmarks, switches};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -576,7 +577,6 @@ impl App {
         let at = |part: &str| text.len() - part.len();
 
         // Options, and then arguments one by one.
-        let mut arguments = d.arguments.iter();
         let mut words: Vec<&str> = Vec::new();
         let mut left = all;
         loop {
@@ -594,7 +594,7 @@ impl App {
                 }
                 continue;
             }
-            let Some(argument) = arguments.next() else { break };
+            let Some(argument) = d.argument(words.len()) else { break };
             match left.split_once(' ') {
                 Some((word, more)) => {
                     words.push(word);
@@ -641,11 +641,11 @@ impl App {
             Hint::Switch => {
                 let host = self.tab(window).and_then(|t| browser_core::host::of_url(&t.url)).unwrap_or("").to_string();
                 let store = self.guard.engine.store();
-                by_text(switches::DEFINITIONS.iter().map(|d| Proposal { text: d.name.into(), more: store.switch(d.name, &host).value.to_string() }).collect())
+                by_text(Switch::all().map(|s| Proposal { text: s.name().into(), more: s.value(&store, &host) }).collect())
             }
-            Hint::Value if command == "site" => match switches::definition(before.first().unwrap_or(&"")).map(|d| d.kind) {
-                Some(switches::Kind::OneOf(all)) => by_text(plain(&[all, &["default", "toggle"]].concat())),
-                Some(switches::Kind::Bool) => by_text(plain(&["true", "false", "default", "toggle"])),
+            Hint::Value if command == "site" => match Switch::find(before.first().unwrap_or(&"")).map(Switch::values) {
+                // After the first one, others to go on to.
+                Some(all) if !all.is_empty() => by_text(plain(&[all, if before.len() == 1 { &["default", "toggle"] } else { &["default"] }].concat())),
                 _ => Vec::new(),
             },
             Hint::Value => {

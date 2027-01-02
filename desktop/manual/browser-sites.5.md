@@ -4,10 +4,11 @@ Three things decide what a page may do: *switches* such as `cookies`, *rules* th
 pages, and *filter lists*. All three work as in uBlock Origin, and its saved settings can be imported.
 `browser:site` shows what applies to the current page, what it has loaded, and what was blocked and why.
 
-The quickest way to change something are keys. `sj` switches JavaScript of the current site on or off, `sc`
-lets it keep its cookies, `sd` makes it dark, and `st` switches all filtering off. All of this lasts until the
-browser ends. The same with a capital letter (`sJ`, `sC`, `sD`, `sT`) is for good. All of these keys go back and forth, so `sJ` after
-`sj` takes back what `sj` did. To try something first and then keep it, use the command `keep-changes`.
+The quickest way to change something are keys. `sj` switches JavaScript of the current site off, then on for
+its own scripts, and then on for all. `sc` lets it keep its cookies, `sd` makes it dark, and `st` switches all
+filtering off, and each of them takes it back the second time. All of this lasts until the browser ends. The
+same with a capital letter (`sJ`, `sC`, `sD`, `sT`) is for good. It goes on from the current value, so `sC`
+after `sc` takes back what `sc` did. To try something first and then keep it, use the command `keep-changes`.
 
 ## Switches
 
@@ -24,15 +25,41 @@ zoom: * 120
 ```
 
 `*` stands for all sites. A host includes everything below it: `example.org` is also for `www.example.org`.
-If there are several lines for a page, that with the most specific host counts.
+If there are several lines for a page, that with the most specific host counts. So what is set for a site is
+always stronger than what is set for all, whichever came first.
+
+### `javascript`
+
+`off`, `first-party` or `on`. Default: `on`.
+
+Whether scripts run: none, only those of the site itself, or all. Many sites need some, but they are also what
+most tracking and most attacks rely on. With `first-party`, scripts of other sites are not loaded, and their
+frames have none, so that videos or maps inside of a page often stay empty. In bars, `javascript` shows
+`-3p-js` then, and `-js` with `off`.
+
+This forbids the scripts of other sites everywhere, then allows them on the site of the current page, and
+those of a single host on another site:
+
+```
+site --keep --everywhere javascript first-party
+site --keep javascript on
+rule --keep news.example cdn.example * noop
+```
+
+uBlock Origin has no such switch, but one for all scripts and a rule for those of other sites. This is how the
+file has it, and `site` always changes both together:
+
+| Value | In the file |
+|---|---|
+| `off` | `no-scripting: example.org true` |
+| `first-party` | `no-scripting: example.org false` and `example.org * 3p-script block` |
+| `on` | `no-scripting: example.org false` and `example.org * 3p-script noop` |
 
 ### `no-scripting`
 
 `true` or `false`. Default: `false`.
 
-Whether JavaScript is off. Many sites need it, but it is also what most tracking and most attacks rely on.
-To forbid it everywhere except for some sites, use `site --keep --everywhere javascript off`, and then `sJ`
-on those.
+Whether all scripts are off. Without a reason to change only this half of it, use `javascript`.
 
 ### `no-popups`
 
@@ -170,7 +197,7 @@ is `*`. Otherwise it is one of these:
 | `*` | Everything |
 | `image` | Images |
 | `3p` | Everything from other sites |
-| `3p-script` | Scripts from other sites |
+| `3p-script` | Scripts from other sites, also those inside of their frames |
 | `3p-frame` | Frames from other sites |
 | `1p-script` | Scripts of the site itself, in files |
 | `inline-script` | Scripts inside of the page |
@@ -238,7 +265,7 @@ switches for cookies, storage and permissions still apply. `trust` also removes 
 
 - `st` switches filtering off. If this helps, `browser:site` shows what was blocked before, and a rule with
   `noop` or `allow` can do the same for a single host.
-- `sj` switches JavaScript on, if it was off.
+- `sj` switches JavaScript on, if it was off, and then also that of other sites.
 - `site 3p-cookies allow`, if a login through another site or a video inside of the page fails.
 - `site --keep cookies allow` and the same for `storage`, if it forgets who you are.
 

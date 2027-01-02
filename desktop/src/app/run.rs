@@ -9,8 +9,9 @@ use crate::keys::{self, Mode};
 use crate::language::{self, Ready};
 use crate::programs::Program;
 use crate::settings::{self, Settings};
+use crate::sites::Switch;
 use browser_core::store::Change;
-use browser_core::{bookmarks, host, switches};
+use browser_core::{bookmarks, host};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -812,36 +813,25 @@ impl App {
         if scope.is_empty() {
             return Err("this page does not belong to a site".into());
         }
-        // `javascript off` says the same as `no-scripting true`, and is easier to understand.
         let typed = call.argument(0).unwrap_or("");
-        let opposite = format!("no-{}", if typed == "javascript" { "scripting" } else { typed });
-        let (name, is_opposite) = if switches::definition(typed).is_some() { (typed.to_string(), false) } else { (opposite, true) };
-        let d = switches::definition(&name).ok_or_else(|| format!("unknown switch \"{typed}\". browser:site lists all of them"))?;
-        let now = self.guard.engine.store().switch(d.name, &exact).value.to_string();
-        let value = call.argument(1).unwrap_or("toggle");
-        let value = match (value, d.kind) {
-            ("default", _) => None,
-            ("toggle", switches::Kind::Bool) => Some(if now == "true" { "false" } else { "true" }.to_string()),
-            ("toggle", switches::Kind::OneOf(all)) => {
-                // Between the strict and the convenient choice.
-                let (a, b) = match d.name {
-                    "cookies" | "storage" => ("session", "allow"),
-                    "dark" => ("off", if now == "force" { "force" } else { "css" }),
-                    _ => ("block", "allow"),
-                };
-                debug_assert!(all.contains(&a) && all.contains(&b));
-                Some(if now == b { a } else { b }.to_string())
-            }
-            ("toggle", _) => return Err(format!("{typed} needs a value")),
-            ("on" | "true" | "yes", switches::Kind::Bool) => Some((!is_opposite).to_string()),
-            ("off" | "false" | "no", switches::Kind::Bool) => Some(is_opposite.to_string()),
-            (v, _) => Some(v.to_string()),
+        let switch = Switch::find(typed).ok_or_else(|| format!("unknown switch \"{typed}\". browser:site lists all of them"))?;
+        let (before, value) = {
+            let store = self.guard.engine.store();
+            (switch.value(&store, &exact), switch.next(&store, &scope, &call.arguments[1..])?)
         };
-        let change = Change::new("switch", format!("{}: {scope}", d.name), value.clone().map_or(serde_json::Value::Null, Into::into));
-        self.change_site(&[change], call.is("keep"))?;
-        let value = value.unwrap_or_else(|| self.guard.engine.store().switch(d.name, &exact).value.to_string());
-        self.message(format!("{}: {scope} {value}{}", d.name, if call.is("keep") { "" } else { " (until the browser ends)" }));
-        match d.name {
+        self.change_site(&switch.changes(&scope, value.as_deref()), call.is("keep"))?;
+        let (now, all, stronger) = {
+            let store = self.guard.engine.store();
+            let (now, all) = (switch.value(&store, &exact), switch.value(&store, &scope));
+            // Something else can count on this page, for example after --everywhere.
+            let stronger = switch.scope(&store, &exact).filter(|_| now != all);
+            (now, all, stronger)
+        };
+        let value = if value.is_some() { all } else { format!("default, which is {all}") };
+        let end = if call.is("keep") { "" } else { " (until the browser ends)" };
+        let but = stronger.as_ref().map_or(String::new(), |s| format!(". But {s} has a value of its own, {now}"));
+        self.message(format!("{}: {scope} {value}{end}{but}", switch.name()));
+        match switch.name() {
             "zoom" => {
                 let zoom = self.guard.plan(&url).zoom;
                 if let Some(view) = self.current(w) {
@@ -852,7 +842,9 @@ impl App {
             // These take effect at the next question, or when the site is closed.
             "camera" | "microphone" | "location" | "protected-media" | "container" | "desktop-site" => {}
             // Only the engine has to begin anew.
-            "dark" if now != "force" && value != "force" => self.darken(),
+            "dark" if before != "force" && now != "force" => self.darken(),
+            // Nothing was changed for this page.
+            _ if stronger.is_some() && before == now => {}
             _ => self.reload(w),
         }
         Ok(())
