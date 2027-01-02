@@ -42,7 +42,8 @@ fn usage() -> String {
 
 If the browser is running, it opens the addresses in new tabs and runs the commands there.
 ':get {{url}}' prints the address of the current page, for example.
-The manual is in {PROGRAM}(1), {PROGRAM}(5) and others, and in the browser: browser:help.
+The manual is in the browser: browser:help. The same as manpages, {PROGRAM}(1), {PROGRAM}(5)
+and others, is in the package {PROGRAM}-doc on Alpine Linux; the package mandoc shows them.
 "
     )
 }

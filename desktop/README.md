@@ -16,8 +16,9 @@ A web browser controlled by commands, keys and a text file, like qutebrowser. Th
 
 ## Manual
 
-Every setting and command is explained in the manual, which is installed as manpages and also part of the browser:
-`F1` or `:help` leads to all pages, and `:help tab.max` to a single setting or command.
+Every setting and command is explained in the manual, which is part of the browser: `F1` or `:help` leads to all
+pages, and `:help tab.max` to a single setting or command. The same pages as manpages, for `man browser`, are in the
+package `browser-doc`.
 
 | | |
 |---|---|
@@ -45,9 +46,15 @@ desktop/packaging/build.sh
 doas apk add desktop/target/package/browser-*.apk mandoc
 ```
 
-Or take it from a [release](https://github.com/hofheinz/browser/releases) whose name begins with `desktop-`. It is
-not signed with a key that `apk` knows, so compare the checksums and use `apk add --allow-untrusted`. The manpages and
-licences are in a package of their own, `browser-doc`, and `mandoc` shows them.
+Or download both packages of a [release](https://github.com/hofheinz/browser/releases) whose name begins with
+`desktop-`. They are not signed with a key that `apk` knows, so compare the checksums, and then:
+
+```
+doas apk add --allow-untrusted ./browser-*.apk mandoc
+```
+
+`browser-<version>.apk` is the program. `browser-doc-<version>.apk` has the manpages and licences, and `mandoc` shows
+them. Without these two, `man browser` finds nothing, but the browser has the same manual inside.
 
 Elsewhere, `cargo build --release --workspace` in this directory needs Rust, a C++ compiler, and the
 development files of QtWebEngine 6 and libcurl.

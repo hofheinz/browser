@@ -101,7 +101,7 @@ set --output sync.password pass show dav
 
 | | |
 |---|---|
-| `bookmarks` | One per line: an address, then a title. `[News/Science]` begins a folder. [FORMAT.md](FORMAT.md#6-bookmarks-as-text) |
+| `bookmarks` | One per line: an address, then a title. `[News/Science]` begins a folder. [FORMAT.md](../docs/FORMAT.md#6-bookmarks-as-text) |
 | `rules` | What sites may do: `a.example * 3p-script block`, `no-scripting: a.example true` |
 | `filters` | Own filters, as in uBlock Origin |
 
