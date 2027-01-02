@@ -242,7 +242,10 @@ pub trait Backend {
     /// Sets the font of all bars and returns the height of a line of text.
     fn font(&self, families: &str, size: TextSize) -> i32;
     fn measure(&self, text: &str, bold: bool) -> i32;
-    fn open_window(&self, window: WindowId);
+    /// Whether pages are asked to be dark.
+    fn prefers_dark(&self) -> bool;
+    /// `background`: until there is something else to be seen.
+    fn open_window(&self, window: WindowId, background: Colour);
     /// Also closes the views that are still in it.
     fn close_window(&self, window: WindowId);
     fn title(&self, window: WindowId, title: &str);
@@ -278,6 +281,8 @@ pub trait Backend {
     fn history(&self, view: ViewId) -> History;
     fn page(&self, view: ViewId, settings: PageSettings);
     fn zoom(&self, view: ViewId, percent: u32);
+    /// Colour behind a page, and before there is one. White if this is never called.
+    fn background(&self, view: ViewId, colour: Colour);
     fn mute(&self, view: ViewId, on: bool);
     /// URLs of the frames of a page, now. The first one is the page itself.
     fn frames(&self, view: ViewId) -> Vec<Frame>;

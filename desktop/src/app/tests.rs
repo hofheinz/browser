@@ -21,6 +21,8 @@ struct Fake {
     line: RefCell<String>,
     cleared: Cell<u64>,
     woken: Arc<(Mutex<bool>, Condvar)>,
+    is_dark: Cell<bool>,
+    backgrounds: RefCell<BTreeMap<ViewId, Colour>>,
 }
 
 impl Fake {
@@ -59,7 +61,10 @@ impl Backend for Fake {
     fn measure(&self, text: &str, _: bool) -> i32 {
         text.chars().count() as i32 * 10
     }
-    fn open_window(&self, w: WindowId) {
+    fn prefers_dark(&self) -> bool {
+        self.is_dark.get()
+    }
+    fn open_window(&self, w: WindowId, _: Colour) {
         self.note(format!("window {w}"));
     }
     fn close_window(&self, w: WindowId) {
@@ -132,6 +137,9 @@ impl Backend for Fake {
     }
     fn zoom(&self, v: ViewId, percent: u32) {
         self.note(format!("zoom {v} {percent}"));
+    }
+    fn background(&self, v: ViewId, colour: Colour) {
+        self.backgrounds.borrow_mut().insert(v, colour);
     }
     fn mute(&self, v: ViewId, on: bool) {
         self.note(format!("mute {v} {on}"));
@@ -1320,6 +1328,56 @@ fn formats_of_forms() {
         assert_eq!(answer.failed, !why.is_empty(), "{wrong}");
         assert!(format!("{answer:?}").contains(why), "{wrong}: {answer:?}");
     }
+}
+
+#[test]
+fn space_for_pages() {
+    let b = Bench::new("space");
+    let guard = b.app(|a| a.guard.clone());
+    let found = |url: &str, colour: serde_json::Value| {
+        let message = serde_json::json!(["note", url, "", "background", colour]).to_string();
+        crate::backend::Guard::ask(&*guard, Profile::Normal, "", "xq:ask", &message);
+        b.event(Event::Wake);
+    };
+    let colour = |v: ViewId| b.fake.backgrounds.borrow().get(&v).copied();
+    // White is what the engine has anyway.
+    assert_eq!(colour(V), None);
+    b.fake.is_dark.set(true);
+    let new = |url: &str| {
+        b.command(&format!("open --tab {url}"));
+        b.app(|a| a.windows[&W].current)
+    };
+    let v = new("https://b.example/");
+    assert_eq!(colour(v), Some(0xff12_1212));
+    b.arrive(v, "https://b.example/", "B");
+    found("https://b.example/", "#102030".into());
+    assert_eq!(colour(v), Some(0xff10_2030));
+    // It stays until something else is to be seen, which another page does not decide.
+    b.view(v, ViewEvent::Started);
+    b.view(v, ViewEvent::Url("https://b.example/2".into()));
+    found("https://b.example/2", "".into());
+    found("https://b.example/", "#ffffff".into());
+    assert_eq!(colour(v), Some(0xff10_2030));
+    found("https://b.example/2#x", "#ffffff".into());
+    assert_eq!(colour(v), Some(WHITE));
+    // Nothing that one could look through, and white for everything that makes no sense.
+    found("https://b.example/2", "#10203040".into());
+    assert_eq!(colour(v).unwrap() >> 24, 0xff);
+    found("https://b.example/2", serde_json::Value::Null);
+    assert_eq!(colour(v), Some(WHITE));
+
+    // The colour that the page is going to get, or the one that somebody wants.
+    b.command("set dark.background #010203");
+    b.command("site --everywhere dark css");
+    assert_eq!(colour(new("https://c.example/")), Some(0xff01_0203));
+    b.command("site --everywhere dark force");
+    let forced = new("https://d.example/");
+    b.arrive(forced, "https://d.example/", "D");
+    found("https://d.example/", "#ffffff".into());
+    assert_eq!(colour(forced), Some(0xff01_0203));
+    b.command("set color.page.background #445566");
+    assert_eq!(colour(new("https://e.example/")), Some(0xff44_5566));
+    assert!(b.command("set color.page.background grey").failed);
 }
 
 #[test]

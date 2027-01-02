@@ -495,8 +495,9 @@ matters, only use the style for some sites.
 
 `system`, `light` or `dark`. Default: `system`. Takes effect at the next start.
 
-Which colours pages are told that you like. It is also for the pages of the browser itself. `system` asks the
-desktop environment, and means `light` if there is none.
+Which colours pages are told that you like. It is also for the pages of the browser itself, and for new tabs
+until there is something to be seen. `system` asks the desktop environment, and means `light` if there is
+none.
 
 ### `dark.style`
 
@@ -954,6 +955,15 @@ A number from 0 to 10000. Default: `24`.
 After how many hours to synchronise by itself, to get what others have changed. `0`: never.
 
 ## Colours
+
+### `color.page.background`
+
+A text. Default: empty.
+
+Colour of a new tab until there is something to be seen of its page, as `#rrggbb`. If this is empty, it is the
+one that fits: `dark.background` if the switch `dark` is on for the page, otherwise a dark grey if pages are
+told that you like dark colours, and white if not. When another page is loaded in the same tab, the
+colour of the one before stays so long.
 
 ### `color.bar.foreground`
 

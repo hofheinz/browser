@@ -21,6 +21,7 @@
 #include <QPointer>
 #include <QProxyStyle>
 #include <QRegularExpression>
+#include <QStyleHints>
 #include <QTextBoundaryFinder>
 #include <QTimer>
 #include <QWebEngineCertificateError>
@@ -999,8 +1000,12 @@ int32_t br_measure(Text t, bool bold) {
     return QFontMetrics(f).horizontalAdvance(string(t));
 }
 
-void br_window_open(uint32_t id) {
+bool br_is_dark() {
+    return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+}
+void br_window_open(uint32_t id, uint32_t background) {
     auto *w = new Window(id);
+    w->setPalette(QColor::fromRgba(background));
     w->input->setFont(barFont);
     windows[id] = w;
     w->show();
@@ -1227,6 +1232,9 @@ void br_page(uint32_t id, bool javascript, bool images, bool autoplay, bool dark
     set(QWebEngineSettings::AutoLoadImages, images);
     set(QWebEngineSettings::PlaybackRequiresUserGesture, !autoplay);
     set(QWebEngineSettings::ForceDarkMode, dark);
+}
+void br_background(uint32_t id, uint32_t colour) {
+    if (View *v = find(id)) v->page->setBackgroundColor(QColor::fromRgba(colour));
 }
 void br_zoom(uint32_t id, double factor) {
     if (View *v = find(id)) v->page->setZoomFactor(factor);

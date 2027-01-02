@@ -69,18 +69,23 @@
     };
 
     // From 0 to 1, or nothing if one can look through the colour.
-    const brightness = colour => {
+    const brightness = (colour, least = .5) => {
         const [, kind, values] = /^([a-z]+)\((?:[a-z][a-z0-9-]* )?(.*)\)$/.exec(colour) ?? [];
         const [a, b, c, alpha = 1] = (values?.match(/-?[\d.]+(?:e[+-]?\d+)?/g) ?? []).map(Number);
-        if (!kind || alpha < .5) return null;
+        if (!kind || alpha < least) return null;
         if (kind === 'rgb' || kind === 'rgba') return (a * .3 + b * .59 + c * .11) / 255;
         return kind === 'color' ? a * .3 + b * .59 + c * .11 : kind.startsWith('ok') ? a : a / 100;
+    };
+    // Whether the page is made for dark colours, so that it is dark where it says nothing.
+    const isForDark = () => {
+        const style = getComputedStyle(document.documentElement).colorScheme;
+        const schemes = style === 'normal' ? document.querySelector('meta[name=color-scheme]')?.content ?? '' : style;
+        return schemes.includes('dark') && (!schemes.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches);
     };
     // Whether the page is dark by itself, in most of five places. As long as there is nothing to be
     // seen, this is not known.
     const isDark = isComplete => {
-        const schemes = getComputedStyle(document.documentElement).colorScheme;
-        const empty = schemes.includes('dark') && (!schemes.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches) ? 0 : 1;
+        const empty = isForDark() ? 0 : 1;
         const hits = [[.5, .1], [.1, .5], [.5, .5], [.9, .5], [.5, .9]].map(([x, y]) => at(innerWidth * x, innerHeight * y));
         if (!isComplete && hits.every(e => !e || e === document.body || e === document.documentElement)) return false;
         const places = hits.map(e => {
@@ -205,8 +210,57 @@
             document.documentElement.offsetWidth;
             document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== still);
         }
+        lookSoon();
         judgeSoon();
     };
+
+    // The colour for the space behind the page, or nothing as long as the page is empty. Where the page
+    // says nothing, it has to be white, as only then the texts can be read. Otherwise, it is the one of the
+    // page, which cannot be seen, but stays until there is something to be seen of the next page.
+    const background = () => {
+        const root = document.documentElement, body = document.body;
+        if (!root || (!body && root.localName === 'html')) return '';
+        const of = e => getComputedStyle(e).backgroundColor;
+        // That of the body only counts if there is no other.
+        const isBare = brightness(of(root), .001) === null && getComputedStyle(root).backgroundImage === 'none';
+        const colour = isBare && body ? of(body) : of(root), light = brightness(colour, 1);
+        if (light !== null) {
+            const values = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(colour)?.slice(1) ?? Array(3).fill(Math.round(Math.min(Math.max(light, 0), 1) * 255));
+            return '#' + values.map(v => Number(v).toString(16).padStart(2, '0')).join('');
+        }
+        if (isForDark()) return '#121212';
+        const isEmpty = body?.localName === 'body' && !body.innerText.trim() && !body.querySelector('img,svg,canvas,video,audio,object,embed,iframe,input,button');
+        return isEmpty ? '' : '#ffffff';
+    };
+    let told = '', toldAt = 0, isLookDue = false;
+    const look = () => {
+        isLookDue = false;
+        const now = background();
+        if (!now || now === told) return;
+        told = now;
+        toldAt = performance.now();
+        note('background', now);
+        // From now on, only something else in these places is likely to change it.
+        watch.disconnect();
+        for (const e of [document.documentElement, document.body, document.head]) if (e) watch.observe(e, { attributes: true, childList: e === document.head });
+    };
+    // Just before the next picture, which is after all styles that the page has to wait for. But there are
+    // pages that change their colour with each picture.
+    const lookSoon = () => {
+        if (isLookDue || window !== window.top) return;
+        isLookDue = true;
+        const wait = told ? toldAt + 200 - performance.now() : 0;
+        if (wait > 0) setTimeout(look, wait);
+        else requestAnimationFrame(look);
+    };
+    const watch = new MutationObserver(lookSoon);
+    if (window === window.top) {
+        watch.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+        lookSoon();
+        // There are no pictures of a page in the background.
+        addEventListener('load', look);
+        addEventListener('pageshow', e => { if (e.persisted) { told = ''; look(); } });
+    }
 
     // With nothing, the page looks as it wants to.
     const darken = style => {
@@ -243,6 +297,7 @@
                     adoptAll(document);
                     // A page can have been dark only because there was nothing yet.
                     if (sheet.disabled) sheet.disabled = isDark(true);
+                    lookSoon();
                     judgeSoon();
                 }, sheet.disabled ? 50 : 300);
             }).observe(document, { childList: true, subtree: true, attributeFilter: ['class', 'style'] });
@@ -250,6 +305,7 @@
         sheet.replaceSync((dark?.css ?? '').replaceAll('@MARK@', MARK));
         sheet.disabled = !dark;
         adopt(document, sheet);
+        lookSoon();
         check(document.readyState === 'complete');
     };
 
@@ -480,7 +536,7 @@
         const hasMoved = glide(target, ms, jump);
         return !depth || force || hasMoved;
     };
-    const depth = window === top ? 0 : 1;
+    const depth = window === window.top ? 0 : 1;
 
     // ---- Forms ----
 
@@ -792,7 +848,7 @@
     };
 
     window.br = {
-        hints, label, typed, clear, scroll, form, contents, fill, text, setText, selection, address, darken,
+        hints, label, typed, clear, scroll, form, contents, fill, text, setText, selection, address, darken, background,
         point: i => found[i] && found[i].e.isConnected ? point(found[i].e) : null,
         focus: i => found[i] ? focus(found[i].e) : false,
         // Where a place in the nth of these frames is in this document, unless something covers it.

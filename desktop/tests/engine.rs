@@ -943,10 +943,29 @@ fn dark_pages() {
     b.js_is(colours, bright);
     b.js_is("window.same", json!(1));
 
+    // Behind the page, for the time until the next one is there: its colour, or white if it has none.
+    let behind = |b: &mut Browser, expected: &str| {
+        let start = Instant::now();
+        while b.js("br.background()") != json!(expected) {
+            assert!(start.elapsed() < Duration::from_secs(20), "not {expected}: {}", b.js("br.background()"));
+        }
+    };
+    behind(&mut b, "#ffffff");
+    b.js("document.body.style.background = 'rgb(25, 51, 77)'");
+    behind(&mut b, "#19334d");
+    b.js("document.body.style.background = 'rgb(0 0 0 / .5)'");
+    behind(&mut b, "#ffffff");
+    b.js("document.documentElement.style.colorScheme = 'light dark'");
+    behind(&mut b, "#121212");
+    b.js("document.body.style.background = '#fed', document.documentElement.style.background = 'linear-gradient(red, blue)'");
+    b.js("document.documentElement.style.colorScheme = ''");
+    behind(&mut b, "#ffffff");
+
     b.ok("site dark default");
     b.ok("site --everywhere dark css");
     b.open("a", "/bright", "Bright");
     b.js_is(colours, dark);
+    behind(&mut b, "#010203");
     // One that is dark already stays as it is, unless it only seems to be.
     b.open("a", "/night", "Night");
     b.js_is("[document.body, document.querySelector('p')].map(e => getComputedStyle(e)).map(s => s.backgroundColor + s.color)", json!(["rgb(17, 17, 34)rgb(0, 0, 0)", "rgba(0, 0, 0, 0)rgb(238, 238, 238)"]));

@@ -77,7 +77,7 @@ fn text(value: &Value) -> String {
 }
 
 /// The result of a script.
-fn read(result: Option<String>) -> Value {
+pub fn read(result: Option<String>) -> Value {
     result.and_then(|r| serde_json::from_str(&r).ok()).unwrap_or_default()
 }
 

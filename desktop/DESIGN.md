@@ -212,7 +212,30 @@ and takes it out of effect if the page turns out to be dark by itself. The rules
 there is stronger than that of the page, and those of the user are in the first one, which is the strongest.
 Pages only see what counts for them, and no names of settings or other sites.
 
-## 6. Hints
+### Before there is a page
+
+The engine shows an empty space until a page has something to draw, and again when the next page comes from
+another site, as this is another process. It is white if nobody says otherwise. The browser does: for a new
+tab, it is the colour that fits what pages are going to look like (`color.page.background`). Afterwards, the script
+in the page tells which colour the page has, and this is the one that stays until the next page is drawn.
+
+This colour is also what is behind a page that has none of its own. Such a page expects white, and its texts
+are black. So as soon as such a page has something to be read, the space becomes white.
+
+## 6. Addresses, and words to search for
+
+What is typed is an address if it has a scheme, or is a file that exists, or if it fits the regular expression
+in `open.address`. Everything else is searched for with `search.default`, and never looked up as a name of a
+server, which others in the network could see. If nothing can be searched for, there is an error and not a guess.
+
+## 7. Scrolling
+
+The keys of the browser belong to commands, and `scroll` moves the page by a script in it, which finds the area
+that can be moved, like the engine does for its own keys. It does so in `scroll.duration`, like a spring without
+swinging: each new command only changes where the page has to go and keeps its speed, so that a key that is
+held moves it evenly, whatever the rate of the keyboard. With `0`, it jumps.
+
+## 8. Hints
 
 `hint` shows a short label at everything that can be clicked, and typing the label activates it. The
 letters, the kinds of elements (`set hint.links a[href]`, or any other name) and what happens are
@@ -224,7 +247,7 @@ the page cannot read. All frames are covered, also those of other sites. Followi
 mouse at the right place whenever possible, so that pages behave as usual. Only if something else covers that
 place, the element is activated by the script.
 
-## 7. Security and privacy
+## 9. Security and privacy
 
 What each switch of the shared rules does, and how:
 
@@ -289,7 +312,7 @@ and single hosts do not exist, as QtWebEngine reports all of this. Further decis
 Known gaps: no containers yet (`container`), as a tab cannot change its profile; no lookup of CNAMEs;
 no filters for the contents of answers; extensions of Chrome are not supported.
 
-## 8. Password manager
+## 10. Password manager
 
 The browser stores no passwords. It runs two commands:
 
@@ -381,7 +404,7 @@ When a form is filled, a key belongs to the field that would be called so now. I
 the setting is tried for every field, and then those of the default and of older versions. So changing the setting,
 or a page that adds the attribute `name` to a field, does not make old entries worthless.
 
-## 9. Distribution
+## 11. Distribution
 
 `desktop/packaging/build.sh` builds the packages for Alpine: the browser, and its manpages and licences. The workflow `desktop.yml` does the same in a
 container with Alpine edge, installs the result, and tests it with Alpine's QtWebEngine and its sandbox: when

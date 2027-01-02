@@ -160,6 +160,7 @@ pub const ALL: &[Definition] = &[
     def("sync.on-change", Bool, "true"),
     def("sync.hours", number(0.0, 10000.0), "24"),
     // Colours.
+    def("color.page.background", Text, ""),
     def("color.bar.foreground", Kind::Colour, LIGHT),
     def("color.bar.background", Kind::Colour, DARK),
     def("color.url.secure", Kind::Colour, "#b8bb26"),
@@ -298,6 +299,7 @@ pub fn check(name: &str, value: &str) -> Result<String, String> {
         Kind::Colour if colour(value).is_none() => wrong("a colour like #1d2021"),
         Kind::Words => language::words(value).map(|_| value.into()),
         Kind::Text if name == "font" && font(value).is_none() => wrong("a name and a size, like \"monospace 10\" or \"monospace 14px\""),
+        Kind::Text if name == "color.page.background" && !value.is_empty() && colour(value).is_none() => wrong("a colour like #1d2021, or nothing"),
         Kind::Text if name == "hint.letters" && (value.chars().count() < 2 || value.chars().any(char::is_whitespace)) => wrong("at least two letters"),
         Kind::Pattern => match pattern(value) {
             Ok(_) => Ok(value.into()),

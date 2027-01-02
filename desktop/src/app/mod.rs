@@ -36,6 +36,8 @@ type Done = Box<dyn FnOnce(&mut App) + Send>;
 type Gathered = Box<dyn FnOnce(&mut App, Vec<Option<String>>)>;
 type Replied = Box<dyn FnOnce(&mut App, Option<String>)>;
 
+const WHITE: Colour = 0xffff_ffff;
+
 /// Where everything is kept.
 #[derive(Clone, Debug, Default)]
 pub struct Paths {
@@ -68,6 +70,8 @@ pub struct Tab {
     found: Option<(i32, i32)>,
     searched: Option<(String, bool)>,
     zoom: u32,
+    /// Behind the page, and before there is one.
+    background: Colour,
     /// When it was shown last, as a number that only grows.
     used: u64,
     opener: Option<ViewId>,
@@ -529,7 +533,7 @@ impl App {
 
     fn open_window(&mut self, private: bool) -> WindowId {
         let id = self.id();
-        self.backend.open_window(id);
+        self.backend.open_window(id, self.waiting_colour("") | 0xff00_0000);
         let width = self.backend.width(id);
         self.windows.insert(id, Window { private, width, ..Window::default() });
         self.active = id;
@@ -546,7 +550,8 @@ impl App {
             self.backend.scripts(profile, &self.scripts());
         }
         self.backend.open_view(view, window, profile);
-        self.tabs.insert(view, Tab { window, private, opener, zoom: 100, ..Tab::default() });
+        self.tabs.insert(view, Tab { window, private, opener, zoom: 100, background: WHITE, ..Tab::default() });
+        self.set_background(view, self.waiting_colour(""));
         let is_next = self.set("tab.position") == "next";
         let tabs = &self.tabs;
         let w = self.windows.get_mut(&window).expect("it was just used");
@@ -604,12 +609,48 @@ impl App {
         tab.progress = 0;
         if tab.url.is_empty() {
             tab.url = url.into();
+            self.set_background(view, self.waiting_colour(url));
+            let tab = self.tabs.get_mut(&view).expect("it was just there");
             let zoom = self.guard.plan(url).zoom;
             if std::mem::replace(&mut tab.zoom, zoom) != zoom {
                 self.backend.zoom(view, zoom);
             }
         }
         self.backend.load(view, url);
+    }
+
+    /// Colour of the space for a page as long as there is nothing to be seen.
+    fn waiting_colour(&self, url: &str) -> Colour {
+        let s = &self.config.settings;
+        match settings::colour(s.get("color.page.background")) {
+            Some(colour) => colour,
+            // The one that it is going to have.
+            None if matches!(self.guard.plan(url).dark.as_str(), "css" | "force") => s.colour("dark.background"),
+            // That of the engine for pages that only say that they can be dark.
+            None if self.backend.prefers_dark() => 0xff12_1212,
+            None => WHITE,
+        }
+    }
+
+    fn set_background(&mut self, view: ViewId, colour: Colour) {
+        let Some(tab) = self.tabs.get_mut(&view) else { return };
+        // With one that can be looked through, the engine shows what is behind the window.
+        let colour = colour | 0xff00_0000;
+        if std::mem::replace(&mut tab.background, colour) != colour {
+            self.backend.background(view, colour);
+        }
+    }
+
+    /// What our script says about the background of a page.
+    fn background_found(&mut self, view: ViewId, what: Option<&str>) {
+        match what {
+            // There is nothing to be seen yet.
+            Some("") => {}
+            // Here, the engine changes the colours, and the page does not know the new ones.
+            _ if self.guard.plan(&self.guard.shown(view)).dark == "force" => self.set_background(view, self.waiting_colour(&self.guard.shown(view))),
+            // Without a script, nobody knows. The engine shows texts in black then.
+            _ => self.set_background(view, what.and_then(settings::colour).unwrap_or(WHITE)),
+        }
     }
 
     fn close_tab(&mut self, view: ViewId) {
@@ -775,6 +816,14 @@ impl App {
                 self.filled(&note.data);
                 continue;
             }
+            if note.what == "background" {
+                let page = |url: &str| url.split('#').next().unwrap_or("").to_string();
+                let views: Vec<ViewId> = self.tabs.keys().copied().filter(|v| page(&self.guard.shown(*v)) == page(&note.page)).collect();
+                for view in views {
+                    self.background_found(view, note.data.as_str());
+                }
+                continue;
+            }
             let on = note.data.as_bool().unwrap_or(false);
             // Only what someone can type into can have done that.
             let window = self.active;
@@ -803,7 +852,10 @@ impl App {
                 tab.progress = 0;
             }
             ViewEvent::Progress(p) => tab.progress = p,
-            ViewEvent::Finished(_) => tab.loading = false,
+            ViewEvent::Finished(_) => {
+                tab.loading = false;
+                self.ask_page(view, 0, "br.background()", move |app, found| app.background_found(view, page::read(found).as_str()));
+            }
             ViewEvent::Url(url) => self.moved(view, url),
             ViewEvent::Title(title) => {
                 let url = tab.url.clone();
@@ -869,7 +921,7 @@ impl App {
             return;
         }
         let page = |u: &str| u.split('#').next().unwrap_or("").to_string();
-        let is_new = page(&tab.url) != page(&url);
+        let (is_new, is_first) = (page(&tab.url) != page(&url), tab.url.is_empty());
         // A page can change its own address at any moment, for example while somebody is typing.
         let is_loaded = std::mem::take(&mut tab.is_fresh);
         tab.url = url.clone();
@@ -882,6 +934,10 @@ impl App {
             return;
         }
         tab.title.clear();
+        if is_first {
+            self.set_background(view, self.waiting_colour(&url));
+        }
+        let Some(tab) = self.tabs.get_mut(&view) else { return };
         tab.found = None;
         tab.zoom = self.guard.plan(&url).zoom;
         self.backend.zoom(view, tab.zoom);

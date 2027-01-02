@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::keys::{Key, Name};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
@@ -95,7 +95,8 @@ unsafe extern "C" {
     fn br_spelling(languages: Text);
     fn br_font(families: Text, points: f64, pixels: i32) -> i32;
     fn br_measure(text: Text, bold: bool) -> i32;
-    safe fn br_window_open(window: u32);
+    safe fn br_is_dark() -> bool;
+    safe fn br_window_open(window: u32, background: u32);
     safe fn br_window_close(window: u32);
     fn br_window_title(window: u32, title: Text);
     safe fn br_window_fullscreen(window: u32, on: bool);
@@ -123,6 +124,7 @@ unsafe extern "C" {
     fn br_history(view: u32, to: *mut c_void, sink: Sink);
     safe fn br_page(view: u32, javascript: bool, images: bool, autoplay: bool, force_dark: bool);
     safe fn br_zoom(view: u32, factor: f64);
+    safe fn br_background(view: u32, colour: u32);
     safe fn br_mute(view: u32, on: bool);
     safe fn br_frames(view: u32) -> usize;
     fn br_frame_url(view: u32, frame: usize, to: *mut c_void, sink: Sink);
@@ -191,6 +193,7 @@ type Start = Box<dyn FnOnce(Rc<dyn Backend>) -> Rc<dyn Handler>>;
 thread_local! {
     static START: RefCell<Option<Start>> = const { RefCell::new(None) };
     static HANDLER: RefCell<Option<Rc<dyn Handler>>> = const { RefCell::new(None) };
+    static PREFERS_DARK: Cell<Option<bool>> = const { Cell::new(None) };
 }
 static GUARD: OnceLock<Arc<dyn Guard>> = OnceLock::new();
 
@@ -200,7 +203,7 @@ fn handler() -> Option<Rc<dyn Handler>> {
 
 extern "C" fn on_ready() {
     if let Some(start) = START.take() {
-        let handler = start(Rc::new(Qt));
+        let handler = start(Rc::new(Qt { prefers_dark: PREFERS_DARK.get() }));
         HANDLER.set(Some(handler));
     }
 }
@@ -463,6 +466,7 @@ pub fn run(setup: Setup, guard: Arc<dyn Guard>, start: Start) -> i32 {
     // Every site in processes of its own. The engine only does this if asked to.
     let mut flags = vec!["--site-per-process".to_string()];
     flags.extend(setup.flags);
+    PREFERS_DARK.set(setup.prefers_dark);
     if let Some(dark) = setup.prefers_dark {
         // Only the last one of these options counts.
         let name = "--blink-settings=";
@@ -498,7 +502,10 @@ pub fn run(setup: Setup, guard: Arc<dyn Guard>, start: Start) -> i32 {
     code
 }
 
-struct Qt;
+struct Qt {
+    /// What the configuration says, if it says something.
+    prefers_dark: Option<bool>,
+}
 
 impl Backend for Qt {
     fn quit(&self, code: i32) {
@@ -545,8 +552,11 @@ impl Backend for Qt {
     fn measure(&self, text: &str, bold: bool) -> i32 {
         unsafe { br_measure(Text::new(text), bold) }
     }
-    fn open_window(&self, window: WindowId) {
-        br_window_open(window);
+    fn prefers_dark(&self) -> bool {
+        self.prefers_dark.unwrap_or_else(|| br_is_dark())
+    }
+    fn open_window(&self, window: WindowId, background: Colour) {
+        br_window_open(window, background);
     }
     fn close_window(&self, window: WindowId) {
         br_window_close(window);
@@ -646,6 +656,9 @@ impl Backend for Qt {
     }
     fn zoom(&self, view: ViewId, percent: u32) {
         br_zoom(view, f64::from(percent) / 100.0);
+    }
+    fn background(&self, view: ViewId, colour: Colour) {
+        br_background(view, colour);
     }
     fn mute(&self, view: ViewId, on: bool) {
         br_mute(view, on);

@@ -116,7 +116,8 @@ struct Item {
 };
 int32_t br_font(Text families, double points, int32_t pixels); // one size is 0; height of a line
 int32_t br_measure(Text, bool bold);
-void br_window_open(uint32_t window);
+bool br_is_dark();
+void br_window_open(uint32_t window, uint32_t background);
 void br_window_close(uint32_t window);
 void br_window_title(uint32_t window, Text);
 void br_window_fullscreen(uint32_t window, bool on);
@@ -150,6 +151,7 @@ void br_stop(uint32_t view);
 void br_history(uint32_t view, void *to, Sink); // first line: index; then URL, tab, title
 void br_page(uint32_t view, bool javascript, bool images, bool autoplay, bool force_dark);
 void br_zoom(uint32_t view, double factor);
+void br_background(uint32_t view, uint32_t colour);
 void br_mute(uint32_t view, bool on);
 size_t br_frames(uint32_t view); // takes a new list of the frames; 0 is the page itself
 void br_frame_url(uint32_t view, size_t frame, void *to, Sink);
