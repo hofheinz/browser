@@ -430,15 +430,22 @@ class Answers : public QWebEngineUrlSchemeHandler {
 public:
     Answers(QObject *parent, uint32_t profile) : QWebEngineUrlSchemeHandler(parent), profile(profile) {}
     void requestStarted(QWebEngineUrlRequestJob *job) override {
-        const QByteArray scheme = job->requestUrl().scheme().toLatin1();
+        QUrl url = job->requestUrl();
+        const QByteArray scheme = url.scheme().toLatin1();
         const bool ours = scheme == askScheme || scheme == resourceScheme;
         QByteArray answer, type = "text/html; charset=utf-8";
         if (ours) {
             QByteArray message;
-            if (QIODevice *body = job->requestBody()) {
-                if (body->isOpen() || body->open(QIODevice::ReadOnly)) message = body->readAll();
+            // The address says how long the message is, as it has to be read at once: the engine gives
+            // the beginning of a longer one again and again, so that `readAll` would not come to an end.
+            const qint64 length = url.query().toLongLong();
+            QIODevice *body = job->requestBody();
+            if (length > 0 && length <= 1 << 26 && body && (body->isOpen() || body->open(QIODevice::ReadOnly))) {
+                message.resize(length);
+                if (body->read(message.data(), length) != length) message.clear();
             }
-            const QByteArray from = utf8(job->initiator()), target = utf8(job->requestUrl());
+            url.setQuery(QString());
+            const QByteArray from = utf8(job->initiator()), target = utf8(url);
             answer = collected([&](void *to, Sink sink) { call.ask(profile, text(from), text(target), text(message), to, sink); });
             const qsizetype end = answer.indexOf('\n');
             if (end <= 0) return job->fail(QWebEngineUrlRequestJob::RequestFailed);
@@ -446,7 +453,7 @@ public:
             answer.remove(0, end + 1);
             job->setAdditionalResponseHeaders({{"Access-Control-Allow-Origin", "*"}, {"Cache-Control", "no-store"}});
         } else {
-            const QByteArray target = utf8(job->requestUrl());
+            const QByteArray target = utf8(url);
             answer = collected([&](void *to, Sink sink) { call.internal(text(target), to, sink); });
             if (answer.isEmpty()) return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
             job->setAdditionalResponseHeaders({{"Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"}, {"Cache-Control", "no-store"}});

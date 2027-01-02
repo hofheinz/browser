@@ -7,8 +7,9 @@
     // Questions are answered at once, even while the page is only beginning to load.
     const ask = (...parts) => {
         const request = new XMLHttpRequest();
-        request.open('POST', '@SCHEME@:ask', false);
-        request.send(stringify(parts));
+        const message = new TextEncoder().encode(stringify(parts));
+        request.open('POST', '@SCHEME@:ask?' + message.length, false);
+        request.send(message);
         return request.responseText;
     };
     const top = () => {

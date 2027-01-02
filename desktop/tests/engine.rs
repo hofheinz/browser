@@ -50,6 +50,17 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
         "/bright" => "<title>Bright</title><style>body { background: white } #p { color: black !important; background: #eee !important }</style>\
             <p id=p>text</p><div id=own></div><div role=switch><i style=background:red></i></div><a href=/never>link</a>\
             <script>own.attachShadow({ mode: 'open' }).innerHTML = '<style>b { color: black }</style><b>inside</b>'</script>".into(),
+        "/backgrounds" => "<title>Backgrounds</title><style>
+            #wide { background: url(/p) } #cover { background: url(/p) 0 0 / cover no-repeat; width: 150px } #light { background: linear-gradient(#fff, #eee) }
+            #dark { background: linear-gradient(#333, #111) } #icon { background: url(/p) no-repeat; padding-left: 20px } #photo { background: url(/p); width: 150px; height: 60px }
+            #logo { background: url(/p); width: 150px; height: 60px; text-indent: -9999px; overflow: hidden } #line { background: linear-gradient(red, red) 0 100% / 100% 2px no-repeat }
+            #both { background: linear-gradient(transparent, #000c), url('/p,(') } #mask { background: red; mask: url(/p); width: 20px; height: 20px }
+            #before { position: relative; height: 50px } #before::before { content: ''; position: absolute; inset: 0; background: linear-gradient(#fff, #eee) }</style>
+            <div id=wide>x</div><div id=cover><b>x</b></div><div id=light>x</div><div id=dark>x</div><a id=icon>x</a><div id=photo></div><div id=logo>x</div><span id=line>x</span>
+            <div id=both>x</div><div id=mask></div><div id=before>x</div><select id=field style='background: url(/p) no-repeat; width: 400px; height: 50px'></select>
+            <p contenteditable id=editor><span style='background: url(/p)'>x</span>".into(),
+        // More classes than fit into a small message.
+        "/classes" => format!("<title>Classes</title>{}<p id=last class='other ad'>x</p>", (0..60_000).map(|i| format!("<i class=number-of-a-class-{i}></i>")).collect::<String>()),
         "/night" => "<title>Night</title><style>body { background: #112 } p { color: #eee }</style><p>text".into(),
         // Nothing but a dark background at first.
         "/late" => "<title>Late</title><style>body { background: #112 } main { background: #eee; height: 100vh }</style><body><script>\
@@ -537,6 +548,14 @@ fn scripts_and_filters() {
     b.ok("trust");
     b.wait("{title} {trusted}", "Content ad unfiltered");
     b.ok("rule a.localhost * image block");
+
+    // The names of all classes of a page are one message, which was too long for the engine.
+    b.write("config/filters", "##.number-of-a-class-59999\n");
+    std::thread::sleep(Duration::from_millis(700));
+    b.open("b", "/classes", "Classes");
+    b.wait("{progress}", "");
+    b.js_is("getComputedStyle(document.querySelector('#last')).display", json!("block"));
+    b.js_is("getComputedStyle(document.querySelector('.number-of-a-class-59999')).display", json!("none"));
 }
 
 #[test]
