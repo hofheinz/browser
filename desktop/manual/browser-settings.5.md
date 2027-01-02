@@ -239,6 +239,14 @@ A number from 1 to 10000. Default: `60`.
 
 Pixels for each `scroll up`, `down`, `left` and `right`.
 
+### `scroll.duration`
+
+A number from 0 to 5000. Default: `150`.
+
+Milliseconds in which a page moves to another place after `scroll`. While a key is held, or pressed again
+before the page is there, it moves on evenly. With `0`, it jumps. This is only for keys and other commands;
+for the wheel, there is `web.smooth-scrolling`.
+
 ### `insert.on-click`
 
 `true` or `false`. Default: `true`.
@@ -607,7 +615,8 @@ Whether PDF files are shown in the browser. Otherwise, they are downloaded.
 
 `true` or `false`. Default: `false`.
 
-Whether scrolling is animated.
+Whether the engine animates scrolling with the wheel, and with keys that a page gets itself. For the command
+`scroll`, and so for all keys of the browser, there is `scroll.duration`.
 
 ### `web.scrollbars`
 

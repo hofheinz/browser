@@ -298,8 +298,8 @@ impl App {
             return Err(format!("unknown place \"{place}\""));
         }
         let view = self.current(window).ok_or("there is no page")?;
-        let step = self.config.settings.number("scroll.step");
-        let code = |force: bool| format!("br.scroll({}, {}, {step}, {force})", json!(place), json!(count));
+        let (step, ms) = (self.config.settings.number("scroll.step"), self.config.settings.number("scroll.duration"));
+        let code = |force: bool| format!("br.scroll({}, {}, {step}, {force}, {ms})", json!(place), json!(count));
         let n = self.backend.frames(view).len();
         if n < 2 {
             self.ask_page(view, 0, &code(true), |_, _| {});

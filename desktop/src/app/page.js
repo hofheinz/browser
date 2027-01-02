@@ -394,8 +394,63 @@
         return moves ? page : around(at(innerWidth / 2, innerHeight / 2), vertical) ?? page;
     };
 
-    // `force`: also if the cursor is in another frame.
-    const scroll = (where, count, step, force) => {
+    // What moves at the moment: `at` is where it is and `to` where it ends, both from left and top, and
+    // `speed` is in pixels per millisecond.
+    let moving = null, isDue = false;
+    const place = (e, [left, top]) => e.scrollTo({ left, top, behavior: 'instant' });
+    const placeOf = e => [e.scrollLeft, e.scrollTop];
+    const isNear = (a, b, most) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= most;
+    // Moves like something that is pulled by a spring and does not swing: it starts and ends softly, and
+    // does not stop between two steps while a key is held.
+    const moveSoon = () => {
+        if (!isDue) requestAnimationFrame(move);
+        isDue = true;
+    };
+    const move = now => {
+        const m = moving;
+        isDue = false;
+        if (!m) return;
+        // Something else has moved it, such as the wheel or the page.
+        if (!isNear(placeOf(m.target), m.set, 1)) return moving = null;
+        const pull = 6.6 / m.ms, time = Math.max(1, Math.min(100, now - (m.last ?? now - 16))), rest = Math.exp(-pull * time);
+        m.last = now;
+        for (const i of [0, 1]) {
+            const away = m.at[i] - m.to[i], turn = m.speed[i] + pull * away;
+            m.at[i] = m.to[i] + (away + turn * time) * rest;
+            m.speed[i] = (m.speed[i] - pull * turn * time) * rest;
+        }
+        const isThere = isNear(m.at, m.to, .5) && Math.hypot(...m.speed) < .02;
+        place(m.target, isThere ? m.to : m.at);
+        m.set = placeOf(m.target);
+        if (isThere) return moving = null;
+        // Some areas only stay at certain places.
+        if (!isNear(m.set, m.at, 2)) { place(m.target, m.to); return moving = null; }
+        moveSoon();
+    };
+    // Goes on from where it is to where `jump` leads, and returns whether that is another place. Nobody sees
+    // the jump itself.
+    const glide = (target, ms, jump) => {
+        const m = moving?.target === target ? moving : null;
+        if (moving && !m) { place(moving.target, moving.to); moving = null; }
+        const start = placeOf(target);
+        const isFree = m && isNear(start, m.set, 1);
+        if (isFree) place(target, m.to);
+        const before = placeOf(target);
+        jump();
+        const to = placeOf(target);
+        if (ms > 0 && !document.hidden && !isNear(start, to, 1)) {
+            place(target, start);
+            const isMoving = isFree && moving === m;
+            moving = { target, ms, to, at: isMoving ? m.at : start, speed: isMoving ? m.speed : [0, 0], set: placeOf(target), last: isMoving ? m.last : undefined };
+            moveSoon();
+        } else {
+            moving = null;
+        }
+        return before[0] !== to[0] || before[1] !== to[1];
+    };
+
+    // `force`: also if the cursor is in another frame. `ms`: how long it takes.
+    const scroll = (where, count, step, force, ms) => {
         const e = active();
         if (!force && (e?.localName === 'iframe' || e?.localName === 'frame' || (depth && !document.hasFocus()))) return false;
         const vertical = !['left', 'right'].includes(where);
@@ -403,26 +458,27 @@
         const view = target === document.scrollingElement ? innerHeight : target.clientHeight;
         const n = count ?? 1;
         const end = target.scrollHeight - view;
-        const before = [target.scrollLeft, target.scrollTop];
         const by = (x, y) => target.scrollBy({ left: x, top: y, behavior: 'instant' });
         const to = y => target.scrollTo({ top: y, behavior: 'instant' });
         // A little of what was there stays visible.
         const page = Math.max(view - 40, view * .8);
-        switch (where) {
-            case 'up': by(0, -step * n); break;
-            case 'down': by(0, step * n); break;
-            case 'left': by(-step * n, 0); break;
-            case 'right': by(step * n, 0); break;
-            case 'page-up': by(0, -page * n); break;
-            case 'page-down': by(0, page * n); break;
-            case 'half-up': by(0, -view / 2 * n); break;
-            case 'half-down': by(0, view / 2 * n); break;
-            case 'top': to(count === null ? 0 : end * count / 100); break;
-            case 'bottom': to(count === null ? end : end * count / 100); break;
-            default:
-                if (where.endsWith('%')) to(end * parseFloat(where) / 100); else by(0, parseFloat(where) * n);
-        }
-        return !depth || force || before[0] !== target.scrollLeft || before[1] !== target.scrollTop;
+        const jump = () => {
+            switch (where) {
+                case 'up': return by(0, -step * n);
+                case 'down': return by(0, step * n);
+                case 'left': return by(-step * n, 0);
+                case 'right': return by(step * n, 0);
+                case 'page-up': return by(0, -page * n);
+                case 'page-down': return by(0, page * n);
+                case 'half-up': return by(0, -view / 2 * n);
+                case 'half-down': return by(0, view / 2 * n);
+                case 'top': return to(count === null ? 0 : end * count / 100);
+                case 'bottom': return to(count === null ? end : end * count / 100);
+            }
+            if (where.endsWith('%')) to(end * parseFloat(where) / 100); else by(0, parseFloat(where) * n);
+        };
+        const hasMoved = glide(target, ms, jump);
+        return !depth || force || hasMoved;
     };
     const depth = window === top ? 0 : 1;
 

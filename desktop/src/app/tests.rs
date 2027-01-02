@@ -1344,7 +1344,7 @@ fn modes_and_keys() {
     // A count, and repeating it.
     b.keys("3j");
     let all = b.reply("br.scroll", |_| text("true"));
-    assert_eq!(all, [r#"br.scroll("down", 3, 60, true)"#]);
+    assert_eq!(all, [r#"br.scroll("down", 3, 60, true, 150)"#]);
     b.keys(".");
     assert_eq!(b.reply("br.scroll", |_| text("true")), all);
     // Keys for other keys, but not for themselves.

@@ -86,6 +86,7 @@ pub const ALL: &[Definition] = &[
     def("insert.on-focus", Bool, "false"),
     def("insert.leave-on-load", Bool, "true"),
     def("scroll.step", number(1.0, 10000.0), "60"),
+    def("scroll.duration", number(0.0, 5000.0), "150"),
     // Hints.
     def("hint.letters", Text, "asdfghjkl"),
     def("hint.capitals", Bool, "false"),

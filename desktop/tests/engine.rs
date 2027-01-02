@@ -415,6 +415,17 @@ fn pages_and_history() {
     b.js_is("scrollY > 100", json!(true));
     b.ok("scroll bottom");
     b.wait("{scroll}", "end");
+    // In steps, and to the same place as at once. What comes in between counts as well.
+    b.ok("scroll top ;; set scroll.step 100 ;; set scroll.duration 400");
+    b.js_is("scrollY", json!(0));
+    b.js("seen = [], addEventListener('scroll', () => seen.push(scrollY))");
+    b.ok("scroll down ;; scroll down");
+    b.js_is("scrollY", json!(200));
+    b.js_is("seen.length > 5 && seen.every((y, i) => !i || y >= seen[i - 1])", json!(true));
+    b.ok("set scroll.duration 0");
+    b.js("seen = []");
+    b.ok("scroll up ;; scroll 50%");
+    b.js_is("seen.length > 0 && seen.length < 3 && Math.abs(scrollY / (document.documentElement.scrollHeight - innerHeight) - .5) < .01", json!(true));
     b.ok("find text");
     b.wait("{found}", "1/2");
     b.ok("zoom 150");

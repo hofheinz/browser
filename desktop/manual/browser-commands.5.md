@@ -175,7 +175,7 @@ Goes in the other direction than `find-next`. With a count, by as many.
 
 Scrolls the page, or the area or frame in which the cursor is. `where` is one of these:
 
-- `up`, `down`, `left`, `right`: by the pixels in `scroll.step`.
+- `up`, `down`, `left`, `right`: by the pixels in `scroll.step`, and in the time in `scroll.duration`.
 - `page-up`, `page-down`: by almost the height of the window.
 - `half-up`, `half-down`: by half of it.
 - `top`, `bottom`: to the beginning or the end. With a count, both go to this percentage of the page.
