@@ -1,6 +1,6 @@
 # Package for Alpine Linux. build.sh builds it, with the name from the file NAME.
 pkgname=browser
-pkgver=0.1.4
+pkgver=0.1.5
 pkgrel=0
 pkgdesc="Web browser controlled by commands, keys and a configuration file"
 url="https://github.com/hofheinz/browser"

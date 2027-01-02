@@ -122,7 +122,7 @@ dependencies = [
 
 [[package]]
 name = "browser"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "browser-core",
  "browser-manual",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "browser-bookmarks"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "browser-core",
  "browser-manual",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "browser-manual"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "cc"
