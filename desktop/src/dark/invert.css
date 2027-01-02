@@ -1,0 +1,10 @@
+/* Light becomes dark, and colours stay similar. What is to keep its colours is inverted twice, which
+   only changes very bright ones. Frames do all this themselves. */
+:where(:root) { background-color: #fff; }
+:root, dialog:modal, :popover-open { filter: invert(1) hue-rotate(180deg) !important; }
+:where(:not(:is(var(--dark-keep)) *)) {
+  &:is(iframe, embed, object, var(--dark-keep)) { filter: invert(1) hue-rotate(180deg) !important; }
+  &:is(img, video, image) { filter: invert(1) hue-rotate(180deg) brightness(var(--dark-images)) !important; }
+}
+/* What fills the screen is not part of the page any more. */
+:is(img, video, iframe):fullscreen, :fullscreen :is(img, video, image, iframe) { filter: none !important; }

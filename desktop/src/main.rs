@@ -7,6 +7,7 @@ mod backend;
 mod bars;
 mod commands;
 mod config;
+mod dark;
 mod guard;
 mod http;
 mod keys;
@@ -188,6 +189,7 @@ fn run() -> Result<ExitCode, String> {
         user_agent: s.get("user-agent").into(),
         languages: s.get("languages").into(),
         scheme,
+        prefers_dark: (s.get("color-scheme") != "system").then(|| s.get("color-scheme") == "dark"),
         flags,
     };
     let code = backend::run(setup, guard.clone(), move |backend| {

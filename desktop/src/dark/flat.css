@@ -1,0 +1,56 @@
+:root { color-scheme: dark !important; }
+:root, body { background: var(--dark-background) !important; }
+
+/* Everything except for what is to keep its colours. */
+:where(:not(:is(var(--dark-keep)), :is(var(--dark-keep)) *)) {
+  /* One background and one colour of text. */
+  &, &::before, &::after {
+    color: var(--dark-foreground) !important;
+    outline-color: var(--dark-border) !important;
+    text-shadow: none !important;
+  }
+
+  /* Switches, bars of progress and samples of colours say something by their colour alone. */
+  &:where(:not(:is([role=switch], [role=progressbar], [class*=switch i], [class*=toggle i], [class*=slider i], [class*=progress i], [class*=swatch i]):is(:empty, :has(> :empty)),
+    :is([role=switch], [role=progressbar], [class*=switch i], [class*=toggle i], [class*=slider i], [class*=progress i], [class*=swatch i]) :empty)),
+  &:where(:not([role=switch], [class*=switch i], [class*=toggle i], [class*=slider i], :is([role=switch], [class*=switch i], [class*=toggle i], [class*=slider i]) *))::before,
+  &:where(:not([role=switch], [class*=switch i], [class*=toggle i], [class*=slider i], :is([role=switch], [class*=switch i], [class*=toggle i], [class*=slider i]) *))::after {
+    background-color: transparent !important;
+    border-color: var(--dark-border) !important;
+  }
+
+  /* Light gradients. Pictures often are backgrounds, too, above all those of buttons without a text. */
+  &:is(header, footer, nav, main, aside, section, article, form, table, thead, tbody, tr, td, th, pre),
+  &:is(button, [role=button]):not(:empty), &:is([type=submit], [type=button], [type=reset]):not([value=""]) {
+    background-image: none !important;
+  }
+
+  /* Parts that lie above the page. Their names are a guess. */
+  &:is(dialog, menu, nav, header, footer, aside, [popover], [aria-modal=true], [role=dialog], [role=menu], [role=listbox], [role=tooltip]),
+  &:is([class*=menu i], [class*=dropdown i], [class*=popup i], [class*=popover i], [class*=modal i], [class*=dialog i], [class*=tooltip i]),
+  &:is([class*=sticky i], [class*=banner i], [class*=toast i], [class*=suggest i], [class*=autocomplete i]):has(*) {
+    background-color: var(--dark-background) !important;
+  }
+  &::backdrop, &:is([class*=backdrop i], [class*=overlay i]) { background-color: rgb(0 0 0 / .5) !important; }
+
+  /* Fields, buttons and programs. */
+  &:is(input, textarea, select, button, [role=button], [class*=btn i], summary, pre, code, kbd, samp, option, optgroup, [contenteditable=true]),
+  &:is([role=option], [role=menuitem], tr):hover {
+    background-color: var(--dark-raised) !important;
+  }
+  &:is(pre *, code *, button *), &:is([type=image], [type=range], [type=checkbox], [type=radio]) { background-color: transparent !important; }
+  &::placeholder { color: var(--dark-foreground) !important; opacity: .6 !important; }
+  &:is(mark, mark *), &::selection { color: var(--dark-background) !important; background-color: var(--dark-foreground) !important; }
+
+  &:is(a:any-link, a:any-link *) { color: var(--dark-link) !important; }
+  &:is(a:visited, a:visited *) { color: var(--dark-visited) !important; }
+
+  /* Drawings without a colour of their own are black. */
+  &:where(svg:not([fill])) { fill: currentcolor; }
+  &:is(svg :is([fill=black], [fill="#000"], [fill="#000000"]), svg text) { fill: currentcolor !important; }
+  &:is(svg :is([stroke=black], [stroke="#000"], [stroke="#000000"])) { stroke: currentcolor !important; }
+  &:is(img, video, picture, canvas, iframe) { background-color: transparent !important; }
+  &:is(img, video) { filter: brightness(var(--dark-images)) !important; }
+  /* They are often black, without a background. This gives them an outline. */
+  &:is(img[src*=".svg" i]) { filter: drop-shadow(0 0 1px var(--dark-foreground)) !important; }
+}

@@ -491,6 +491,7 @@ impl App {
         if changed.iter().any(|n| n == "history.days") && s.number("history.days") == 0.0 {
             let _ = std::fs::remove_file(self.paths.data.join("history"));
         }
+        self.read_dark();
         let later: Vec<&str> = changed.iter().filter(|n| settings::find(n).is_some_and(|d| d.is_for_start())).map(|n| n.as_str()).collect();
         if old.is_some() && !later.is_empty() {
             self.message(format!("At the next start: {}", later.join(", ")));

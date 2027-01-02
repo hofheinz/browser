@@ -4,6 +4,7 @@
 
 use crate::backend::{self, Going, Navigation, PageSettings, Profile, Reply, Request, RequestType, Verdict, ViewId};
 use crate::config;
+use crate::dark::Dark;
 use browser_core::engine::Engine;
 use browser_core::filters::Replacement;
 use browser_core::host;
@@ -169,6 +170,7 @@ pub struct Guard {
     waker: OnceLock<Arc<dyn Fn() + Send + Sync>>,
     /// Hosts that may be used without encryption until the browser ends.
     insecure: Mutex<HashSet<String>>,
+    dark: Mutex<Dark>,
     /// Addresses that were tried with encryption, and what they were before.
     encrypted: Mutex<VecDeque<(String, String)>>,
     replacements: Mutex<VecDeque<Given>>,
@@ -188,6 +190,7 @@ impl Guard {
             notes: Mutex::default(),
             waker: OnceLock::new(),
             insecure: Mutex::default(),
+            dark: Mutex::default(),
             encrypted: Mutex::default(),
             replacements: Mutex::default(),
             encrypted_first: AtomicBool::new(true),
@@ -374,10 +377,25 @@ impl Guard {
             return json!({"noStorage": false, "invert": false, "csp": [], "calls": [], "filter": false, "hide": [], "style": [], "procedural": [], "generic": false});
         }
         let mut plan = self.engine.frame(location);
+        plan.invert = false;
         // The engine refuses everything else by itself.
         let page = self.plan(&location.page());
         plan.no_storage = page.storage == "block" && page.cookies != "block";
-        json!(plan)
+        let mut plan = json!(plan);
+        plan["dark"] = self.dark_style(&location.page(), &location.document());
+        plan
+    }
+
+    pub fn set_dark(&self, dark: Dark) -> bool {
+        let mut old = lock(&self.dark);
+        let changed = *old != dark;
+        *old = dark;
+        changed
+    }
+
+    /// The dark style for a document in a page, if it gets one.
+    pub fn dark_style(&self, page: &str, document: &str) -> Value {
+        if self.plan(page).dark == "css" { lock(&self.dark).of(document) } else { Value::Null }
     }
 
     /// The pages to which a document can belong. Nobody says to which tab.

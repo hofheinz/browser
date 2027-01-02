@@ -31,8 +31,8 @@ command or setting explains it.
 
 `--config <file>`
 
-Uses this configuration file instead of `~/.config/browser/config`. The files for bookmarks, rules and
-filters are in the same directory. Use it together with `--data`: a browser that is running already ignores
+Uses this configuration file instead of `~/.config/browser/config`. The files for bookmarks, rules,
+filters and dark pages are in the same directory. Use it together with `--data`: a browser that is running already ignores
 it, and otherwise the bookmarks, rules and filters in that directory replace those that are stored.
 
 ### `--data`
@@ -79,6 +79,7 @@ as in `vi`:
 | `yy` `pp` | Copy the address, and open a copied one |
 | `M` | Add a bookmark |
 | `sj` `ss` | Switch JavaScript for this site, and show what applies to it |
+| `sd` | Show this site in dark colours, or as it is |
 | `gf` `gS` | Fill in a form from a password manager, and store it there |
 | `i` | Keys go to the page |
 | `<Escape>` | Keys are commands again. Also ends everything else |
@@ -212,6 +213,10 @@ What sites may do. See [browser-sites(5)](browser-sites.5.md).
 ### `~/.config/browser/filters`
 
 Filters of your own. See the same page.
+
+### `~/.config/browser/dark.css`
+
+Rules of your own for dark pages. See [browser-settings(5)](browser-settings.5.md).
 
 ### `~/.local/share/browser`
 

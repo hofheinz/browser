@@ -280,8 +280,13 @@ impl App {
                 let path = self.file_of(first).ok_or_else(|| format!("unknown file \"{first}\""))?;
                 // The editor should not begin with nothing.
                 self.write_files();
+                if first == "dark" && !path.exists() {
+                    let text = crate::dark::template(self.set("dark.style"));
+                    config::write(&path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
+                }
                 self.edit_file(path, |app, path| {
                     if path == app.paths.config { app.reload_config() } else { app.read_files() }
+                    app.read_dark();
                 });
             }
             "lists-update" => {
@@ -774,7 +779,7 @@ impl App {
                 // Between the strict and the convenient choice.
                 let (a, b) = match d.name {
                     "cookies" | "storage" => ("session", "allow"),
-                    "dark" => ("off", "force"),
+                    "dark" => ("off", if now == "force" { "force" } else { "css" }),
                     _ => ("block", "allow"),
                 };
                 debug_assert!(all.contains(&a) && all.contains(&b));
@@ -799,6 +804,8 @@ impl App {
             }
             // These take effect at the next question, or when the site is closed.
             "camera" | "microphone" | "location" | "protected-media" | "container" | "desktop-site" => {}
+            // Only the engine has to begin anew.
+            "dark" if now != "force" && value != "force" => self.darken(),
             _ => self.reload(w),
         }
         Ok(())

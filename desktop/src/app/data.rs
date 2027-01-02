@@ -3,6 +3,7 @@
 use super::{App, Download, Paths, now};
 use crate::backend::{DownloadState, Profile, ViewId, WindowId};
 use crate::config;
+use crate::dark::Dark;
 use crate::guard;
 use crate::http::Network;
 use browser_core::bookmark_text::{Outline, keep_comments};
@@ -349,10 +350,33 @@ impl App {
         self.write_files();
     }
 
+    fn dark_file(&self) -> PathBuf {
+        self.paths.config.with_file_name("dark.css")
+    }
+
+    /// Takes over the settings for dark pages and the style of the user.
+    pub fn read_dark(&mut self) {
+        let own = fs::read(self.dark_file()).unwrap_or_default();
+        if self.guard.set_dark(Dark::new(&self.config.settings, &String::from_utf8_lossy(&own))) {
+            self.darken();
+        }
+    }
+
+    /// Changes pages that are open already.
+    pub fn darken(&mut self) {
+        let views: Vec<(ViewId, String)> = self.tabs.iter().filter(|(_, t)| guard::is_web(&t.url)).map(|(v, t)| (*v, t.url.clone())).collect();
+        for (view, page) in views {
+            for (i, frame) in self.backend.frames(view).into_iter().enumerate() {
+                let document = if guard::is_web(&frame.url) { &frame.url } else { &page };
+                self.ask_page(view, i, &format!("br.darken({})", self.guard.dark_style(&page, document)), |_, _| {});
+            }
+        }
+    }
+
     /// Notices changes from now on.
     pub fn watch_files(&mut self) {
         let real = |p: &PathBuf| fs::canonicalize(p).unwrap_or(p.clone());
-        let all: Vec<PathBuf> = std::iter::once(&self.paths.config).chain(self.files.all.iter().map(|f| &f.path)).flat_map(|p| [p.clone(), real(p)]).collect();
+        let all: Vec<PathBuf> = [&self.paths.config, &self.dark_file()].into_iter().chain(self.files.all.iter().map(|f| &f.path)).flat_map(|p| [p.clone(), real(p)]).collect();
         let directories: BTreeSet<PathBuf> = all.iter().filter_map(|p| p.parent()).map(Path::to_path_buf).collect();
         self.files.config = fs::read(&self.paths.config).ok();
         let remote = self.remote();
@@ -378,6 +402,7 @@ impl App {
             if config.is_some() && config != app.files.config {
                 app.reload_config();
             }
+            app.read_dark();
             app.read_files();
         });
     }
@@ -397,8 +422,10 @@ impl App {
 
     /// Where a file is that can be edited.
     pub fn file_of(&self, what: &str) -> Option<PathBuf> {
-        if what == "config" {
-            return Some(self.paths.config.clone());
+        match what {
+            "config" => return Some(self.paths.config.clone()),
+            "dark" => return Some(self.dark_file()),
+            _ => {}
         }
         self.files.all.iter().find(|f| f.kind.name() == what).map(|f| f.path.clone())
     }

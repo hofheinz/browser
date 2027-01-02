@@ -46,6 +46,8 @@ pub struct Setup {
     pub languages: String,
     /// Scheme of the address that scripts of ours send their questions to.
     pub scheme: String,
+    /// What pages are told about the colours that the user likes, unless the system knows it.
+    pub prefers_dark: Option<bool>,
     /// Further options of the engine.
     pub flags: Vec<String>,
 }

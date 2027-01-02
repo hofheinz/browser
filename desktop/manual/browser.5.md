@@ -415,6 +415,8 @@ bind sj site no-scripting toggle
 bind sJ site --keep no-scripting toggle
 bind sc site cookies toggle
 bind sC site --keep cookies toggle
+bind sd site dark toggle
+bind sD site --keep dark toggle
 bind st trust
 bind sT trust --keep
 bind ss open --tab browser:site

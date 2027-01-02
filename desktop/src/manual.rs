@@ -40,7 +40,7 @@ fn facts(d: &Definition) -> String {
         Kind::Words if d.name == "engine.flags" => "Words".into(),
         Kind::Words => "A program".into(),
     };
-    let restart = if matches!(d.name, "languages" | "user-agent" | "engine.flags" | "pointer.theme" | "pointer.size") { " Takes effect at the next start." } else { "" };
+    let restart = if matches!(d.name, "languages" | "user-agent" | "engine.flags" | "pointer.theme" | "pointer.size" | "color-scheme") { " Takes effect at the next start." } else { "" };
     format!("{what}. Default: {}.{restart}", if d.default.is_empty() { "empty" } else { d.default })
 }
 
@@ -182,7 +182,7 @@ fn examples() {
                     language::parse(l, &BTreeMap::new()).unwrap_or_else(|e| panic!("{}: {l}: {e}", p.title()));
                 }),
                 // Checked by hand.
-                "sh" | "json" | "text" | "filters" => {}
+                "sh" | "json" | "text" | "filters" | "css" => {}
                 other => panic!("{}: {other}", p.title()),
             }
         }

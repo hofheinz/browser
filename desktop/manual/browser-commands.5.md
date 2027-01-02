@@ -480,8 +480,8 @@ is closed.
 
 `edit <what>`
 
-Opens one of the files of the browser in `editor`: `config`, `rules`, `filters` or `bookmarks`. Changes take
-effect when the file is saved.
+Opens one of the files of the browser in `editor`: `config`, `rules`, `filters`, `bookmarks` or `dark`, which
+is for the style of dark pages. Changes take effect when the file is saved.
 
 ### `import`
 

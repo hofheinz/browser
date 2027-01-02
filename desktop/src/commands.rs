@@ -134,7 +134,7 @@ use Hint::*;
 pub const SCROLL: &[&str] = &["up", "down", "left", "right", "page-up", "page-down", "half-up", "half-down", "top", "bottom"];
 pub const HINT_ACTIONS: &[&str] = &["follow", "tab", "background", "window", "private", "yank", "hover", "focus", "download", "prompt"];
 pub const YANK: &[&str] = &["url", "title", "host", "selection", "markdown", "link"];
-pub const EDIT: &[&str] = &["config", "rules", "filters", "bookmarks"];
+pub const EDIT: &[&str] = &["config", "rules", "filters", "bookmarks", "dark"];
 pub const CLEAR: &[&str] = &["site", "all", "cache", "history"];
 pub const TEXT: &[&str] = &["copy", "cut", "paste", "undo", "redo", "select-all", "unselect"];
 const WHERE: [Opt; 5] = [flag("tab", 't'), flag("background", 'b'), flag("window", 'w'), flag("private", 'p'), flag("here", ' ')];

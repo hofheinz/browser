@@ -460,6 +460,13 @@ pub fn run(setup: Setup, guard: Arc<dyn Guard>, start: Start) -> i32 {
     // Every site in processes of its own. The engine only does this if asked to.
     let mut flags = vec!["--site-per-process".to_string()];
     flags.extend(setup.flags);
+    if let Some(dark) = setup.prefers_dark {
+        // Only the last one of these options counts.
+        let name = "--blink-settings=";
+        let others: Vec<String> = flags.extract_if(.., |f| f.starts_with(name)).map(|f| f[name.len()..].to_string()).collect();
+        let all: Vec<String> = others.into_iter().chain([format!("preferredColorScheme={}", if dark { 0 } else { 1 })]).collect();
+        flags.push(format!("{name}{}", all.join(",")));
+    }
     let quoted: Vec<String> = flags.iter().map(|f| format!("\"{}\"", f.replace('"', "\"\"\""))).collect();
     crate::programs::set_only_here("QTWEBENGINE_CHROMIUM_FLAGS", quoted.join(" ").into());
     START.set(Some(start));

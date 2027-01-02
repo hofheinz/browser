@@ -5,8 +5,8 @@ pages, and *filter lists*. All three work as in uBlock Origin, and its saved set
 `browser:site` shows what applies to the current page, what it has loaded, and what was blocked and why.
 
 The quickest way to change something are keys. `sj` switches JavaScript of the current site on or off, `sc`
-lets it keep its cookies, and `st` switches all filtering off. All of this lasts until the browser ends. The
-same with a capital letter (`sJ`, `sC`, `sT`) is for good. All of these keys go back and forth, so `sJ` after
+lets it keep its cookies, `sd` makes it dark, and `st` switches all filtering off. All of this lasts until the
+browser ends. The same with a capital letter (`sJ`, `sC`, `sD`, `sT`) is for good. All of these keys go back and forth, so `sJ` after
 `sj` takes back what `sj` did. To try something first and then keep it, use the command `keep-changes`.
 
 ## Switches
@@ -100,8 +100,10 @@ Whether videos and sound wait for a click or key.
 
 `auto`, `off`, `force` or `css`. Default: `auto`.
 
-With `force`, the engine shows pages in dark colours. With `css`, all colours except for those of images are
-inverted, which is simpler and sometimes better. `auto` and `off` leave pages as they are.
+With `css`, pages get a dark style sheet, see [browser-settings(5)](browser-settings.5.md) for its settings.
+With `force`, the engine changes the colours by itself. This keeps more of the look of a page, but there is
+less to set up. `auto` and `off` leave pages as they are. If the whole system is dark, or `color-scheme` says
+so, many pages are dark by themselves. On a phone, `css` inverts all colours except for those of images.
 
 ### `zoom`
 

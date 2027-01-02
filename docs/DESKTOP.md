@@ -156,6 +156,20 @@ names for downloads, and questions. Questions of pages (`alert`, permissions, lo
 always with the site that asks. They cannot cover the address, and pages cannot imitate them because
 they cannot draw there.
 
+### Dark pages
+
+The setting `color-scheme` is what pages are told that the user likes. The switch `dark` is for those that do
+not care, with a value for each site like all switches. `force` is the dark mode of the engine. `css` adds one
+style sheet: one of two that are built in (`src/dark/`), with the colours from the settings in place of
+variables, and the rules of the user in `dark.css`, where `@site host { … }` is for single sites. There is no
+analysis of the page's own styles, which would be slow, long, and never finished. Instead, everything gets
+the same few colours (`flat`), or is inverted (`invert`).
+
+The script of the browser adds the style sheet to each document and each component before anything is drawn,
+and takes it out of effect if the page turns out to be dark by itself. The rules are in layers, as `!important`
+there is stronger than that of the page, and those of the user are in the first one, which is the strongest.
+Pages only see what counts for them, and no names of settings or other sites.
+
 ## 6. Hints
 
 `hint` shows a short label at everything that can be clicked, and typing the label activates it. The

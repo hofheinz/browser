@@ -47,6 +47,13 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
         "/form" => "<title>Form</title><input name=q type=search><form><input name=token type=hidden value=s3cret><input name=user><input type=password name=pw oninput=\"document.title='typed ' + value\">\
             <input type=checkbox name=stay value=yes><select name=lang><option>de<option>en</select><textarea name=more></textarea><input type=submit name=go></form>".into(),
         "/strange" => STRANGE.into(),
+        "/bright" => "<title>Bright</title><style>body { background: white } #p { color: black !important; background: #eee !important }</style>\
+            <p id=p>text</p><div id=own></div><div role=switch><i style=background:red></i></div><a href=/never>link</a>\
+            <script>own.attachShadow({ mode: 'open' }).innerHTML = '<style>b { color: black }</style><b>inside</b>'</script>".into(),
+        "/night" => "<title>Night</title><style>body { background: #112 } p { color: #eee }</style><p>text".into(),
+        // Nothing but a dark background at first.
+        "/late" => "<title>Late</title><style>body { background: #112 } main { background: #eee; height: 100vh }</style><body><script>\
+            setTimeout(() => document.body.innerHTML = '<main><p>text</main>', 2000)</script>".into(),
         "/strange-frame" => format!("<title>Around</title><iframe src=http://b.localhost:{port}/strange width=600 height=400></iframe><script>addEventListener('message', e => document.title = e.data)</script>"),
         "/store" => "<title>Store</title><script>
             const open = indexedDB.open('d'); open.onupgradeneeded = () => open.result.createObjectStore('s');
@@ -706,6 +713,61 @@ fn strange_forms() {
 }
 
 /// The engine takes half a minute to write cookies. So this is not in the test below.
+#[test]
+#[ignore = "needs the engine"]
+fn dark_pages() {
+    let mut b = Browser::start("set color-scheme dark\nset engine.flags --blink-settings=hideScrollbars=true\nset dark.background #010203\nset dark.foreground #a0b0c0");
+    let (back, front) = ("rgb(1, 2, 3)", "rgb(160, 176, 192)");
+    let colours = "['body backgroundColor', '#p color', '#p backgroundColor', 'i backgroundColor'].map(x => { const [e, p] = x.split(' '); return getComputedStyle(document.querySelector(e))[p] })\
+        .concat(getComputedStyle(own.shadowRoot.querySelector('b')).color)";
+    let (red, clear) = ("rgb(255, 0, 0)", "rgba(0, 0, 0, 0)");
+    let (bright, dark) = (json!(["rgb(255, 255, 255)", "rgb(0, 0, 0)", "rgb(238, 238, 238)", red, "rgb(0, 0, 0)"]), json!([back, front, clear, red, front]));
+    b.open("a", "/bright", "Bright");
+    b.js_is("matchMedia('(prefers-color-scheme: dark)').matches", json!(true));
+    b.js_is(colours, bright.clone());
+    // At once, without loading the page again.
+    b.js("window.same = 1");
+    b.ok("site dark toggle");
+    b.js_is(colours, dark.clone());
+    b.ok("set dark.background #040506");
+    b.js_is("getComputedStyle(document.body).backgroundColor", json!("rgb(4, 5, 6)"));
+    b.ok("set dark.background #010203");
+    // The page cannot see how it is set up.
+    b.js_is("document.adoptedStyleSheets.some(s => [...s.cssRules].some(r => r.cssText.includes('--dark')))", json!(false));
+    b.write("config/dark.css", "#p { color: rgb(9, 9, 9) !important } @site b.localhost { #p { color: rgb(8, 8, 8) !important } }");
+    b.js_is("getComputedStyle(p).color", json!("rgb(9, 9, 9)"));
+    fs::remove_file(b.directory.join("config/dark.css")).unwrap();
+    b.js_is(colours, dark.clone());
+    b.ok("set dark.keep [role=switch], #p");
+    b.js_is("[getComputedStyle(p).color, getComputedStyle(document.body).color]", json!(["rgb(0, 0, 0)", front]));
+    b.ok("set dark.keep \"\"");
+    b.ok("site dark toggle");
+    b.js_is(colours, bright);
+    b.js_is("window.same", json!(1));
+
+    b.ok("site dark default");
+    b.ok("site --everywhere dark css");
+    b.open("a", "/bright", "Bright");
+    b.js_is(colours, dark);
+    // One that is dark already stays as it is, unless it only seems to be.
+    b.open("a", "/night", "Night");
+    b.js_is("[document.body, document.querySelector('p')].map(e => getComputedStyle(e)).map(s => s.backgroundColor + s.color)", json!(["rgb(17, 17, 34)rgb(0, 0, 0)", "rgba(0, 0, 0, 0)rgb(238, 238, 238)"]));
+    b.ok("set dark.only-bright false");
+    b.js_is("getComputedStyle(document.body).backgroundColor", json!(back));
+    b.ok("set dark.only-bright true");
+    b.open("a", "/late", "Late");
+    b.js_is("getComputedStyle(document.body).backgroundColor", json!("rgb(17, 17, 34)"));
+    b.js_is("document.querySelector('main') && getComputedStyle(document.querySelector('main')).backgroundColor", json!(clear));
+    b.ok("set dark.style invert");
+    b.js_is("getComputedStyle(document.documentElement).filter", json!("invert(1) hue-rotate(180deg)"));
+
+    b.write("config/dark.css.new", "p { top: 0 }");
+    b.ok("set editor sh -c 'cp \"$0\" \"$0.old\"; cat \"$0.new\" > \"$0\"' {file}");
+    b.ok("edit dark");
+    b.until("the style", || fs::read_to_string(b.directory.join("config/dark.css")).is_ok_and(|t| t.contains("top")));
+    assert!(fs::read_to_string(b.directory.join("config/dark.css.old")).unwrap().contains("@site"));
+}
+
 #[test]
 #[ignore = "needs the engine"]
 fn cookies_after_a_crash() {

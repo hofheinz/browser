@@ -17,7 +17,11 @@
     };
     const note = (what, data) => ask('note', location.href, top(), what, data);
     window['@BRIDGE@'] = {
-        frame: (href, origin, top) => ask('frame', href, origin, top),
+        frame: (href, origin, top) => {
+            const plan = ask('frame', href, origin, top);
+            darken(parse(plan).dark);
+            return plan;
+        },
         generic: (href, origin, top, names) => ask('generic', href, origin, top, names),
         blocked: url => parse(ask('blocked', location.href, top(), url)),
         report: report => ask('report', location.href, top(), report),
@@ -44,6 +48,84 @@
     addEventListener('focusin', event => {
         if (document.hasFocus() && isEditable(event.composedPath()[0])) note('focus', true);
     }, true);
+
+    // ---- Dark pages ----
+
+    let sheet = null, dark = null, isSearching = false;
+    const still = new CSSStyleSheet();
+    still.replaceSync('*,::before,::after{transition:none!important}');
+
+    const adopt = (root, sheet) => {
+        if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+    };
+    // Also inside of components, which the style of the page does not reach.
+    const adoptAll = root => {
+        adopt(root, sheet);
+        for (const e of root.querySelectorAll('*')) if (e.shadowRoot) adoptAll(e.shadowRoot);
+    };
+
+    // From 0 to 1, or nothing if one can look through the colour.
+    const brightness = colour => {
+        const [, kind, values] = /^([a-z]+)\((?:[a-z][a-z0-9-]* )?(.*)\)$/.exec(colour) ?? [];
+        const [a, b, c, alpha = 1] = (values?.match(/-?[\d.]+(?:e[+-]?\d+)?/g) ?? []).map(Number);
+        if (!kind || alpha < .5) return null;
+        if (kind === 'rgb' || kind === 'rgba') return (a * .3 + b * .59 + c * .11) / 255;
+        return kind === 'color' ? a * .3 + b * .59 + c * .11 : kind.startsWith('ok') ? a : a / 100;
+    };
+    // Whether the page is dark by itself, in most of five places. As long as there is nothing to be
+    // seen, this is not known.
+    const isDark = isComplete => {
+        const schemes = getComputedStyle(document.documentElement).colorScheme;
+        const empty = schemes.includes('dark') && (!schemes.includes('light') || matchMedia('(prefers-color-scheme: dark)').matches) ? 0 : 1;
+        const hits = [[.5, .1], [.1, .5], [.5, .5], [.9, .5], [.5, .9]].map(([x, y]) => at(innerWidth * x, innerHeight * y));
+        if (!isComplete && hits.every(e => !e || e === document.body || e === document.documentElement)) return false;
+        const places = hits.map(e => {
+            for (; e; e = e.parentElement ?? e.getRootNode().host) {
+                const found = brightness(getComputedStyle(e).backgroundColor);
+                if (found !== null) return found;
+            }
+            return empty;
+        });
+        return places.filter(b => b < .4).length > 2;
+    };
+
+    const check = isComplete => {
+        if (!dark || !document.body) return;
+        adoptAll(document);
+        if (!dark.onlyBright) return;
+        // Nothing of this is ever seen, unless something changes its colours slowly.
+        adopt(document, still);
+        sheet.disabled = true;
+        sheet.disabled = isDark(isComplete);
+        document.documentElement.offsetWidth;
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== still);
+    };
+
+    // With nothing, the page looks as it wants to.
+    const darken = style => {
+        dark = style ?? null;
+        if (!dark && !sheet) return;
+        if (!sheet) {
+            sheet = new CSSStyleSheet();
+            document.addEventListener('DOMContentLoaded', () => check(false));
+            // Some pages only begin to draw themselves then.
+            addEventListener('load', () => [0, 300, 1500].forEach(time => setTimeout(check, time, time > 1000)));
+            new MutationObserver(() => {
+                if (isSearching || !dark) return;
+                isSearching = true;
+                setTimeout(() => {
+                    isSearching = false;
+                    adoptAll(document);
+                    // A page can have been dark only because there was nothing yet.
+                    if (sheet.disabled) sheet.disabled = isDark(true);
+                }, sheet.disabled ? 50 : 300);
+            }).observe(document, { childList: true, subtree: true });
+        }
+        sheet.replaceSync(dark?.css ?? '');
+        sheet.disabled = !dark;
+        adopt(document, sheet);
+        check(document.readyState === 'complete');
+    };
 
     // ---- Hints ----
 
@@ -492,7 +574,7 @@
     };
 
     window.br = {
-        hints, label, typed, clear, scroll, form, contents, fill, text, setText, selection, address,
+        hints, label, typed, clear, scroll, form, contents, fill, text, setText, selection, address, darken,
         point: i => found[i] && found[i].e.isConnected ? point(found[i].e) : null,
         focus: i => found[i] ? focus(found[i].e) : false,
         // Where a place in the nth of these frames is in this document, unless something covers it.

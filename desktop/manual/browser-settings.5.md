@@ -351,6 +351,115 @@ them. Those in private windows are never remembered.
 The names of sites are also on the disk as long as data of them have to be deleted or may stay, as the
 browser has to know where to look after a crash.
 
+## Dark pages
+
+Many pages have dark colours of their own, and use them if they are told that you like them. That is the
+setting `color-scheme`. For all others, there is the switch `dark`, with a value for each site. With `css`,
+the browser adds a small style sheet of its own. This is good for dark pages everywhere:
+
+```
+set --save color-scheme dark
+site --keep --everywhere dark css
+```
+
+The key `sd` switches the dark style sheet on and off for the current site, `sD` does it for good. All
+settings below take effect in open pages at once, except for the first one.
+
+The style sheet only consists of a few general rules, so some pages look odd. To correct this, use
+`edit dark`. It opens the file `dark.css` next to the configuration, for your own rules:
+
+```css
+/* The logo is black. */
+@site example.org, example.net {
+  #logo { filter: invert(1) !important; }
+}
+/* Headings have a colour everywhere. */
+h1, h2, h3 { color: var(--dark-link) !important; }
+```
+
+- With `!important`, a rule is stronger than all of the page and of `dark.style`. Without it, it is weaker.
+- `var(--dark-background)` and so on stand for the settings with these names.
+- `@site` is for the named hosts and everything below them.
+
+To write everything yourself, use `dark.style none`. If there is no file yet, `edit dark` begins with the
+rules of `flat` then.
+
+A page can find out that it is shown in other colours, and read the rules that count for it. If that
+matters, only use the style for some sites.
+
+### `color-scheme`
+
+`system`, `light` or `dark`. Default: `system`. Takes effect at the next start.
+
+Which colours pages are told that you like. It is also for the pages of the browser itself. `system` asks the
+desktop environment, and means `light` if there is none.
+
+### `dark.style`
+
+`flat`, `invert` or `none`. Default: `flat`.
+
+The style sheet for sites with `dark css`. `flat` gives everything the same few colours, which are set below,
+and only images stay as they are. `invert` turns light into dark and keeps the colours, so a page that is
+partly dark becomes partly light. With `none`, there is only your own file.
+
+### `dark.only-bright`
+
+`true` or `false`. Default: `true`.
+
+Whether pages that are dark already are left alone. This is found out by the colour of the background in five
+places.
+
+### `dark.keep`
+
+A text. Default: empty.
+
+Parts of pages that keep their colours, as selectors of CSS with commas between them, for example
+`pre, .chart` for programs and diagrams. This is best for parts that have a background of their own.
+
+### `dark.background`
+
+A colour. Default: `#1d2021`.
+
+Background of pages with `dark.style flat`, as all colours below.
+
+### `dark.raised`
+
+A colour. Default: `#32302f`.
+
+Background of fields, buttons and programs in pages.
+
+### `dark.foreground`
+
+A colour. Default: `#d5c4a1`.
+
+Text of pages.
+
+### `dark.border`
+
+A colour. Default: `#504945`.
+
+Lines and frames in pages.
+
+### `dark.link`
+
+A colour. Default: `#83a598`.
+
+Links that were not visited yet.
+
+### `dark.visited`
+
+A colour. Default: `#d3869b`.
+
+Links that were visited.
+
+### `dark.images`
+
+A number from 10 to 100. Default: `85`.
+
+Brightness of images and videos in percent.
+
+## Abilities of pages
+
 ### `web.webgl`
 
 `true` or `false`. Default: `true`.
@@ -503,6 +612,16 @@ Words. Default: empty. Takes effect at the next start.
 Further options for Chromium, separated by spaces, for example `--disable-gpu` if the graphics driver makes
 trouble. Some of them switch off what protects you. `--site-per-process` is always set, so that sites do not
 share processes.
+
+The dark colours of the switch `dark force` can be changed here, too:
+
+```conf
+set engine.flags --dark-mode-settings=ImagePolicy=1
+```
+
+`ImagePolicy=1` leaves all images as they are, and `2` decides for each. `InversionAlgorithm` from 1 to 4 and
+`BackgroundBrightnessThreshold` from 0 to 255 say how colours are changed, and how dark a background has to be
+to stay. Several of them are separated by commas.
 
 ### `engine.max-age`
 
