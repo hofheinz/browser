@@ -238,6 +238,15 @@ class UiTest {
         return result.removeSurrounding("\"")
     }
 
+    /**
+     * The page is on the screen, and its script has run. Android 17 sometimes leaves out what a script has
+     * changed while the page was loading, when it says what a screen reader sees. So the page is asked as well.
+     */
+    private fun seeScripts() = wait("scripts work") {
+        val isShown = onMain { app.browser.current?.current?.view?.isShown == true }
+        true.takeIf { find("scripts work") != null || (isShown && eval("document.getElementById('js')?.textContent", 3) == "scripts work") }
+    }
+
     private fun shell(command: String) = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { String(it.readBytes()) }
 
     // Tests.
@@ -339,7 +348,7 @@ class UiTest {
 
     @Test fun scriptsAreToggled() {
         visit("/news")
-        see("scripts work")
+        seeScripts()
         screenshot("page")
         tap("JavaScript")
         see("no scripts")
@@ -347,7 +356,7 @@ class UiTest {
         assertEquals("no-scripting: a.localhost true", core.rulesText().trim())
         see("JavaScript: blocked")
         tap("JavaScript")
-        see("scripts work")
+        seeScripts()
         assertEquals("", core.rulesText().trim())
     }
 
@@ -377,14 +386,14 @@ class UiTest {
         screenshot("address")
         tap("Open")
         awaitPage("/typed")
-        see("scripts work")
+        seeScripts()
         // Going back from the address does not change anything.
         tap("Address")
         see("Open")
         automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         // The first one may only have closed the keyboard.
         wait("page") {
-            if (nodes().any { it.says("scripts work") }) true
+            if (nodes().any { it.says("/typed") } && nodes().none { it.says("Open") }) true
             else { automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(500); null }
         }
         assertEquals(1, onMain { app.browser.tabs.size })
@@ -439,7 +448,7 @@ class UiTest {
         screenshot("blocked")
         tap("Show the page anyway")
         awaitPage("/ad")
-        see("scripts work")
+        seeScripts()
         core.setUserFilters("")
         core.compile()
     }
@@ -470,7 +479,7 @@ class UiTest {
         core.set("setting", "theme", "dark")
         // The activity is created anew, but the page stays.
         wait("dark page") { true.takeIf { eval("matchMedia('(prefers-color-scheme: dark)').matches", 3) == "true" } }
-        see("scripts work")
+        seeScripts()
         screenshot("dark")
         assertEquals(before, server.requests.size)
         // A site that wants to be light.
@@ -486,7 +495,7 @@ class UiTest {
         val monitor = instrumentation.addMonitor(MainActivity::class.java.name, null, false)
         onMain { activity.recreate() }
         assertNotNull(monitor.waitForActivityWithTimeout(20_000))
-        see("scripts work")
+        seeScripts()
         assertEquals("1", eval("window.mark"))
         tap("JavaScript")
         see("no scripts")
