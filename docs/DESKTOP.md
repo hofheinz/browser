@@ -269,13 +269,19 @@ take its time, for example to show a menu. Then it prints **one JSON object** (U
   imitated sites, so it only makes an exception for `http:` that became `https:`. With
   `set form.check site`, other hosts of the same site are fine, too.
 - Forms inside a frame of another site are found too. The command then gets the address of the frame.
-- Fields are filled as if the user had typed, so that scripts of the page notice.
+- A name that no field has is looked for among their attributes `id`.
+- Fields are filled as if the user had typed: the field gets a click, then each letter comes with the events of
+  its key, and the engine itself inserts it, as it does for a real key. Setting the value is not enough for
+  pages that keep the content somewhere else, for example to show stars of their own in place of a password.
+  `set form.typing false` sets the value at once, and `form.delay` waits between letters. What was filled in
+  is compared with what should be there, and a difference is reported.
 
 ### 8.2 `store`
 
 `form.store` gets the same kind of object on standard input, never as an argument, where other programs
 could see it. It contains the fields of the form with the cursor, or else of the form with a password, that
-are not empty.
+are not empty. If a page shows stars of its own in place of a password, the password is taken from the hidden
+field where such pages keep it. If there is none, nothing is stored.
 
 ### 8.3 Suggestions for the format
 

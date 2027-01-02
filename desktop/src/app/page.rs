@@ -371,9 +371,11 @@ impl App {
             if !app.is_same_frame(view, frame, &url) {
                 return app.error("The page has changed in the meantime, so nothing was filled in.");
             }
-            app.ask_page(view, frame, &format!("br.fill({})", json!(fields)), move |app, done| {
-                match read(done).as_u64() {
-                    Some(n) if n > 0 => app.message(format!("filled {n} field{}", if n == 1 { "" } else { "s" })),
+            let id = app.number();
+            let how = json!({"letters": app.config.settings.is("form.typing"), "delay": app.config.settings.number("form.delay") as u64});
+            app.ask_page(view, frame, &format!("br.fill({}, {id}, {how})", json!(fields)), move |app, found| {
+                match read(found).as_u64() {
+                    Some(n) if n > 0 => app.filling = Some((id, n)),
                     _ => return app.error("None of the fields fits to this page."),
                 }
                 if let (Some(tab), Some(id)) = (app.tabs.get_mut(&view), entry_id) {
@@ -397,6 +399,16 @@ impl App {
         });
     }
 
+    /// Some of the fields that were to be filled in could be.
+    pub fn filled(&mut self, data: &Value) {
+        let Some((_, all)) = self.filling.filter(|(id, _)| data[0] == *id) else { return };
+        self.filling = None;
+        match data[1].as_u64().unwrap_or(0) {
+            n if n == all => self.message(format!("filled {n} field{}", if n == 1 { "" } else { "s" })),
+            n => self.error(format!("Only {n} of {all} fields could be filled in.")),
+        }
+    }
+
     pub fn store_form(&mut self, window: WindowId, update: bool, info: Option<&str>) -> Result<(), String> {
         let view = self.current(window).ok_or("there is no page")?;
         if self.set("form.store").is_empty() {
@@ -406,7 +418,11 @@ impl App {
         self.find_form(view, move |app, frame, url| {
             let Some(origin) = guard::origin(&url) else { return app.error("This form does not belong to a site.") };
             app.ask_page(view, frame, "br.contents()", move |app, contents| {
-                let Value::Object(fields) = read(contents) else { return app.error("The form cannot be read.") };
+                let contents = read(contents);
+                let Value::Object(fields) = contents["fields"].clone() else { return app.error("The form cannot be read.") };
+                if contents["masked"] == true {
+                    return app.error("The page shows only stars instead of the password, so the form cannot be stored.");
+                }
                 if fields.is_empty() {
                     return app.message("Nothing is filled in on this form.");
                 }

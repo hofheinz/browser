@@ -260,16 +260,27 @@
         return { focus: document.hasFocus() && inputs(root).includes(e), password: secret(root).some(isVisible), fields: inputs(root).length };
     };
 
+    // Some pages replace what was typed by stars, and keep it in an invisible field next to them.
+    const isMasked = value => /^([*•●∙·⬤＊])\1*$/u.test(value);
+    const twin = (root, e) => [...root.querySelectorAll('input')].find(o => o !== e && (o.id === e.id || o.parentNode === e.parentNode)
+        && !isVisible(o) && o.value.length === e.value.length && !isMasked(o.value));
+
     const contents = () => {
         const root = findForm();
-        const result = {};
-        if (root) {
-            for (const [key, e] of named(root)) {
-                const value = e.type === 'checkbox' ? (e.checked ? e.value : '') : e.value;
-                if (value) result[key] = value;
+        const fields = {}, twins = [];
+        let masked = false;
+        for (const [key, e] of root ? named(root) : []) {
+            let value = e.type === 'checkbox' ? (e.checked ? e.value : '') : e.value;
+            if (e.type === 'password' && isMasked(value)) {
+                const other = twin(root, e);
+                twins.push(other);
+                masked ||= !other;
+                value = other?.value;
             }
+            if (value) fields[key] = value;
         }
-        return result;
+        for (const [key, e] of root ? named(root) : []) if (twins.includes(e)) delete fields[key];
+        return { fields, masked };
     };
 
     const parseKey = key => {
@@ -283,64 +294,177 @@
         return { name: hasType ? rest.slice(0, colon) : rest, type: hasType ? type : '', number };
     };
 
+    const change = e => e.dispatchEvent(new Event('change', { bubbles: true }));
+
+    // At once, like something that replaces the whole field.
     const put = (e, value) => {
-        e.focus();
-        const before = [e.value, e.checked].join();
-        if (e.type === 'checkbox') {
-            if (e.checked !== (value === 'on' || value === e.value)) e.click();
-            return;
-        }
-        if (e.localName === 'select') {
-            const option = [...e.options].find(o => o.value === value) ?? [...e.options].find(o => o.text.trim() === value);
-            if (!option) return;
-            e.value = option.value;
-        } else {
-            e.value = value;
-        }
-        if ([e.value, e.checked].join() === before) return;
-        // As if someone had typed it.
+        const before = e.value;
+        e.value = value;
+        if (e.value === before) return;
         e.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText', data: value }));
-        e.dispatchEvent(new Event('change', { bubbles: true }));
+        change(e);
     };
 
-    const fill = fields => {
-        const root = findForm();
-        if (!root) return [];
-        const open = inputs(root).filter(e => !e.disabled && !e.readOnly);
-        const normal = type => type || 'text';
-        const done = [], missing = [];
-        for (const [key, value] of Object.entries(fields)) {
-            const { name, type, number } = parseKey(key);
-            const same = open.filter(e => (e.getAttribute('name') ?? '') === name && normal(typeOf(e)) === normal(type));
-            const e = normal(type) === 'radio' ? same.find(e => e.value === value) : same[number - 1];
-            if (!e) {
-                missing.push({ key, type, value });
+    // ---- Typing like a person ----
+
+    // There are pages that only look at the last letter when a field changes, that only look when a
+    // key is released, or that deal with every key themselves.
+
+    const pause = time => new Promise(done => setTimeout(done, time));
+
+    // What a keyboard says about a letter. The numbers are those of an American keyboard, and some of
+    // them are also the codes of other characters: 46 is a dot, but also the key Delete.
+    const plainKeys = "`1234567890-=[]\\;',./ ", shiftedKeys = '~!@#$%^&*()_+{}|:"<>?';
+    const numbers = { '`': 192, '-': 189, '=': 187, '[': 219, ']': 221, '\\': 220, ';': 186, "'": 222, ',': 188, '.': 190, '/': 191, ' ': 32 };
+    const codes = { '`': 'Backquote', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight', '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash', ' ': 'Space' };
+    const keyOf = letter => {
+        const shifted = shiftedKeys.indexOf(letter);
+        const base = shifted < 0 ? letter.toLowerCase() : plainKeys[shifted];
+        const isDigit = /^[0-9]$/.test(base), isLetter = /^[a-z]$/.test(base);
+        const keyCode = isDigit || isLetter ? base.toUpperCase().charCodeAt(0) : numbers[base] ?? 0;
+        return { key: letter, code: isDigit ? `Digit${base}` : isLetter ? `Key${base.toUpperCase()}` : codes[base] ?? '', keyCode, shiftKey: base !== letter };
+    };
+    const backspace = { key: 'Backspace', code: 'Backspace', keyCode: 8 };
+
+    // Whether the page has nothing against it.
+    const send = (e, type, more) => e.dispatchEvent(new KeyboardEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, ...more }));
+
+    // Puts a letter where the cursor is, or removes what is selected. This is what the engine does
+    // for a real key, and the page cannot tell the difference. It can have moved the cursor to
+    // another field, or the field is invisible. Then this is as close as it gets.
+    const write = (e, letter) => {
+        const what = { bubbles: true, composed: true, inputType: letter ? 'insertText' : 'deleteContentBackward', data: letter || null };
+        if (!e.dispatchEvent(new InputEvent('beforeinput', { ...what, cancelable: true }))) return;
+        if (active() === e) return document.execCommand(letter ? 'insertText' : 'delete', false, letter);
+        e.value = letter ? e.value + letter : '';
+        e.dispatchEvent(new InputEvent('input', what));
+    };
+
+    // Without the focus of the window, the engine tells the page nothing about that of the field.
+    const enter = e => {
+        if (active() !== e) e.focus();
+        if (active() === e && !document.hasFocus()) for (const [type, bubbles] of [['focus', false], ['focusin', true]]) e.dispatchEvent(new FocusEvent(type, { bubbles, composed: true }));
+        for (const type of ['mousedown', 'mouseup', 'click']) e.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window, detail: 1 }));
+    };
+    const leave = e => {
+        for (const [type, bubbles] of [['blur', false], ['focusout', true]]) e.dispatchEvent(new FocusEvent(type, { bubbles, composed: true }));
+    };
+
+    // Whether a field has accepted a value. It may show something else: stars, or spaces in between.
+    const holds = (e, value) => {
+        const letters = text => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        return e.value === value
+            || isMasked(e.value) && e.value.length === value.length
+            || e.maxLength > 0 && e.value === value.slice(0, e.maxLength)
+            || e.type !== 'password' && letters(value) !== '' && letters(e.value) === letters(value);
+    };
+
+    const canType = (e, value) => ['text', 'password', 'email', 'tel', 'url', 'search', 'textarea'].includes(e.type) || (e.type === 'number' && /^\d+$/.test(value));
+    const isClosed = e => e.disabled || e.readOnly;
+
+    // Returns whether the field could be filled in.
+    const typeInto = async (e, value, how) => {
+        if (e.localName !== 'textarea') value = value.replace(/[\r\n]/g, '');
+        if (isVisible(e)) enter(e);
+        // Some fields can only be changed after something has happened in others, or in them.
+        for (let i = 0; i < 20 && isClosed(e); i++) await pause(50);
+        if (isClosed(e)) return false;
+        // Nothing to do. The page knows it already.
+        if (e.value === value) return true;
+        if (!how.letters || value.length > 500 || !canType(e, value)) {
+            put(e, value);
+            return true;
+        }
+        if (e.value) {
+            e.select();
+            if (send(e, 'keydown', backspace)) write(e, '');
+            send(e, 'keyup', backspace);
+            await pause(how.delay);
+        }
+        for (const letter of value) {
+            if (letter === '\n') {
+                write(e, letter);
                 continue;
             }
-            if (e.type === 'radio') {
-                if (!e.checked) e.click();
-            } else {
-                put(e, value);
-            }
-            done.push(e);
+            const key = keyOf(letter), code = letter.codePointAt(0);
+            // A page that stops a key wants to deal with it on its own.
+            if (send(e, 'keydown', key) && send(e, 'keypress', { ...key, keyCode: code, charCode: code })) write(e, letter);
+            send(e, 'keyup', key);
+            // So that the page can do what it does after each letter.
+            await pause(how.delay);
+            if (!e.isConnected) return false;
+        }
+        if (!holds(e, value)) put(e, value);
+        // Otherwise, the engine does it when the cursor leaves the field.
+        if (active() !== e) change(e);
+        return true;
+    };
+
+    const choose = (e, value) => {
+        if (isClosed(e)) return false;
+        if (e.type === 'radio' || e.type === 'checkbox') {
+            e.focus();
+            if (e.checked !== (e.type === 'radio' || value === 'on' || value === e.value)) e.click();
+            return true;
+        }
+        const option = [...e.options].find(o => o.value === value) ?? [...e.options].find(o => o.text.trim() === value);
+        if (!option) return false;
+        e.focus();
+        put(e, option.value);
+        return true;
+    };
+
+    // Returns how many fields there are to fill in. How many were is reported later, under this id.
+    const fill = (fields, id, how) => {
+        const root = findForm();
+        if (!root) return 0;
+        const normal = type => type || 'text';
+        const all = inputs(root), jobs = new Map(), missing = [];
+        for (const [key, value] of Object.entries(fields)) {
+            const { name, type, number } = parseKey(key);
+            const fits = all.filter(e => normal(typeOf(e)) === normal(type) && (type !== 'radio' || e.value === value));
+            const byName = fits.filter(e => (e.getAttribute('name') ?? '') === name);
+            const same = byName.length || !name ? byName : fits.filter(e => e.id === name);
+            const nth = type === 'radio' ? 0 : number - 1;
+            const e = same.filter(e => !isClosed(e))[nth] ?? same[nth];
+            if (e) jobs.set(e, value);
+            else missing.push({ type, value });
         }
         // Names of fields change now and then. If there is only one password on both sides, it is
         // clear what belongs to it, and the same for what comes before it.
         const wanted = missing.filter(m => m.type === 'password');
-        const passwords = secret(root).filter(e => open.includes(e) && isVisible(e));
+        const passwords = secret(root).filter(e => !isClosed(e) && isVisible(e));
         const names = Object.keys(fields).map(parseKey).filter(k => k.type === 'password');
-        if (wanted.length === 1 && names.length === 1 && passwords.length === 1 && !done.includes(passwords[0])) {
-            const isLogin = e => isEditable(e) && e.type !== 'password' && isVisible(e) && !done.includes(e);
-            const before = open.slice(0, open.indexOf(passwords[0])).filter(isLogin).at(-1);
+        if (wanted.length === 1 && names.length === 1 && passwords.length === 1 && !jobs.has(passwords[0])) {
+            const isLogin = e => isEditable(e) && e.type !== 'password' && isVisible(e) && !jobs.has(e);
+            const before = all.slice(0, all.indexOf(passwords[0])).filter(isLogin).at(-1);
             const login = missing.filter(m => ['', 'text', 'email', 'tel'].includes(m.type));
-            if (before && login.length === 1) {
-                put(before, login[0].value);
-                done.push(before);
-            }
-            put(passwords[0], wanted[0].value);
-            done.push(passwords[0]);
+            if (before && login.length === 1) jobs.set(before, login[0].value);
+            jobs.set(passwords[0], wanted[0].value);
         }
-        return done.length;
+        // From top to bottom, but text last, as a choice can change which fields there are. So the
+        // cursor ends up where Return sends the form.
+        const isText = e => isInput(e) && e.type !== 'radio' && e.type !== 'checkbox';
+        const order = [...jobs].sort(([a], [b]) => isText(a) - isText(b) || all.indexOf(a) - all.indexOf(b));
+        (async () => {
+            // The program that was asked for the password may have had the focus until now.
+            if (window.top !== window) window.focus();
+            for (let i = 0; i < 20 && !document.hasFocus(); i++) await pause(25);
+            let done = 0, last = null;
+            for (const [e, value] of order) {
+                if (isText(e) ? await typeInto(e, value, how) : choose(e, value)) done++;
+                last = e;
+            }
+            if (last && active() === last && isText(last)) {
+                change(last);
+                leave(last);
+                // Otherwise, the page would see the cursor arrive when the window gets the focus back,
+                // and there are fields that become empty then.
+                if (!document.hasFocus()) active()?.blur?.();
+            }
+            note('filled', [id, done]);
+        })();
+        return order.length;
     };
 
     // ---- Everything else ----

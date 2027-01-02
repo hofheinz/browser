@@ -1037,7 +1037,7 @@ fn forms() {
     b.command(&format!("set form.query sh -c 'read u; test \"$u\" = \"$1\" && test \"$u\" = \"$BROWSER_URL\" && cat \"$0\"' {} {{url}}", entry.display()));
     b.keys("gS");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
-    b.reply("br.contents()", |_| text(r#"{"field.user:text":"me","field.pw:password":"secret"}"#));
+    b.reply("br.contents()", |_| text(r#"{"fields":{"field.user:text":"me","field.pw:password":"secret"},"masked":false}"#));
     b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 2 fields")));
     let stored: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
     assert_eq!((&stored["url"], &stored["type"], &stored["field.pw:password"]), (&"https://a.example".into(), &"form".into(), &"secret".into()));
@@ -1046,13 +1046,30 @@ fn forms() {
 
     b.keys("gf");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
-    b.until(|_| b.fake.scripts.borrow().iter().any(|s| s.2.contains("br.fill")));
-    assert_eq!(b.reply("br.fill", |_| text("2")), [r#"br.fill({"field.user:text":"me","field.pw:password":"secret"})"#]);
+    let filled = |expected: &str| {
+        b.until(|_| b.fake.scripts.borrow().iter().any(|s| s.2.contains("br.fill")));
+        let asked = b.reply("br.fill", |_| text("2")).remove(0);
+        let (fields, rest) = asked.split_once("}, ").unwrap();
+        assert_eq!(fields, r#"br.fill({"field.user:text":"me","field.pw:password":"secret"#.to_string() + "\"");
+        let (id, how) = rest.split_once(", ").unwrap();
+        assert_eq!(how, expected);
+        id.parse::<u64>().unwrap()
+    };
+    let note = |id: u64, n: u64| {
+        let message = serde_json::json!(["note", "https://a.example/", "", "filled", [id, n]]).to_string();
+        crate::backend::Guard::ask(&*b.app(|a| a.guard.clone()), Profile::Normal, "", "xq:ask", &message);
+        b.event(Event::Wake);
+    };
+    let id_of_form = filled(r#"{"letters":true,"delay":0})"#);
+    assert_ne!(b.get("{message}"), "filled 2 fields");
+    note(id_of_form + 99, 2);
+    assert_ne!(b.get("{message}"), "filled 2 fields");
+    note(id_of_form, 2);
     assert_eq!(b.get("{message}"), "filled 2 fields");
     // The same entry again, with another password.
     b.command("store --update --info=\"second one\"");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
-    b.reply("br.contents()", |_| text(r#"{"field.pw:password":"new"}"#));
+    b.reply("br.contents()", |_| text(r#"{"fields":{"field.pw:password":"new"},"masked":false}"#));
     b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 1 field ")));
     let stored: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
     assert_eq!((stored["eid"].as_str(), stored["info"].as_str()), (Some(&*id), Some("second one")));

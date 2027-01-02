@@ -76,7 +76,29 @@ If the key of the password does not fit to the page, but there is exactly one pa
 visible field for it in the page, it is filled in nevertheless, and so is the field before it. This helps if
 a site has renamed them.
 
-Scripts of the page notice the changes as if somebody had typed.
+If there is no field with this name, but one with this name as its `id`, that one is filled in.
+
+## How fields are filled in
+
+Many pages do not accept a field that suddenly has a value. They wait for keys, or only look at the last
+letter each time something changes. So the browser does what a person would do, and the scripts of the page
+can hardly tell the difference:
+
+- Checkboxes, radio buttons and lists come first, then the text, from top to bottom. The cursor ends up in
+  the last text field, mostly the one for the password, so that `<Return>` sends the form.
+- Each field gets the cursor and is clicked. If it cannot be changed yet, the browser waits for up to a
+  second. Then the text is typed letter by letter, each with all events of a real key.
+- If a page still does not take the text, the whole field is replaced.
+
+Texts of more than 500 letters are always filled in at once, and `set form.typing false` does this for all
+fields. For pages that cannot keep up, there can be a pause after each letter, in milliseconds:
+
+```conf
+set form.delay 30
+```
+
+Some pages show stars of their own instead of a password, and keep what was typed somewhere else in the
+form. `store` finds it there. If it does not, nothing is stored, and there is a message.
 
 ## Protection against imitated sites
 

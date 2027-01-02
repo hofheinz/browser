@@ -46,6 +46,8 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
         "/inner" => "<title>Inner</title><a href=/second target=_top>in the frame</a><input oninput=\"top.postMessage(value, '*')\">".into(),
         "/form" => "<title>Form</title><input name=q type=search><form><input name=token type=hidden value=s3cret><input name=user><input type=password name=pw oninput=\"document.title='typed ' + value\">\
             <input type=checkbox name=stay value=yes><select name=lang><option>de<option>en</select><textarea name=more></textarea><input type=submit name=go></form>".into(),
+        "/strange" => STRANGE.into(),
+        "/strange-frame" => format!("<title>Around</title><iframe src=http://b.localhost:{port}/strange width=600 height=400></iframe><script>addEventListener('message', e => document.title = e.data)</script>"),
         "/store" => "<title>Store</title><script>
             const open = indexedDB.open('d'); open.onupgradeneeded = () => open.result.createObjectStore('s');
             open.onsuccess = () => { const s = open.result.transaction('s', 'readwrite').objectStore('s'), old = s.get('k');
@@ -81,6 +83,38 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
         _ => return None,
     })
 }
+
+/// Fields for which it is not enough to have a value. `state()` is what the page believes.
+const STRANGE: &str = r#"<title>Strange</title><form onsubmit="return false">
+<input name=user>
+<input name=late disabled>
+<input name=locked readonly onfocus="this.removeAttribute('readonly')">
+<input name=own>
+<input name=phone>
+<input name=upper>
+<input name=short maxlength=3>
+<input name=refused>
+<span><input id=pw type=password><input id=pw style="display:none"></span>
+<button disabled>go</button></form><script>
+const $ = name => document.querySelector(`[name=${name}]`), model = { user: '', own: '', password: '', left: [], changes: 0 };
+// Allows the next one only after this one.
+$('user').oninput = e => { model.user = e.target.value; setTimeout(() => $('late').disabled = false, 50); };
+// Does not let the browser write anything.
+$('own').onkeydown = e => { e.preventDefault(); model.own = (e.keyCode === 8 ? '' : model.own + e.key); e.target.value = model.own; };
+$('phone').oninput = e => e.target.value = e.target.value.replace(/\D/g, '').replace(/(\d\d\d)(?=\d)/g, '$1 ');
+$('upper').oninput = e => e.target.value = e.target.value.toUpperCase();
+$('refused').onbeforeinput = e => e.preventDefault();
+// Shows stars, and only looks at the last letter. Keys that could have moved the cursor start again.
+const [stars, hidden] = document.querySelectorAll('#pw'), set = text => { model.password = hidden.value = text; stars.value = '*'.repeat(text.length); document.querySelector('button').disabled = !text; };
+stars.oninput = () => set(stars.value.length > model.password.length ? model.password + stars.value.at(-1) : model.password.slice(0, -1));
+stars.onfocus = stars.onmousedown = () => set('');
+stars.onkeyup = e => { if ([8, 9, 37, 38, 39, 40, 46].includes(e.keyCode)) set(''); };
+addEventListener('focusout', e => model.left.push(e.target.name || e.target.id));
+addEventListener('change', () => model.changes++);
+window.state = () => [model.user, $('late').value, $('locked').value, model.own, $('phone').value, $('upper').value, $('short').value, $('refused').value, model.password, document.querySelector('button').disabled];
+addEventListener('message', e => document.title = e.data);
+setInterval(() => top.postMessage(JSON.stringify(window.state()), '*'), 100);
+</script>"#;
 
 impl Server {
     fn start() -> Self {
@@ -590,7 +624,8 @@ fn password_manager() {
     b.ok("reload");
     b.js_is("document.forms[0]?.pw.value", json!(""));
     b.ok("fill");
-    b.wait("{title}", "typed p\"ä");
+    b.wait("{message}", "filled 5 fields");
+    assert_eq!(b.get("{title}"), "typed p\"ä");
     b.js_is("(f => [f.user.value, f.stay.checked, f.lang.value, f.more.value, f.token.value])(document.forms[0])", json!(["me", true, "en", "two\nlines", "s3cret"]));
     // Also without the word in front, if there is no name.
     b.ok("reload");
@@ -610,7 +645,64 @@ fn password_manager() {
     std::thread::sleep(Duration::from_millis(500));
     b.js_is("document.forms[0].pw.value", json!(""));
     b.answer("y");
+    b.wait("{message}", "filled 5 fields");
     b.js_is("document.forms[0].pw.value", json!("p\"ä"));
+}
+
+/// Pages that want to see somebody typing.
+#[test]
+#[ignore = "needs the engine"]
+fn strange_forms() {
+    let mut b = Browser::start("");
+    let entry = b.directory.join("entry").display().to_string();
+    b.ok(&format!("set form.query cat {entry}"));
+    b.ok(&format!("set form.store sh -c 'cat > \"$0\"' {entry}"));
+    // Codes of some of these letters are also those of keys that move the cursor.
+    let secret = "aB.%&'(9-ü";
+    let sites = [b.server.url("a", ""), b.server.url("b", "")];
+    let record = |site: &str| {
+        let names = [("user", "me"), ("late", "l"), ("locked", "k"), ("own", "o.n"), ("phone", "1234567"), ("upper", "abc"), ("short", "12345"), ("refused", "r")];
+        let mut record: serde_json::Map<String, Value> = names.iter().map(|(n, v)| (format!("field.{n}"), json!(v))).collect();
+        record.extend([("url".into(), json!(site)), ("field.:password".into(), json!(secret))]);
+        fs::write(&entry, Value::Object(record).to_string()).unwrap();
+    };
+    let done = json!(["me", "l", "k", "o.n", "123 456 7", "ABC", "123", "r", secret, false]);
+    record(&sites[0]);
+    b.open("a", "/strange", "Strange");
+    for _ in 0..2 {
+        b.ok("message filling");
+        b.ok("fill");
+        b.wait("{message}", "filled 9 fields");
+        assert_eq!(b.js_in("--page", "state()"), done);
+    }
+    // Every field was left, also the last one, where the cursor still is.
+    assert_eq!(b.js_in("--page", "model.left.slice(-9)"), json!(["user", "late", "locked", "own", "phone", "upper", "short", "refused", "pw"]));
+    assert_eq!(b.js("document.activeElement.type"), json!("password"));
+    // What is stored is what was typed, and only once.
+    b.ok("store");
+    b.until("the entry", || fs::read_to_string(&entry).is_ok_and(|t| t.ends_with('\n')));
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&entry).unwrap()).unwrap();
+    assert_eq!((&stored["field.:password"], stored.as_object().unwrap().keys().filter(|k| k.starts_with("field.")).count()), (&json!(secret), 9));
+    // Without what was typed, stars are not worth storing.
+    b.js("(pw => { pw.nextSibling.remove(); pw.value = '***' })(document.querySelector('#pw'))");
+    b.ok("store");
+    b.wait("{message}", "The page shows only stars instead of the password, so the form cannot be stored.");
+    assert!(fs::read_to_string(&entry).unwrap().contains("aB."));
+
+    // In a frame of another site, and then without typing.
+    record(&sites[1]);
+    b.open("a", "/strange-frame", "Around");
+    b.until("the frame", || b.get("{title}").starts_with('['));
+    b.ok("message filling");
+    b.ok("fill");
+    b.wait("{title}", &done.to_string());
+    record(&sites[0]);
+    b.ok("set form.typing false");
+    b.open("a", "/strange", "Strange");
+    b.ok("message filling");
+    b.ok("fill");
+    b.wait("{message}", "filled 9 fields");
+    assert_eq!(b.js_in("--page", "state()")[8], json!("ü"));
 }
 
 /// The engine takes half a minute to write cookies. So this is not in the test below.

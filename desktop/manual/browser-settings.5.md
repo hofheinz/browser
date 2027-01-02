@@ -601,6 +601,20 @@ if it is from another host of the same site, such as `login.example.org` and `ww
 pages without encryption. Everything else is only filled after a question, as this is how imitated sites are
 noticed.
 
+### `form.typing`
+
+`true` or `false`. Default: `true`.
+
+Whether `fill` types letter by letter, like a person, instead of replacing the content of a field at once.
+Many pages need this, for example those with password fields of their own.
+
+### `form.delay`
+
+A number from 0 to 1000. Default: `0`.
+
+Pause after each letter that `fill` types, in milliseconds, for pages that cannot keep up. Even with 0, the
+page gets the time to react to the letter.
+
 ## Filter lists
 
 ### `lists.update`

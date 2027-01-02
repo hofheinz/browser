@@ -182,6 +182,8 @@ pub struct App {
     /// Lines typed in the prompt.
     lines: Vec<String>,
     last_command: Option<(String, Option<u32>)>,
+    /// The form that is being filled in, and how many fields it has for that.
+    filling: Option<(u64, u64)>,
     messages: VecDeque<(u64, String)>,
     /// What a caller from outside gets to read.
     output: Option<Answer>,
@@ -241,6 +243,7 @@ impl App {
             visited: Vec::new(),
             lines: Vec::new(),
             last_command: None,
+            filling: None,
             messages: VecDeque::new(),
             output: None,
             quitting: false,
@@ -745,6 +748,10 @@ impl App {
             done(self);
         }
         for note in self.guard.take_notes() {
+            if note.what == "filled" {
+                self.filled(&note.data);
+                continue;
+            }
             let on = note.data.as_bool().unwrap_or(false);
             // Only what someone can type into can have done that.
             let window = self.active;

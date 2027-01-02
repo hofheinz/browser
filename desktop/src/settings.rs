@@ -120,6 +120,8 @@ pub const ALL: &[Definition] = &[
     def("form.query", Words, ""),
     def("form.store", Words, ""),
     def("form.check", OneOf(&["origin", "site"]), "origin"),
+    def("form.typing", Bool, "true"),
+    def("form.delay", number(0.0, 1000.0), "0"),
     // Data of others.
     def("lists.update", Bool, "true"),
     def("sync.kind", OneOf(&["webdav", "caldav", "carddav", "folder"]), "webdav"),
