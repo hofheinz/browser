@@ -198,6 +198,12 @@ Consequences:
 
 Host rules apply to subdomains, and the most specific host wins, as in uBO.
 
+There is one difference. If the scripts of a host are blocked on a page, for example by `* * 3p-script block`, a
+frame of this host does not run those either that are written inside of it. In uBO, the rule is only about
+files, and a frame can do everything a script can if it brings its scripts along. Whoever blocks scripts of
+other sites hardly expects that. A rule that allows the host (`news.example player.example * noop`) is for
+both. It is done with a policy for the frame, like that for `no-scripting`.
+
 ### 3.2 Records
 
 Everything that syncs is a flat set of records:

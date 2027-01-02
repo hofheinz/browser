@@ -104,6 +104,9 @@ For a request from a page on host *S* to host *D*, check in this order and stop 
 Within each step the most specific `source` matching *S* wins. *D* is third-party if it lies outside
 the registrable domain (public suffix plus one label) of *S*.
 
+Scripts inside of a document from a third-party host *D* count like a file with scripts from *D*: if that would
+be blocked, the document runs no scripts.
+
 `block` blocks and `allow` allows the request without consulting filter lists. `noop` only cancels
 broader rules; filter lists still apply.
 

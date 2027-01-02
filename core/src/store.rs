@@ -540,6 +540,11 @@ impl Store {
         &self.tables.rules
     }
 
+    /// Whether scripts of other sites may run on a host, apart from rules for single ones.
+    pub fn allows_third_party_scripts(&self, host: &str) -> bool {
+        self.tables.rules.evaluate_type(host, RuleType::ThirdPartyScript).is_none_or(|m| m.action != Action::Block)
+    }
+
     /// What the rules say about a request, in uBO's order. `page_url` is the page shown in the tab.
     pub fn decide(&self, page_url: &str, request_url: &str, kind: RequestType) -> Decision {
         if let Some(directive) = self.trusted(page_url) {

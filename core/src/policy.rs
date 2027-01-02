@@ -25,6 +25,8 @@ pub struct PagePlan {
     pub host: String,
     pub site: String,
     pub javascript: bool,
+    /// Whether that includes scripts of other sites, apart from single hosts.
+    pub third_party_scripts: bool,
     /// `allow`, `session` or `block`.
     pub cookies: String,
     pub storage: String,
@@ -56,6 +58,7 @@ pub fn plan(store: &Store, page: &str) -> PagePlan {
         host: page_host.into(),
         site: host::site(page_host).into(),
         javascript: trusted.is_some() || switch("no-scripting") != "true",
+        third_party_scripts: trusted.is_some() || store.allows_third_party_scripts(page_host),
         cookies: switch("cookies"),
         storage: switch("storage"),
         third_party_cookies: switch("3p-cookies") == "allow",
@@ -158,8 +161,11 @@ pub fn frame_plan(store: &Store, filters: &Filters, frame: &Location, found: &Pa
     if plan.trusted.is_some() {
         return result;
     }
-    if !plan.javascript {
-        // Whoever asks is a script, so the setting of the engine came too late.
+    // A frame of another site whose scripts are blocked does not run those either that are written inside
+    // of it, and are never requested. uBO lets them run.
+    let is_silent = || third_party && matches!(store.decide(page, &document, RequestType::Script), Decision::Rule(m) if m.action == Action::Block);
+    // Without JavaScript, whoever asks is a script, so the setting of the engine came too late.
+    if !plan.javascript || is_silent() {
         result.csp.push("script-src 'none'".into());
     }
     result.csp.extend(filters.csp(&document));
@@ -499,6 +505,18 @@ mod tests {
         assert!(p.javascript && !p.third_party_cookies && p.csp.is_empty() && p.container.is_empty());
         assert_eq!((p.cookies.as_str(), p.storage.as_str()), ("session", "session"));
         assert!(!plan(&store("no-scripting: page.example true"), PAGE).javascript);
+        assert!(p.third_party_scripts);
+        for (rules, expected) in [
+            ("* * 3p-script block", false),
+            ("* * 3p block", false),
+            ("* * 3p block\n* * 3p-script noop", true),
+            ("* * 3p-script block\npage.example * 3p-script noop", true),
+            // Exceptions for single hosts, and the other way round.
+            ("* * 3p-script block\npage.example cdn.example * noop", false),
+            ("* cdn.example * block", true),
+        ] {
+            assert_eq!(plan(&store(rules), PAGE).third_party_scripts, expected, "{rules}");
+        }
     }
 
     #[test]
@@ -506,7 +524,7 @@ mod tests {
         let mut s = store("no-scripting: * true\ncookies: * block\n* * 3p block");
         s.apply(&[crate::store::Change::new(crate::store::TRUSTED, "page.example", true)], 1).unwrap();
         let p = plan(&s, PAGE);
-        assert!(p.javascript && p.csp.is_empty() && p.trusted.is_some());
+        assert!(p.javascript && p.third_party_scripts && p.csp.is_empty() && p.trusted.is_some());
         assert_eq!(p.cookies, "block");
         assert!(!check(&s, &filters("||ads.example^"), &get("https://ads.example/x.js", "")).block);
     }
@@ -717,13 +735,31 @@ mod tests {
         assert_eq!(p.csp.len(), 1);
         let p = of(&s, sub);
         // Rules of the page, filters of the frame.
-        assert!(p.csp[0].starts_with("script-src https://page.example") && p.csp[1..] == ["worker-src blob:", "img-src 'none'"]);
+        assert!(p.csp[0].starts_with("script-src https://page.example") && p.csp[1..] == ["worker-src blob:", "script-src 'none'", "img-src 'none'"]);
         assert_eq!(p.calls, [["setConstant", "a", "1"]]);
         assert!(p.hide.contains(&".f".into()) && !p.hide.contains(&".ad".into()));
         assert!(p.no_storage);
         assert!(!of(&store("3p-cookies: page.example allow"), sub).no_storage);
         // Frames of the same site are not third-party.
-        assert!(!of(&s, at("https://b.page.example/", "https://b.page.example", "https://www.page.example")).no_storage);
+        let p = of(&s, at("https://b.page.example/", "https://b.page.example", "https://www.page.example"));
+        assert!(!p.no_storage && p.csp.len() == 1);
+
+        // Scripts inside of frames are treated as if they came from a file next to it.
+        let runs = |rules: &str, frame: Location| !of(&store(rules), frame).csp.contains(&"script-src 'none'".to_string());
+        let empty = at("about:blank", "https://frame.example", "https://www.page.example");
+        let data = at("data:text/html,x", "null", "https://www.page.example");
+        for (rules, expected) in [
+            ("", true),
+            ("* * 3p-script block", false),
+            ("* * 3p block", false),
+            ("* * 3p-script block\npage.example * 3p-script noop", true),
+            ("* * 3p-script block\npage.example frame.example * noop", true),
+            ("* * 3p-script block\npage.example https://frame.example/ script allow", true),
+            ("page.example https://frame.example/ script block", false),
+            ("* * 3p-frame block\n* * 1p-script block", true),
+        ] {
+            assert_eq!((runs(rules, sub), runs(rules, empty), runs(rules, data), runs(rules, main)), (expected, expected, true, true), "{rules}");
+        }
 
         let p = of(&store("storage: page.example block\nno-cosmetic-filtering: page.example true"), main);
         assert!(p.no_storage && !p.filter && p.hide.is_empty());

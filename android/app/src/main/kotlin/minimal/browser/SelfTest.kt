@@ -71,7 +71,8 @@ class SelfTest(private val app: App, private val rules: String = RULES, private 
                 Result(R.string.test_pages, passes { visit("plain", "/script") == "ran" }),
                 Result(R.string.test_scripts, passes { visit("no-scripts", "/script") == "start" }),
                 Result(R.string.test_inline, passes { visit("no-inline", "/script") == "start" }),
-                Result(R.string.test_external, passes { visit("no-external", "/external") == "start" && !asked("other", "/script.js") }),
+                // Those inside of a frame of another site count like its files.
+                Result(R.string.test_external, passes { visit("no-external", "/external") == "start" && !asked("other", "/script.js") && visit("no-external", "/frame") == "start" }),
                 Result(R.string.test_requests, passes { visit("plain", "/advertisement") == "start" && !asked("ads", "/image.png") }),
                 Result(R.string.test_hiding, passes { visit("plain", "/banner") == "none" }),
                 Result(R.string.test_cookies, passes { visit("no-cookies", "/data?1") != "" && visit("no-cookies", "/data?2").startsWith("none,") && sent("no-cookies", "/data") == null }),
