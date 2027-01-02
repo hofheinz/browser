@@ -4,6 +4,7 @@ use super::{App, Over, Tab, now};
 use crate::backend::{Area, Colour, Cursor, DownloadState, Drawing, Input, Item, Shape, WindowId};
 use crate::bars::{self, Content, Draw, ELEMENTS, Edge};
 use crate::commands;
+use crate::forms;
 use crate::guard;
 use crate::keys::{self, Key, Mode, Name};
 use crate::language;
@@ -351,13 +352,7 @@ impl App {
         let plan = || self.guard.plan(tab.address());
         let when = |condition: bool, text: &str| if condition { text.to_string() } else { String::new() };
         Some(match name {
-            "url" => tab.address().into(),
             "title" => tab.name().into(),
-            "host" => host::of_url(tab.address()).unwrap_or("").into(),
-            "scheme" => bars::parts(tab.address()).0.trim_end_matches("://").into(),
-            "path" => bars::parts(tab.address()).2.into(),
-            "origin" => guard::origin(tab.address()).unwrap_or_default(),
-            "site" => guard::site(tab.address()),
             "hover" => tab.hover.clone(),
             "scroll" => match tab.scroll {
                 None => "all".into(),
@@ -385,7 +380,7 @@ impl App {
             "trusted" => when(plan().trusted.is_some(), "unfiltered"),
             "audio" => if tab.muted { "[muted]".into() } else { when(tab.audible, "[sound]") },
             "private" => when(tab.private, "private"),
-            _ => return None,
+            _ => return forms::part(tab.address(), name),
         })
     }
 

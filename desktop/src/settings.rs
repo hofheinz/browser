@@ -1,7 +1,7 @@
 //! Every setting: its name, what it accepts, and its default. The manual explains what it does.
 
 use crate::backend::{Colour, TextSize};
-use crate::language;
+use crate::{forms, language};
 use browser_manual::Entry;
 use std::collections::BTreeMap;
 
@@ -139,7 +139,11 @@ pub const ALL: &[Definition] = &[
     def("download.ask", Bool, "true"),
     def("form.query", Words, ""),
     def("form.store", Words, ""),
-    def("form.check", OneOf(&["origin", "site"]), "origin"),
+    def("form.query.url", Text, "{url}"),
+    def("form.store.url", Text, "{origin}"),
+    def("form.eid", Text, "form.{random}"),
+    def("form.fields", Words, "field.{name}:{type} field.{name} field.#{id}:{type} field.#{id} field.:{type}"),
+    def("form.check", OneOf(&["origin", "host", "site"]), "origin"),
     def("form.typing", Bool, "true"),
     def("form.delay", number(0.0, 1000.0), "0"),
     // Data of others.
@@ -207,7 +211,7 @@ pub fn is_late(name: &str) -> bool {
 
 /// Whether names in braces in a value are for later, when it is used.
 pub fn is_template(name: &str) -> bool {
-    matches!(name, "window.title" | "tab.text") || find(name).is_some_and(|d| d.kind == Kind::Words)
+    matches!(name, "window.title" | "tab.text" | "form.query.url" | "form.store.url" | "form.eid") || find(name).is_some_and(|d| d.kind == Kind::Words)
 }
 
 pub fn colour(text: &str) -> Option<Colour> {
@@ -248,6 +252,19 @@ pub fn check(name: &str, value: &str) -> Result<String, String> {
     }
     let value = value.trim();
     let wrong = |what: &str| Err(format!("{name} must be {what}, not \"{value}\""));
+    match name {
+        "form.query.url" | "form.store.url" => forms::check(value, Some(&forms::ADDRESS))?,
+        "form.eid" => forms::check(value, Some(&forms::EID))?,
+        "form.fields" => {
+            language::words(value)?;
+            let all = forms::formats(value);
+            if all.is_empty() {
+                return wrong("at least one format");
+            }
+            all.iter().try_for_each(|f| forms::check(f, None))?;
+        }
+        _ => {}
+    }
     match d.kind {
         Kind::Bool => match value {
             "true" | "on" | "yes" | "1" => Ok("true".into()),

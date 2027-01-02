@@ -767,8 +767,9 @@ The commands `fill` and `store` use these programs. What they get and have to wr
 
 A program. Default: empty.
 
-Program that finds the entry for a page and writes it as JSON. Gets the address as `{url}` or `{origin}`, in
-`$BROWSER_URL` and `$BROWSER_ORIGIN`, and on its standard input.
+Program that finds the entry for a page and writes it as JSON. Gets the address as `{url}`, in
+`$BROWSER_URL`, and on its standard input, in the format of `form.query.url`. What else there is for
+it, and what an entry looks like, is explained in [browser-forms(5)](browser-forms.5.md).
 
 ### `form.store`
 
@@ -776,14 +777,53 @@ A program. Default: empty.
 
 Program that stores an entry. Gets it as JSON on its standard input.
 
+### `form.query.url`
+
+A text. Default: `{url}`.
+
+Format of the address that `form.query` gets. It can contain `{url}`, `{origin}`, `{scheme}`, `{host}`,
+`{path}` and `{site}`. With the following, it has neither a port nor a path:
+
+```conf
+set form.query.url {scheme}://{host}
+```
+
+### `form.store.url`
+
+A text. Default: `{origin}`.
+
+Format of the address in a new entry, its `url`, with the same values. `form.store` gets it as `{url}` and
+in `$BROWSER_URL` as well. If it does not contain the port, think of `form.check`, too.
+
+### `form.eid`
+
+A text. Default: `form.{random}`.
+
+Format of the name of a new entry, its `eid`. It can contain `{random}`, which are 20 digits, `{time}`, the
+seconds since 1970, and `{scheme}`, `{host}` and `{site}`.
+
+### `form.fields`
+
+Words. Default: `field.{name}:{type} field.{name} field.#{id}:{type} field.#{id} field.:{type}`.
+
+Formats for the names of fields in an entry. Each field gets the first one whose values all exist. Values
+are attributes of the field in the page, whichever you like, and `{type}`. Examples are in
+[browser-forms(5)](browser-forms.5.md).
+
 ### `form.check`
 
-`origin` or `site`. Default: `origin`.
+`origin`, `host` or `site`. Default: `origin`.
 
-When a form is filled without a question: if the entry was made for the same scheme, host and port, or also
-if it is from another host of the same site, such as `login.example.org` and `www.example.org`, but not on
-pages without encryption. Everything else is only filled after a question, as this is how imitated sites are
-noticed.
+When a form is filled without a question. Everything else is only filled after one, as this is how imitated
+sites are noticed.
+
+- `origin`: if the entry was made for the same scheme, host and port
+- `host`: also if the port is another one, or the entry does not contain it
+- `site`: also if the entry is from another host of the same site, such as `login.example.org` and
+  `www.example.org`, but not on pages without encryption
+
+An entry for `http:` is always fine on the same page with `https:`, and never the other way round. An entry
+without a scheme counts as one for `https:`.
 
 ### `form.typing`
 

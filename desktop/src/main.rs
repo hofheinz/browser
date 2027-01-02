@@ -8,6 +8,7 @@ mod bars;
 mod commands;
 mod config;
 mod dark;
+mod forms;
 mod guard;
 mod http;
 mod keys;

@@ -3,9 +3,11 @@
 use super::App;
 use crate::backend::{Frame, ViewId, WindowId};
 use crate::commands;
+use crate::forms;
 use crate::guard;
 use crate::keys::{Key, Name};
 use crate::language;
+use crate::settings;
 use serde_json::{Map, Value, json};
 use std::rc::Rc;
 use std::time::Duration;
@@ -334,6 +336,22 @@ impl App {
         self.tabs.contains_key(&view) && self.backend.frames(view).get(frame).is_some_and(|f| f.url == url)
     }
 
+    /// What the programs for forms can know about the page. `url` is as the user wants it there.
+    fn form_values(&self, url: &str, format: &str) -> Vec<(&'static str, String)> {
+        let part = |name: &str| forms::part(url, name);
+        let value = |name: &'static str| match name {
+            "url" => (name, language::expand(self.set(format), &part)),
+            _ => (name, part(name).unwrap_or_default()),
+        };
+        forms::ADDRESS.into_iter().map(value).chain([("page", url.to_string())]).collect()
+    }
+
+    fn run_for_form(&mut self, view: ViewId, command: &str, values: &[(&'static str, String)], input: String, then: impl FnOnce(&mut App, Result<Vec<u8>, String>) + 'static) {
+        let environment = values.iter().map(|(n, v)| (format!("BROWSER_{}", n.to_uppercase()), v.clone())).collect();
+        let command = self.set(command).to_string();
+        self.spawn_with(view, &command, values, environment, (input + "\n").into_bytes(), then);
+    }
+
     pub fn fill(&mut self, window: WindowId) -> Result<(), String> {
         let view = self.current(window).ok_or("there is no page")?;
         if self.set("form.query").is_empty() {
@@ -342,10 +360,8 @@ impl App {
         self.find_form(view, move |app, frame, url| {
             // A frame can have no address of its own. Then the page decides what is in it.
             let Some(origin) = guard::origin(&url) else { return app.error("This form does not belong to a site.") };
-            let command = app.set("form.query").to_string();
-            let environment = vec![("BROWSER_URL".into(), url.clone()), ("BROWSER_ORIGIN".into(), origin.clone())];
-            let values = [("url", url.clone()), ("origin", origin.clone())];
-            app.spawn_with(view, &command, &values, environment, format!("{url}\n").into_bytes(), move |app, result| {
+            let values = app.form_values(&url, "form.query.url");
+            app.run_for_form(view, "form.query", &values, values[0].1.clone(), move |app, result| {
                 let text = match result {
                     Ok(text) if text.trim_ascii().is_empty() => return app.message("Nothing was chosen."),
                     Ok(text) => text,
@@ -365,14 +381,9 @@ impl App {
     fn fill_checked(&mut self, view: ViewId, frame: usize, url: String, origin: String, record: Map<String, Value>) {
         let of = record.get("url").map(text).unwrap_or_default();
         let entry = guard::origin(&of).unwrap_or_else(|| of.clone());
-        let is_site = self.set("form.check") == "site";
-        let same = entry == origin
-            // What was stored without encryption may be used with it, but not the other way round.
-            || guard::encrypted(&entry) == format!("{origin}/") && entry.starts_with("http://")
-            || is_site && !of.is_empty() && guard::site(&of) == guard::site(&origin) && !origin.starts_with("http://");
-        // Without a name, what is in front of the type can be missing as well.
-        let key = |k: &str| if k.starts_with(':') { Some(format!("field.{k}")) } else { k.starts_with("field.").then(|| k.to_string()) };
-        let fields: Map<String, Value> = record.iter().filter_map(|(k, v)| Some((key(k)?, text(v).into()))).collect();
+        let same = forms::is_for(&of, &origin, self.set("form.check"));
+        let names = forms::readable(self.set("form.fields"), settings::find("form.fields").map_or("", |d| d.default));
+        let fields: Map<String, Value> = record.iter().filter(|(k, _)| forms::is_field(k, &names)).map(|(k, v)| (k.clone(), text(v).into())).collect();
         let entry_id = record.get("eid").map(text);
         let fill = move |app: &mut App| {
             if !app.is_same_frame(view, frame, &url) {
@@ -380,7 +391,7 @@ impl App {
             }
             let id = app.number();
             app.filling = Some(Filling { id, all: None, done: None });
-            let how = json!({"letters": app.config.settings.is("form.typing"), "delay": app.config.settings.number("form.delay") as u64});
+            let how = json!({"letters": app.config.settings.is("form.typing"), "delay": app.config.settings.number("form.delay") as u64, "names": names});
             app.ask_page(view, frame, &format!("br.fill({}, {id}, {how})", json!(fields)), move |app, found| {
                 match read(found).as_u64() {
                     Some(n) if n > 0 => app.fills(id, |f| f.all = Some(n)),
@@ -432,9 +443,12 @@ impl App {
         let info = info.map(str::to_string);
         self.find_form(view, move |app, frame, url| {
             let Some(origin) = guard::origin(&url) else { return app.error("This form does not belong to a site.") };
-            app.ask_page(view, frame, "br.contents()", move |app, contents| {
+            let names = forms::formats(app.set("form.fields"));
+            app.ask_page(view, frame, &format!("br.contents({})", json!(names)), move |app, contents| {
                 let contents = read(contents);
-                let Value::Object(fields) = contents["fields"].clone() else { return app.error("The form cannot be read.") };
+                let Value::Object(mut fields) = contents["fields"].clone() else { return app.error("The form cannot be read.") };
+                // Whatever a page calls its fields.
+                fields.retain(|k, _| !forms::OTHERS.contains(&&**k));
                 if contents["masked"] == true {
                     return app.error("The page shows only stars instead of the password, so the form cannot be stored.");
                 }
@@ -445,22 +459,23 @@ impl App {
                 let id = match (update, known) {
                     (true, None) => return app.error("No entry was filled in on this page, so there is none to update."),
                     (true, Some(id)) => id,
-                    (false, _) => format!("form.{}", new_number()),
+                    (false, _) => language::expand(app.set("form.eid"), &|name| match name {
+                        "random" => Some(new_number()),
+                        "time" => Some(super::now().to_string()),
+                        name => forms::part(&url, name),
+                    }),
                 };
+                let values = app.form_values(&url, "form.store.url");
                 let mut record = Map::new();
                 record.insert("eid".into(), id.clone().into());
                 record.insert("type".into(), "form".into());
-                record.insert("url".into(), origin.clone().into());
+                record.insert("url".into(), values[0].1.clone().into());
                 if let Some(info) = info {
                     record.insert("info".into(), info.into());
                 }
                 let n = fields.len();
                 record.extend(fields);
-                let command = app.set("form.store").to_string();
-                let values = [("url", url.clone()), ("origin", origin.clone())];
-                let environment = vec![("BROWSER_URL".into(), url), ("BROWSER_ORIGIN".into(), origin.clone())];
-                let input = Value::Object(record).to_string() + "\n";
-                app.spawn_with(view, &command, &values, environment, input.into_bytes(), move |app, result| match result {
+                app.run_for_form(view, "form.store", &values, Value::Object(record).to_string(), move |app, result| match result {
                     Ok(_) => {
                         app.message(format!("stored {n} field{} of {origin}", if n == 1 { "" } else { "s" }));
                         if let Some(tab) = app.tabs.get_mut(&view) {

@@ -47,6 +47,7 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
         "/form" => "<title>Form</title><input name=q type=search><form><input name=token type=hidden value=s3cret><input name=user><input type=password name=pw oninput=\"document.title='typed ' + value\">\
             <input type=checkbox name=stay value=yes><select name=lang><option>de<option>en</select><textarea name=more></textarea><input type=submit name=go></form>".into(),
         "/strange" => STRANGE.into(),
+        "/fields" => FIELDS.into(),
         "/bright" => "<title>Bright</title><style>body { background: white } #p { color: black !important; background: #eee !important }</style>\
             <p id=p>text</p><div id=own></div><div role=switch><i style=background:red></i></div><a href=/never>link</a>\
             <script>own.attachShadow({ mode: 'open' }).innerHTML = '<style>b { color: black }</style><b>inside</b>'</script>".into(),
@@ -103,6 +104,23 @@ fn page(path: &str, a: &Asked, port: u16) -> Option<String> {
 }
 
 /// Fields for which it is not enough to have a value. `state()` is what the page believes.
+/// All ways to have a name or none.
+const FIELDS: &str = r#"<title>Fields</title><form>
+<input name=user id=a1 type=text autocomplete=username>
+<input name="" id=mail type=email>
+<input id=plain autocomplete=off>
+<input name=twice id=b1 type=text><input name=twice id=b2 type=text>
+<input type=tel><input type=tel>
+<input name=pw id=c1 type=password autocomplete=current-password>
+<input id=pin type=password>
+<select id=lang><option value=""></option><option value=de>German</option></select>
+<textarea name=more></textarea>
+<input id=stay type=checkbox value=yes>
+<input name=size type=radio value=s><input name=size type=radio value=l>
+<input name=url id="web:site">
+<input name="a#2:b" id="$&">
+</form>"#;
+
 const STRANGE: &str = r#"<title>Strange</title><form onsubmit="return false">
 <input name=user>
 <input name=late disabled>
@@ -739,6 +757,84 @@ fn password_manager() {
     b.js_is("document.forms[0].pw.value", json!("p\"ä"));
 }
 
+#[test]
+#[ignore = "needs the engine"]
+fn names_of_fields() {
+    let mut b = Browser::start("");
+    let entry = b.directory.join("entry").display().to_string();
+    b.ok(&format!("set form.store sh -c 'cat > \"$0\"' {entry}"));
+    b.ok(&format!("set form.query cat {entry}"));
+    b.ok("set form.typing false");
+    let values = ["me", "m@a.example", "p", "one", "two", "1", "2", "secret", "99", "de", "long\ntext", "true", "l", "w", "odd"].map(str::to_string);
+    let all = "[...document.forms[0].elements]";
+    let state = format!("{all}.filter(e => e.type !== 'radio').map(e => e.type === 'checkbox' ? String(e.checked) : e.value).toSpliced(12, 0, document.forms[0].elements.size.value)");
+    let empty = ["", "", "", "", "", "", "", "", "", "", "", "false", "", "", ""];
+    // Stores the whole form.
+    let store_is = |b: &mut Browser, expected: &[&str]| {
+        let _ = fs::remove_file(&entry);
+        b.js(&format!("(() => {{ const v = {}; let i = 0; for (const e of {all}) if (e.type === 'radio') e.checked = e.value === v[12], i = 13; else if (e.type === 'checkbox') e.checked = true, i++; else e.value = v[i++]; }})()", json!(values)));
+        b.js_is(&state, json!(values));
+        b.ok("store");
+        b.until("the entry", || fs::read_to_string(&entry).is_ok_and(|t| t.ends_with('\n')));
+        let stored: Value = serde_json::from_str(&fs::read_to_string(&entry).unwrap()).unwrap();
+        let mut found: Vec<String> = stored.as_object().unwrap().iter().filter(|(k, _)| !["eid", "type", "url"].contains(&k.as_str())).map(|(k, v)| format!("{k}={}", v.as_str().unwrap())).collect();
+        let mut expected = expected.to_vec();
+        found.sort();
+        expected.sort();
+        assert_eq!(found, expected);
+    };
+    let fill = |b: &mut Browser, n: usize| {
+        b.ok("reload");
+        b.js_is(&state, json!(empty));
+        b.ok("fill");
+        b.wait("{message}", &format!("filled {n} fields"));
+    };
+    b.open("a", "/fields", "Fields");
+    store_is(&mut b, &[
+        "field.user:text=me", "field.#mail:email=m@a.example", "field.#plain=p", "field.twice:text=one", "field.twice:text#2=two", "field.:tel=1", "field.:tel#2=2",
+        "field.pw:password=secret", "field.#pin:password=99", "field.#lang:select=de", "field.more:textarea=long\ntext", "field.#stay:checkbox=yes", "field.size:radio=l", "field.url=w", "field.a#2:b=odd",
+    ]);
+    fill(&mut b, 15);
+    b.js_is(&state, json!(values));
+
+    // Another format, while the entry still has the old one.
+    b.ok("set form.fields {autocomplete} #{id} {name} {type}");
+    fill(&mut b, 15);
+    b.js_is(&state, json!(values));
+    store_is(&mut b, &["username=me", "#mail=m@a.example", "#plain=p", "#b1=one", "#b2=two", "tel=1", "tel#2=2", "current-password=secret", "#pin=99", "#lang=de", "more=long\ntext", "#stay=yes", "size=l", "#web:site=w", "#$&=odd"]);
+    fill(&mut b, 15);
+    b.js_is(&state, json!(values));
+    // No field is called like something else in an entry.
+    b.ok("set form.fields {name} '{type} no {id}'");
+    store_is(&mut b, &["user=me", "email no mail=m@a.example", "twice=one", "twice#2=two", "pw=secret", "password no pin=99", "select no lang=de", "more=long\ntext", "checkbox no stay=yes", "size=l", "a#2:b=odd"]);
+    fill(&mut b, 11);
+
+    // Names of entries from before, or written by hand.
+    b.ok("reset form.fields");
+    let site = b.server.url("a", "");
+    let mut by_hand = |fields: Value, expected: &[(usize, &str)]| {
+        let mut entry_ = fields.as_object().unwrap().clone();
+        let n = entry_.len();
+        entry_.insert("url".into(), json!(site));
+        fs::write(&entry, Value::Object(entry_).to_string()).unwrap();
+        fill(&mut b, n);
+        let mut wanted = empty;
+        expected.iter().for_each(|(i, v)| wanted[*i] = v);
+        b.js_is(&state, json!(wanted));
+    };
+    by_hand(json!({"field.:email": "x", "field.:password": "y", "field.:tel#2": "z"}), &[(1, "x"), (8, "y"), (6, "z")]);
+    by_hand(json!({"field.mail:email": "x", "field.c1:password": "y", "field.plain": "z"}), &[(1, "x"), (7, "y"), (2, "z")]);
+    by_hand(json!({":password": "x", "field.user": "y", "field.plain:text": "z"}), &[(8, "x"), (0, "y"), (2, "z")]);
+
+    // An `id` that is another one each time.
+    b.js("document.forms[0].innerHTML = '<input id=n8 type=text><input id=n9 type=password>'");
+    b.js_is(&format!("{all}.length"), json!(2));
+    fs::write(&entry, json!({"url": site, "field.#n1:text": "me", "field.#n2:password": "secret"}).to_string()).unwrap();
+    b.ok("fill");
+    b.wait("{message}", "filled 2 fields");
+    b.js_is(&format!("{all}.map(e => e.value)"), json!(["me", "secret"]));
+}
+
 /// Pages that want to see somebody typing.
 #[test]
 #[ignore = "needs the engine"]
@@ -772,7 +868,7 @@ fn strange_forms() {
     b.ok("store");
     b.until("the entry", || fs::read_to_string(&entry).is_ok_and(|t| t.ends_with('\n')));
     let stored: Value = serde_json::from_str(&fs::read_to_string(&entry).unwrap()).unwrap();
-    assert_eq!((&stored["field.:password"], stored.as_object().unwrap().keys().filter(|k| k.starts_with("field.")).count()), (&json!(secret), 9));
+    assert_eq!((&stored["field.#pw:password"], stored.as_object().unwrap().keys().filter(|k| k.starts_with("field.")).count()), (&json!(secret), 9));
     // Without what was typed, stars are not worth storing.
     b.js("(pw => { pw.nextSibling.remove(); pw.value = '***' })(document.querySelector('#pw'))");
     b.ok("store");

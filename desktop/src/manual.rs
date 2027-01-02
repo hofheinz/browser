@@ -37,7 +37,7 @@ fn facts(d: &Definition) -> String {
         Kind::OneOf(all) => one_of(all, "or"),
         Kind::Colour => "A colour".into(),
         Kind::Text | Kind::Secret => "A text".into(),
-        Kind::Words if d.name == "engine.flags" => "Words".into(),
+        Kind::Words if matches!(d.name, "engine.flags" | "form.fields") => "Words".into(),
         Kind::Words => "A program".into(),
     };
     let restart = if matches!(d.name, "languages" | "user-agent" | "engine.flags" | "pointer.theme" | "pointer.size" | "color-scheme") { " Takes effect at the next start." } else { "" };

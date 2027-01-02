@@ -1162,10 +1162,11 @@ fn forms() {
     let b = Bench::new("forms");
     let entry = b.directory.join("entry");
     b.command(&format!("set form.store {STORE}{}", entry.display()));
-    b.command(&format!("set form.query sh -c 'read u; test \"$u\" = \"$1\" && test \"$u\" = \"$BROWSER_URL\" && cat \"$0\"' {} {{url}}", entry.display()));
+    let ask = |more: &str| b.command(&format!("set form.query sh -c 'read u; test \"$u\" = \"$1\" && test \"$u\" = \"$BROWSER_URL\" && {more}cat \"$0\"' {} {{url}} {{page}}", entry.display()));
+    ask("test \"$u\" = \"$2\" && ");
     b.keys("gS");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
-    b.reply("br.contents()", |_| text(r#"{"fields":{"field.user:text":"me","field.pw:password":"secret"},"masked":false}"#));
+    b.reply("br.contents(", |_| text(r#"{"fields":{"field.user:text":"me","field.pw:password":"secret"},"masked":false}"#));
     b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 2 fields")));
     let stored: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
     assert_eq!((&stored["url"], &stored["type"], &stored["field.pw:password"]), (&"https://a.example".into(), &"form".into(), &"secret".into()));
@@ -1179,7 +1180,8 @@ fn forms() {
         let asked = b.reply("br.fill", |_| text("2")).remove(0);
         let (fields, rest) = asked.split_once("}, ").unwrap();
         assert_eq!(fields, r#"br.fill({"field.user:text":"me","field.pw:password":"secret"#.to_string() + "\"");
-        let (id, how) = rest.split_once(", ").unwrap();
+        assert!(rest.contains(r#","names":["field.{name}:{type}","field.{name}","field.#{id}:{type}","#));
+        let (id, how) = rest.split_once(r#","names""#).unwrap().0.split_once(", ").unwrap();
         assert_eq!(how, expected);
         id.parse::<u64>().unwrap()
     };
@@ -1188,16 +1190,28 @@ fn forms() {
         crate::backend::Guard::ask(&*b.app(|a| a.guard.clone()), Profile::Normal, "", "xq:ask", &message);
         b.event(Event::Wake);
     };
-    let id_of_form = filled(r#"{"letters":true,"delay":0})"#);
+    let id_of_form = filled(r#"{"letters":true,"delay":0"#);
     assert_ne!(b.get("{message}"), "filled 2 fields");
     note(id_of_form + 99, 2);
     assert_ne!(b.get("{message}"), "filled 2 fields");
     note(id_of_form, 2);
     assert_eq!(b.get("{message}"), "filled 2 fields");
+    // The page can be done before its answer arrives.
+    b.command("message filling");
+    b.command("fill");
+    b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
+    b.until(|_| b.fake.scripts.borrow().iter().any(|s| s.2.contains("br.fill")));
+    note(id_of_form + 1, 2);
+    let next = b.fake.scripts.borrow().iter().find(|s| s.2.contains("br.fill")).map(|s| s.2.clone()).unwrap();
+    let next: u64 = next.split_once("}, ").unwrap().1.split_once(", ").unwrap().0.parse().unwrap();
+    note(next, 2);
+    assert_ne!(b.get("{message}"), "filled 2 fields");
+    filled(r#"{"letters":true,"delay":0"#);
+    assert_eq!(b.get("{message}"), "filled 2 fields");
     // The same entry again, with another password.
     b.command("store --update --info=\"second one\"");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
-    b.reply("br.contents()", |_| text(r#"{"fields":{"field.pw:password":"new"},"masked":false}"#));
+    b.reply("br.contents(", |_| text(r#"{"fields":{"field.pw:password":"new"},"masked":false}"#));
     b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 1 field ")));
     let stored: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
     assert_eq!((stored["eid"].as_str(), stored["info"].as_str()), (Some(&*id), Some("second one")));
@@ -1223,6 +1237,89 @@ fn forms() {
     b.keys("gf");
     b.reply("br.form()", |_| text(r#"{"focus":false,"password":true,"fields":2}"#));
     b.until(|a| a.messages.back().is_some_and(|m| m.1.contains("not a JSON object") && !m.1.contains("secret")));
+}
+
+/// Everything about entries that has a format.
+#[test]
+fn formats_of_forms() {
+    let b = Bench::new("form-formats");
+    b.fake.frames.borrow_mut()[0].url = "https://www.a.example:8443/login?x=1".into();
+    b.arrive(V, "https://www.a.example:8443/login?x=1", "A");
+    let entry = b.directory.join("entry");
+    let (form, stored) = (r#"{"focus":false,"password":true,"fields":2}"#, || serde_json::from_slice::<serde_json::Value>(&fs::read(&entry).unwrap()).unwrap());
+    b.command("set form.query.url {scheme}://{host}");
+    b.command("set form.store.url '{host}'");
+    b.command("set form.eid web/{site}/{host}.{random}");
+    b.command("set form.fields {autocomplete} {name} #{id}");
+    b.command(&format!("set form.store sh -c 'cat > \"$0\"; echo \"$*\" \"$BROWSER_URL\" \"$BROWSER_PAGE\" \"$BROWSER_HOST\" > \"$0.more\"' {} {{url}} {{path}} {{site}}", entry.display()));
+    b.command("store");
+    b.reply("br.form()", |_| text(form));
+    let asked = b.reply("br.contents", |_| text(r##"{"fields":{"username":"me","#pw":"secret","url":"https://evil.example"},"masked":false}"##));
+    assert_eq!(asked, [r##"br.contents(["{autocomplete}","{name}","#{id}"])"##]);
+    b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 2 fields")));
+    let first = stored();
+    let keys: Vec<&String> = first.as_object().unwrap().keys().collect();
+    assert_eq!((keys, &first["url"], &first["#pw"]), (["eid", "type", "url", "username", "#pw"].each_ref().map(|k| k.to_string()).iter().collect(), &"www.a.example".into(), &"secret".into()));
+    let number = first["eid"].as_str().unwrap().strip_prefix("web/a.example/www.a.example.").unwrap();
+    assert!(number.len() == 20 && number.bytes().all(|b| b.is_ascii_digit()));
+    assert_eq!(fs::read_to_string(entry.with_extension("more")).unwrap(), "www.a.example /login?x=1 a.example www.a.example https://www.a.example:8443/login?x=1 www.a.example\n");
+
+    // The entry does not say for which port it is, and that is a question, unless the user wants that.
+    b.command(&format!("set form.query sh -c 'read u; test \"$u $BROWSER_URL $1\" = \"https://www.a.example https://www.a.example https://www.a.example\" && cat \"$0\"' {} {{url}}", entry.display()));
+    b.command("fill");
+    b.reply("br.form()", |_| text(form));
+    b.until(|_| b.lines().iter().any(|l| l.contains("This entry is for www.a.example, and not for this site.")));
+    std::thread::sleep(Duration::from_millis(550));
+    b.keys("n");
+    b.command("set form.check host");
+    b.command("fill");
+    b.reply("br.form()", |_| text(form));
+    b.until(|_| b.fake.scripts.borrow().iter().any(|s| s.2.contains("br.fill")));
+    let asked = b.reply("br.fill", |_| text("2")).remove(0);
+    assert!(asked.starts_with(r##"br.fill({"username":"me","#pw":"secret"}, "##), "{asked}");
+    assert!(asked.contains(r##""names":["{autocomplete}","{name}","#{id}","field.{name}:{type}","##), "{asked}");
+    // The same entry keeps its name, whatever the format is now.
+    b.command("set form.eid {time}");
+    for (command, is_same) in [("store --update", true), ("store", false)] {
+        fs::remove_file(&entry).unwrap();
+        b.command("message storing");
+        b.command(command);
+        b.reply("br.form()", |_| text(form));
+        b.reply("br.contents", |_| text(r#"{"fields":{"username":"me"},"masked":false}"#));
+        b.until(|a| a.messages.back().is_some_and(|m| m.1.starts_with("stored 1 field ")));
+        assert_eq!(stored()["eid"] == first["eid"], is_same);
+    }
+    assert!(stored()["eid"].as_str().unwrap().parse::<u64>().unwrap() > 1_700_000_000);
+
+    // Secrets that are for no field are not given to the page.
+    b.command("reset form.fields");
+    b.command("set form.query echo '{\"url\": \"a.example\", \"pin\": \"1234\", \"field.a\": \"b\", \":text\": 1}'");
+    b.command("set form.check site");
+    b.command("fill");
+    b.reply("br.form()", |_| text(form));
+    b.until(|_| b.fake.scripts.borrow().iter().any(|s| s.2.contains("br.fill")));
+    assert!(b.reply("br.fill", |_| text("2"))[0].starts_with(r#"br.fill({"field.a":"b",":text":"1"}, "#));
+
+    // A page cannot pass options to a program by the name of its host.
+    b.fake.frames.borrow_mut()[0].url = "https://-x.example/".into();
+    b.arrive(V, "https://-x.example/", "X");
+    b.command("set form.query cat {host}");
+    b.command("fill");
+    b.reply("br.form()", |_| text(form));
+    b.until(|a| a.messages.back().is_some_and(|m| m.1.contains("cat could take \"-x.example\" for an option")));
+
+    for (wrong, why) in [
+        ("form.eid form.{path}", "{path} is not possible here"),
+        ("form.eid form.1", "has to contain a value in braces"),
+        ("form.store.url {hots}", "{hots} is not possible here"),
+        ("form.query.url", ""),
+        ("form.fields {name} password", "has to contain a value"),
+        ("form.fields {Name}", "no value"),
+    ] {
+        let answer = b.command(&format!("set {wrong}"));
+        assert_eq!(answer.failed, !why.is_empty(), "{wrong}");
+        assert!(format!("{answer:?}").contains(why), "{wrong}: {answer:?}");
+    }
 }
 
 #[test]

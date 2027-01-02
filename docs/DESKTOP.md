@@ -294,9 +294,10 @@ set form.store passstore
 
 ### 8.1 `fill`
 
-`form.query` gets the address of the page as `{url}` (or `{origin}`, without the path) in its arguments,
-in the environment variable `BROWSER_URL`, and as a line on its standard input, whichever suits it. It may
-take its time, for example to show a menu. Then it prints **one JSON object** (UTF-8) and ends with status
+`form.query` gets the address of the page as `{url}` in its arguments, in the environment variable
+`BROWSER_URL`, and as a line on its standard input, whichever suits it. The setting `form.query.url` is the
+format of all three. Parts of the address are there as well (`{page}`, `{origin}`, `{scheme}`, `{host}`, `{path}`,
+`{site}`, and `BROWSER_PAGE` and so on), but not as an argument that could be taken for an option. It may take its time, for example to show a menu. Then it prints **one JSON object** (UTF-8) and ends with status
 0. No output means that nothing was chosen; any other status is shown as an error.
 
 ```json
@@ -312,14 +313,17 @@ take its time, for example to show a menu. Then it prints **one JSON object** (U
 | `info` | For humans; ignored |
 | `field.<name>:<type>` | Content of the input element with this `name` and `type` |
 
-- Without the attribute `type`, `:<type>` is missing. Without `name`, only `field.:<type>` remains; `:<type>` is
-  accepted as well.
+- Names of fields, `url` and `eid` have this form with the usual settings. 8.4 is about others.
+- Without the attribute `type`, `:<type>` is missing. Without `name`, or if it is empty, `#` and the attribute `id`
+  take its place: `field.#<id>:<type>`. Without both, only `field.:<type>` remains; `:<type>` is accepted as well.
 - Nothing is filled if the page was left in the meantime.
-- If `url` is not the origin of the form, the browser asks first. This is the protection against
-  imitated sites, so it only makes an exception for `http:` that became `https:`. With
-  `set form.check site`, other hosts of the same site are fine, too.
+- If `url` is not for the origin of the form, the browser asks first. This is the protection against
+  imitated sites, so it only makes an exception for `http:` that became `https:`. An address without a scheme
+  counts as `https:`. With `set form.check host`, other ports are fine, too, and with `site` other hosts of the
+  same site.
+- Only keys that can be names of fields are given to the page. An entry may contain other secrets.
 - Forms inside a frame of another site are found too. The command then gets the address of the frame.
-- A name that no field has is looked for among their attributes `id`.
+- A name that no field has is looked for among their attributes `id`, also without `#`.
 - Fields are filled as if the user had typed: the field gets a click, then each letter comes with the events of
   its key, and the engine itself inserts it, as it does for a real key. Setting the value is not enough for
   pages that keep the content somewhere else, for example to show stars of their own in place of a password.
@@ -338,8 +342,9 @@ field where such pages keep it. If there is none, nothing is stored.
 The browser accepts the original format. These additions only matter in cases that it leaves open:
 
 1. **Valid JSON**, so with `"` and not `'` around texts.
-2. **A colon in a name** (`login:user`) is ambiguous. The type is what follows the last colon, if that is
-   a type of HTML. When storing, such fields always get a type (`:text` is what a missing one means).
+2. **A colon in a name** (`login:user`) needs no special treatment: the browser never takes names apart, but
+   compares them with what the fields of the page would be called. Only to recognise a renamed password field (see
+   below), it looks for the type after the last colon.
 3. **Several fields with the same name and type**, like a password and its repetition without names:
    the second one becomes `field.:password#2`, and so on.
 4. **Other elements**: `field.<name>:select` and `field.<name>:textarea`. Checkboxes and radio buttons are
@@ -349,6 +354,26 @@ The browser accepts the original format. These additions only matter in cases th
    password manager can replace it. Without it, the entry is new.
 7. **Renamed fields**: if no name matches, but entry and page both have exactly one password field, it is
    used nevertheless, and the same for the field before it.
+
+### 8.4 Formats
+
+What is fixed in the format above is a default of four settings. All are templates with values in braces, like those
+of the bars.
+
+- `form.query.url` (`{url}`) and `form.store.url` (`{origin}`) are the address that the first program gets, and the one in
+  an entry. They are two settings, as a program that looks for entries on its own needs the whole address, while
+  one that only compares needs the same format on both sides. They never decide what is filled in where: this is
+  only up to `form.check`, and what the address in an entry does not say counts as a difference there.
+- `form.eid` (`form.{random}`) only has values that a page cannot choose freely, as many password managers use it as
+  the name of a file. So there is no `{path}`.
+- `form.fields` is a list, and a field gets the first format whose values all exist. So there is no syntax for
+  conditions or alternatives, and what is missing falls back to the next one. Values are `{type}` and the attributes of
+  the element, all of them, so that `{placeholder}` or `{data-test}` need no support of their own. Only
+  `{autocomplete}` has a rule: `on` and `off` count as missing.
+
+When a form is filled, a key belongs to the field that would be called so now. If there is none, every format of
+the setting is tried for every field, and then those of the default and of older versions. So changing the setting,
+or a page that adds the attribute `name` to a field, does not make old entries worthless.
 
 ## 9. Distribution
 

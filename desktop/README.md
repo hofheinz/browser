@@ -108,8 +108,17 @@ set form.store my-password-store
 ```
 
 `fill` runs the first one, which gets the address of the page and prints a JSON object with the fields. `store` gives
-such an object to the second one. [browser-forms(5)](manual/browser-forms.5.md) explains both, and has an example with
-two short scripts for `pass`.
+such an object to the second one. Addresses, the names of entries and those of fields can have the format that your
+password manager likes best, for example:
+
+```
+set form.query.url {scheme}://{host}
+set form.store.url {scheme}://{host}
+set form.fields {autocomplete} {name} #{id} {type}
+```
+
+[browser-forms(5)](manual/browser-forms.5.md) explains all of this, and has an example with two short scripts for
+`pass`.
 
 ## Bookmarks
 

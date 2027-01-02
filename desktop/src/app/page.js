@@ -446,16 +446,30 @@
         return forms[0] ?? (inputs(document).some(isVisible) ? document : null);
     };
 
-    // Names as in the format of the password manager, each only once.
-    const named = root => {
+    // The name of a field in one of the formats of the user, such as `field.{name}:{type}`. Values are
+    // attributes. If there is none, or one that says nothing, there is no name in this format.
+    const inBraces = /\{([a-z][a-z0-9.-]*)\}/g;
+    const nameIn = (format, e, type = typeOf(e)) => {
+        let isComplete = true;
+        const name = format.replace(inBraces, (_, attribute) => {
+            const found = attribute === 'type' ? type : e.getAttribute(attribute) ?? '';
+            isComplete &&= found !== '' && !(attribute === 'autocomplete' && /^(on|off)$/i.test(found));
+            return found;
+        });
+        return isComplete ? name : null;
+    };
+    // The first one that is possible. Some names have another meaning in an entry.
+    const nameOf = (formats, e) => formats.map(f => nameIn(f, e)).find(n => n && !['eid', 'type', 'url', 'info'].includes(n));
+
+    // Each name only once.
+    const named = (root, formats) => {
         const names = new Map();
         for (const e of inputs(root)) {
-            const name = e.getAttribute('name') ?? '', type = typeOf(e);
-            if (!name && !type) continue;
+            const name = nameOf(formats, e);
             // One of several choices.
-            if (e.type === 'radio' && !e.checked) continue;
-            let key = `field.${name}` + (type ? `:${type}` : name.includes(':') ? ':text' : '');
-            for (let n = 2; names.has(key); n++) key = `field.${name}:${type || 'text'}#${n}`;
+            if (!name || (e.type === 'radio' && !e.checked)) continue;
+            let key = name;
+            for (let n = 2; names.has(key); n++) key = `${name}#${n}`;
             names.set(key, e);
         }
         return names;
@@ -473,11 +487,11 @@
     const twin = (root, e) => [...root.querySelectorAll('input')].find(o => o !== e && (o.id === e.id || o.parentNode === e.parentNode)
         && !isVisible(o) && o.value.length === e.value.length && !isMasked(o.value));
 
-    const contents = () => {
-        const root = findForm();
+    const contents = formats => {
+        const root = findForm(), all = root ? named(root, formats) : new Map();
         const fields = {}, twins = [];
         let masked = false;
-        for (const [key, e] of root ? named(root) : []) {
+        for (const [key, e] of all) {
             let value = e.type === 'checkbox' ? (e.checked ? e.value : '') : e.value;
             if (e.type === 'password' && isMasked(value)) {
                 const other = twin(root, e);
@@ -487,19 +501,39 @@
             }
             if (value) fields[key] = value;
         }
-        for (const [key, e] of root ? named(root) : []) if (twins.includes(e)) delete fields[key];
+        for (const [key, e] of all) if (twins.includes(e)) delete fields[key];
         return { fields, masked };
     };
 
-    const parseKey = key => {
-        let rest = key.slice('field.'.length), number = 1;
-        const again = /^(.*)#(\d+)$/s.exec(rest);
-        if (again && Number(again[2]) > 1) [rest, number] = [again[1], Number(again[2])];
-        const colon = rest.lastIndexOf(':');
-        const type = rest.slice(colon + 1).toLowerCase();
-        // A colon can also be part of the name.
-        const hasType = colon >= 0 && types.includes(type);
-        return { name: hasType ? rest.slice(0, colon) : rest, type: hasType ? type : '', number };
+    // The field that is meant by a name in an entry.
+    const findField = (all, formats, key, value) => {
+        const again = /^(.*)#(\d+)$/s.exec(key);
+        const names = [[key, 0], ...again && again[2] > 1 ? [[again[1], again[2] - 1]] : []];
+        // If only the type is known, this was a field without a name.
+        const isVague = f => f.includes('{type}') && f.match(inBraces).length === 1;
+        const inFormat = f => e => isVague(f) && e.getAttribute('name') ? null : nameIn(f, e, typeOf(e) || 'text');
+        // First what it would be called now, and then what it can have been called with other settings,
+        // or when the page was a little different.
+        for (const nameNow of [e => nameOf(formats, e), ...formats.map(inFormat)]) {
+            for (const [name, n] of names) {
+                const same = all.filter(e => nameNow(e) === name && (e.type !== 'radio' || e.value === value));
+                const nth = same[0]?.type === 'radio' ? 0 : n;
+                const e = same.filter(e => !isClosed(e))[nth] ?? same[nth];
+                if (e) return e;
+            }
+        }
+        return null;
+    };
+
+    // The type in the name of a field. What is in its place can also belong to something else.
+    const typeIn = (formats, key) => {
+        const plain = text => text.replace(/[^\w\s]/g, '\\$&');
+        for (const f of formats.filter(f => f.includes('{type}'))) {
+            const texts = f.split(inBraces).map((part, i) => i % 2 === 0 ? plain(part) : part === 'type' ? `(${types.join('|')})` : '.+');
+            const found = new RegExp(`^${texts.join('')}(#\\d+)?$`, 's').exec(key);
+            if (found) return found[1];
+        }
+        return '';
     };
 
     const change = e => e.dispatchEvent(new Event('change', { bubbles: true }));
@@ -626,24 +660,18 @@
     const fill = (fields, id, how) => {
         const root = findForm();
         if (!root) return 0;
-        const normal = type => type || 'text';
         const all = inputs(root), jobs = new Map(), missing = [];
         for (const [key, value] of Object.entries(fields)) {
-            const { name, type, number } = parseKey(key);
-            const fits = all.filter(e => normal(typeOf(e)) === normal(type) && (type !== 'radio' || e.value === value));
-            const byName = fits.filter(e => (e.getAttribute('name') ?? '') === name);
-            const same = byName.length || !name ? byName : fits.filter(e => e.id === name);
-            const nth = type === 'radio' ? 0 : number - 1;
-            const e = same.filter(e => !isClosed(e))[nth] ?? same[nth];
+            const e = findField(all, how.names, key, value);
             if (e) jobs.set(e, value);
-            else missing.push({ type, value });
+            else missing.push({ type: typeIn(how.names, key), value });
         }
         // Names of fields change now and then. If there is only one password on both sides, it is
         // clear what belongs to it, and the same for what comes before it.
         const wanted = missing.filter(m => m.type === 'password');
         const passwords = secret(root).filter(e => !isClosed(e) && isVisible(e));
-        const names = Object.keys(fields).map(parseKey).filter(k => k.type === 'password');
-        if (wanted.length === 1 && names.length === 1 && passwords.length === 1 && !jobs.has(passwords[0])) {
+        const known = Object.keys(fields).filter(key => typeIn(how.names, key) === 'password');
+        if (wanted.length === 1 && known.length === 1 && passwords.length === 1 && !jobs.has(passwords[0])) {
             const isLogin = e => isEditable(e) && e.type !== 'password' && isVisible(e) && !jobs.has(e);
             const before = all.slice(0, all.indexOf(passwords[0])).filter(isLogin).at(-1);
             const login = missing.filter(m => ['', 'text', 'email', 'tel'].includes(m.type));

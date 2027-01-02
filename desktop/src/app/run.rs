@@ -32,6 +32,21 @@ enum Place {
     Private,
 }
 
+/// The words of a command for another program.
+fn program(command: &str, value: language::Variables) -> Result<Vec<String>> {
+    let mut words: Vec<String> = Vec::new();
+    for word in language::words(command)? {
+        let text = word.expand(value);
+        // Titles, selected texts and names of hosts are up to the page.
+        if text.starts_with('-') && word.begins_with_value() && !words.iter().any(|w| w == "--") {
+            let program = words.first().map_or("the program", String::as_str);
+            return Err(format!("{program} could take \"{text}\" for an option. If it supports that, write -- in front of the value"));
+        }
+        words.push(text);
+    }
+    Ok(words)
+}
+
 fn place(call: &Ready, usual: Place) -> Place {
     [("private", Place::Private), ("window", Place::Window), ("background", Place::Background), ("tab", Place::Tab), ("here", Place::Here)]
         .into_iter()
@@ -1068,12 +1083,10 @@ impl App {
     /// Runs a command from the configuration, where `{name}` stands for values.
     pub fn spawn_with(&mut self, view: ViewId, command: &str, values: &[(&str, String)], environment: Vec<(String, String)>, input: Vec<u8>, then: impl FnOnce(&mut App, std::result::Result<Vec<u8>, String>) + 'static) {
         let _ = view;
-        let words = match language::words(command) {
-            Ok(words) => words,
-            Err(e) => return then(self, Err(e)),
-        };
-        let words = words.iter().map(|w| w.expand(&|n| values.iter().find(|(name, _)| *name == n).map(|(_, v)| v.clone()))).collect();
-        self.run_program(Program { words, environment, input }, then);
+        match program(command, &|n| values.iter().find(|(name, _)| *name == n).map(|(_, v)| v.clone())) {
+            Ok(words) => self.run_program(Program { words, environment, input }, then),
+            Err(e) => then(self, Err(e)),
+        }
     }
 
     pub fn spawn(&mut self, view: ViewId, command: &str, environment: Vec<(String, String)>, input: Vec<u8>, then: impl FnOnce(&mut App, std::result::Result<Vec<u8>, String>) + 'static) {
@@ -1085,17 +1098,7 @@ impl App {
         let words = if call.is("shell") {
             vec!["sh".into(), "-c".into(), call.rest.clone()]
         } else {
-            let mut words: Vec<String> = Vec::new();
-            for word in language::words(&call.rest)? {
-                let text = word.expand(&value);
-                // Titles and selected texts are up to the page.
-                if text.starts_with('-') && word.begins_with_value() && !words.iter().any(|w| w == "--") {
-                    let program = words.first().map_or("the program", String::as_str);
-                    return Err(format!("{program} could take \"{text}\" for an option. If it supports that, write -- in front of the value"));
-                }
-                words.push(text);
-            }
-            words
+            program(&call.rest, &value)?
         };
         let environment = VARIABLES.iter().filter_map(|n| Some((format!("BROWSER_{}", n.to_uppercase()), value(n)?))).collect();
         let show = call.is("message");

@@ -75,6 +75,23 @@ fn variable(text: &str) -> Option<&str> {
     valid.then_some(name)
 }
 
+/// The names of the values in a text, and the texts around them, of which there is one more.
+pub fn split_values(text: &str) -> (Vec<&str>, Vec<&str>) {
+    let (mut names, mut texts) = (Vec::new(), Vec::new());
+    let (mut start, mut from) = (0, 0);
+    while let Some(at) = text[from..].find('{').map(|i| from + i) {
+        from = at + 1;
+        if let Some(name) = variable(&text[at..]) {
+            names.push(name);
+            texts.push(&text[start..at]);
+            start = at + name.len() + 2;
+            from = start;
+        }
+    }
+    texts.push(&text[start..]);
+    (names, texts)
+}
+
 /// Replaces variables in a text without any quotes.
 pub fn expand(text: &str, variables: Variables) -> String {
     let mut result = String::new();
@@ -724,6 +741,13 @@ mod tests {
 
     fn error(line: &str) -> String {
         parse(line, &BTreeMap::new()).unwrap_err()
+    }
+
+    #[test]
+    fn values_in_texts() {
+        assert_eq!(split_values("a{url}{x.y}ä{"), (vec!["url", "x.y"], vec!["a", "", "ä{"]));
+        assert_eq!(split_values("{{url}} {Url} {"), (vec!["url"], vec!["{", "} {Url} {"]));
+        assert_eq!(split_values(""), (vec![], vec![""]));
     }
 
     #[test]
